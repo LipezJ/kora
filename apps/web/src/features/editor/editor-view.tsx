@@ -70,6 +70,8 @@ export function EditorView({
   const [hookText, setHookText] = useState('');
   const [hookLayer, setHookLayer] = useState<'front' | 'behind'>('behind');
   const [hookStyle, setHookStyle] = useState<string>('bold');
+  const [hookColor, setHookColor] = useState<string>('#FCE588');
+  const [hookFont, setHookFont] = useState<string>('sans');
   const [copilotInput, setCopilotInput] = useState('');
 
   const engineRef = useRef<WebCodecsPreviewEngine | null>(null);
@@ -236,6 +238,11 @@ export function EditorView({
     return actions;
   }, [selectedClip, clock, dispatchCommand]);
 
+  const activeEditingGraphic =
+    selectedClip?.kind === 'graphic'
+      ? timeline.graphicClips.find((g) => g.id === selectedClip.id) ?? null
+      : null;
+
   return (
     <div className="flex h-dvh flex-col bg-background pt-[env(safe-area-inset-top,0px)]">
       {/* Top Bar */}
@@ -312,7 +319,17 @@ export function EditorView({
         engineRef={engineRef}
         draftHook={
           sheet === 'hook' && hookText.trim()
-            ? { text: hookText, styleId: hookStyle, layer: hookLayer }
+            ? {
+                text: hookText,
+                styleId: hookStyle,
+                layer: hookLayer,
+                color: hookColor,
+                fontFamily: hookFont,
+                x: activeEditingGraphic?.x ?? 0,
+                y: activeEditingGraphic?.y ?? 0,
+                scale: activeEditingGraphic?.scale ?? 1,
+                rotation: activeEditingGraphic?.rotation ?? 0,
+              }
             : null
         }
         onTogglePlay={handleTogglePlay}
@@ -460,9 +477,13 @@ export function EditorView({
         hookText={hookText}
         hookLayer={hookLayer}
         hookStyle={hookStyle}
+        hookColor={hookColor}
+        hookFont={hookFont}
         onHookTextChange={setHookText}
         onHookLayerChange={setHookLayer}
         onHookStyleChange={setHookStyle}
+        onHookColorChange={setHookColor}
+        onHookFontChange={setHookFont}
         onDispatchCommand={dispatchCommand}
         onOpenLibrary={onOpenLibrary}
       />

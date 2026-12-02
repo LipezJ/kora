@@ -22,6 +22,10 @@ export interface DraftHookPreview {
   layer: 'front' | 'behind';
   color?: string;
   fontFamily?: string;
+  x?: number;
+  y?: number;
+  scale?: number;
+  rotation?: number;
 }
 
 export interface LiveCanvasTransform {
@@ -1211,10 +1215,10 @@ export class WebCodecsPreviewEngine {
               personLayer: this.draftHook.layer,
               color: this.draftHook.color,
               fontFamily: this.draftHook.fontFamily,
-              x: 0,
-              y: 0,
-              scale: 1,
-              rotation: 0,
+              x: this.draftHook.x ?? 0,
+              y: this.draftHook.y ?? 0,
+              scale: this.draftHook.scale ?? 1,
+              rotation: this.draftHook.rotation ?? 0,
             },
           ]
         : frame.graphics;

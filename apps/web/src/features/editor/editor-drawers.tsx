@@ -114,9 +114,13 @@ export interface EditorDrawersProps {
   hookText: string;
   hookLayer: 'front' | 'behind';
   hookStyle: string;
+  hookColor: string;
+  hookFont: string;
   onHookTextChange: (v: string) => void;
   onHookLayerChange: (v: 'front' | 'behind') => void;
   onHookStyleChange: (v: string) => void;
+  onHookColorChange: (v: string) => void;
+  onHookFontChange: (v: string) => void;
   onDispatchCommand: (cmd: ManualEditorCommand) => Promise<void>;
   onOpenLibrary: () => void;
 }
@@ -131,9 +135,13 @@ export function EditorDrawers({
   hookText,
   hookLayer,
   hookStyle,
+  hookColor,
+  hookFont,
   onHookTextChange,
   onHookLayerChange,
   onHookStyleChange,
+  onHookColorChange,
+  onHookFontChange,
   onDispatchCommand,
   onOpenLibrary,
 }: EditorDrawersProps) {
@@ -157,8 +165,6 @@ export function EditorDrawers({
   const [captionFont, setCaptionFont] = useState('sans');
 
   const [hookTab, setHookTab] = useState<'text' | 'font' | 'color'>('text');
-  const [hookColor, setHookColor] = useState('#FCE588');
-  const [hookFont, setHookFont] = useState('sans');
 
   const [speedValue, setSpeedValue] = useState(1);
   const [framingZoom, setFramingZoom] = useState(1);
@@ -254,8 +260,8 @@ export function EditorDrawers({
         onHookTextChange(targetGraphicClip.text);
         onHookLayerChange(targetGraphicClip.personLayer);
         onHookStyleChange(targetGraphicClip.styleId);
-        setHookColor(targetGraphicClip.color ?? '#FCE588');
-        setHookFont(targetGraphicClip.fontFamily ?? 'sans');
+        onHookColorChange(targetGraphicClip.color ?? '#FCE588');
+        onHookFontChange(targetGraphicClip.fontFamily ?? 'sans');
       }
     }
     if (sheet === 'captions') {
@@ -655,7 +661,7 @@ export function EditorDrawers({
                   <button
                     key={f.id}
                     type="button"
-                    onClick={() => setHookFont(f.id)}
+                    onClick={() => onHookFontChange(f.id)}
                     className={cn(
                       'flex h-12 items-center justify-center rounded-xl border bg-secondary/40 text-sm transition-[transform,border-color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer',
                       active
@@ -674,7 +680,7 @@ export function EditorDrawers({
           {hookTab === 'color' ? (
             <ColorPicker
               value={hookColor}
-              onChange={(hex) => setHookColor(hex)}
+              onChange={(hex) => onHookColorChange(hex)}
               showSwatches={true}
               showHexInput={false}
             />

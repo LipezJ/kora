@@ -1,4 +1,5 @@
 import type {
+  BrandSummary,
   CopilotChangeCard,
   ProjectBrief,
   ProjectSummary,
@@ -21,6 +22,8 @@ export interface StreamingTurnState {
 export interface StudioState {
   projects: ProjectSummary[];
   projectsLoading: boolean;
+  brands: BrandSummary[];
+  brandsLoading: boolean;
   activeProjectId: string | null;
   activeProjectLoading: boolean;
   summary: ProjectSummary | null;
@@ -40,6 +43,8 @@ export interface StudioState {
 export const initialStudioState: StudioState = {
   projects: [],
   projectsLoading: false,
+  brands: [],
+  brandsLoading: false,
   activeProjectId: null,
   activeProjectLoading: false,
   summary: null,
@@ -61,6 +66,9 @@ export type StudioAction =
   | { type: 'projects/loaded'; projects: ProjectSummary[] }
   | { type: 'projects/added'; summary: ProjectSummary }
   | { type: 'projects/removed'; projectId: string }
+  | { type: 'brands/loading' }
+  | { type: 'brands/loaded'; brands: BrandSummary[] }
+  | { type: 'brands/removed'; brandId: string }
   | { type: 'project/loading'; projectId: string }
   | { type: 'project/loaded'; detail: ProjectDetailResponse }
   | { type: 'project/cleared' }
@@ -100,10 +108,20 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
         return {
           ...initialStudioState,
           projects: nextProjects,
+          brands: state.brands,
         };
       }
       return { ...state, projects: nextProjects };
     }
+
+    case 'brands/loading':
+      return { ...state, brandsLoading: true, error: null };
+
+    case 'brands/loaded':
+      return { ...state, brandsLoading: false, brands: action.brands };
+
+    case 'brands/removed':
+      return { ...state, brands: state.brands.filter((b) => b.id !== action.brandId) };
 
     case 'project/loading':
       return {

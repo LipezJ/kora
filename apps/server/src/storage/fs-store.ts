@@ -2,10 +2,14 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { nanoid } from 'nanoid';
 import {
+  BrandSchema,
+  BrandSummarySchema,
   LibraryItemSchema,
   ProjectBriefSchema,
   ProjectSummarySchema,
   SceneSchema,
+  type Brand,
+  type BrandSummary,
   type LibraryItem,
   type LibraryQuery,
   type ProjectAttachment,
@@ -22,6 +26,7 @@ import {
 export interface ProjectMetaFile {
   id: string;
   title: string;
+  brandId?: string;
   brand?: string;
   status: ProjectStatus;
   brief: ProjectBrief;
@@ -76,6 +81,7 @@ export function buildProjectSummary(meta: ProjectMetaFile): ProjectSummary {
   return ProjectSummarySchema.parse({
     id: meta.id,
     title: meta.title,
+    brandId: meta.brandId,
     brand: meta.brand,
     kind: meta.brief.kind,
     status: meta.status,
@@ -109,6 +115,18 @@ export class LocalFsStore {
 
   get libraryAssetsDir(): string {
     return join(this.libraryDir, 'assets');
+  }
+
+  private get brandsDir(): string {
+    return join(this.rootDir, 'brands');
+  }
+
+  private get brandsIndexPath(): string {
+    return join(this.brandsDir, 'index.json');
+  }
+
+  get brandsAssetsDir(): string {
+    return join(this.brandsDir, 'assets');
   }
 
   projectDir(projectId: string): string {
@@ -147,6 +165,7 @@ export class LocalFsStore {
     await ensureDir(this.rootDir);
     await ensureDir(join(this.rootDir, 'projects'));
     await ensureDir(this.libraryAssetsDir);
+    await ensureDir(this.brandsAssetsDir);
   }
 
   // ---------- Projects ----------
@@ -177,16 +196,23 @@ export class LocalFsStore {
 
   async createProject(input?: {
     title?: string;
+    brandId?: string;
     brand?: string;
     brief?: Partial<ProjectBrief>;
   }): Promise<ProjectMetaFile> {
     const id = nanoid(10);
     const now = new Date().toISOString();
     const brief = ProjectBriefSchema.parse(input?.brief ?? {});
+    let resolvedBrandName = input?.brand?.trim() || undefined;
+    if (input?.brandId && !resolvedBrandName) {
+      const brandRecord = await this.getBrand(input.brandId);
+      if (brandRecord) resolvedBrandName = brandRecord.name;
+    }
     const meta: ProjectMetaFile = {
       id,
       title: input?.title?.trim() || 'Nuevo proyecto',
-      brand: input?.brand?.trim() || undefined,
+      brandId: input?.brandId || undefined,
+      brand: resolvedBrandName,
       status: 'brief',
       brief,
       scenes: [],
@@ -501,6 +527,97 @@ export class LocalFsStore {
     const next = all.filter((i) => i.id !== itemId);
     if (next.length === all.length) return false;
     await writeJsonAtomic(this.libraryIndexPath, next);
+    return true;
+  }
+
+  // ---------- Brands ----------
+
+  async listBrands(q?: string): Promise<BrandSummary[]> {
+    const [brands, projects] = await Promise.all([
+      readJsonOrNull<Brand[]>(this.brandsIndexPath).then((list) => list ?? []),
+      this.listProjects(),
+    ]);
+    const needle = q?.trim().toLowerCase();
+    return brands
+      .filter((b) => {
+        if (!needle) return true;
+        return `${b.name} ${b.category ?? ''} ${b.kind}`.toLowerCase().includes(needle);
+      })
+      .map((b) => {
+        const projectCount = projects.filter(
+          (p) => p.brandId === b.id || (!p.brandId && p.brand?.toLowerCase() === b.name.toLowerCase()),
+        ).length;
+        const clipCount = b.assets.filter((a) => a.kind === 'video' || a.kind === 'image').length;
+        return BrandSummarySchema.parse({
+          ...b,
+          projectCount,
+          clipCount,
+        });
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async getBrand(brandId: string): Promise<Brand | null> {
+    const all = (await readJsonOrNull<Brand[]>(this.brandsIndexPath)) ?? [];
+    return all.find((b) => b.id === brandId) ?? null;
+  }
+
+  async createBrand(
+    input: Omit<Brand, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
+  ): Promise<Brand> {
+    const now = new Date().toISOString();
+    const brand = BrandSchema.parse({
+      ...input,
+      id: input.id ?? `brand_${nanoid(8)}`,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const all = (await readJsonOrNull<Brand[]>(this.brandsIndexPath)) ?? [];
+    all.unshift(brand);
+    await writeJsonAtomic(this.brandsIndexPath, all);
+    return brand;
+  }
+
+  async updateBrand(
+    brandId: string,
+    patch: Partial<Omit<Brand, 'id' | 'createdAt' | 'updatedAt'>>,
+  ): Promise<Brand | null> {
+    const all = (await readJsonOrNull<Brand[]>(this.brandsIndexPath)) ?? [];
+    const idx = all.findIndex((b) => b.id === brandId);
+    if (idx === -1) return null;
+    const updated = BrandSchema.parse({
+      ...all[idx],
+      ...patch,
+      id: brandId,
+      updatedAt: new Date().toISOString(),
+    });
+    all[idx] = updated;
+    await writeJsonAtomic(this.brandsIndexPath, all);
+    return updated;
+  }
+
+  async deleteBrand(brandId: string): Promise<boolean> {
+    const all = (await readJsonOrNull<Brand[]>(this.brandsIndexPath)) ?? [];
+    const next = all.filter((b) => b.id !== brandId);
+    if (next.length === all.length) return false;
+    await writeJsonAtomic(this.brandsIndexPath, next);
+    return true;
+  }
+
+  async addBrandAsset(brandId: string, asset: ProjectAttachment): Promise<Brand | null> {
+    const brand = await this.getBrand(brandId);
+    if (!brand) return null;
+    return this.updateBrand(brandId, {
+      assets: [...brand.assets, asset],
+    });
+  }
+
+  async deleteBrandAsset(brandId: string, assetId: string): Promise<boolean> {
+    const brand = await this.getBrand(brandId);
+    if (!brand) return false;
+    const next = brand.assets.filter((a) => a.id !== assetId);
+    if (next.length === brand.assets.length) return false;
+    await this.updateBrand(brandId, { assets: next });
     return true;
   }
 }

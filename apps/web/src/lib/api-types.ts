@@ -1,5 +1,7 @@
 import type {
   AttachmentRole,
+  Brand,
+  BrandSummary,
   CopilotChangeCard,
   ExportJob,
   ExportResolution,
@@ -19,6 +21,8 @@ import type {
 
 export type {
   AttachmentRole,
+  Brand,
+  BrandSummary,
   CopilotChangeCard,
   ExportJob,
   ExportResolution,

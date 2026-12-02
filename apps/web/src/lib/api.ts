@@ -1,5 +1,7 @@
 import type {
   AttachmentRole,
+  Brand,
+  BrandSummary,
   ExportJob,
   ExportResolution,
   LibraryItem,
@@ -83,6 +85,7 @@ export class KoraApiClient {
 
   createProject(input?: {
     title?: string;
+    brandId?: string;
     brand?: string;
     brief?: Partial<ProjectBrief>;
   }): Promise<{ project: Record<string, unknown>; summary: ProjectSummary }> {
@@ -95,7 +98,7 @@ export class KoraApiClient {
 
   updateProject(
     id: string,
-    patch: { title?: string; brand?: string; status?: ProjectStatus },
+    patch: { title?: string; brandId?: string | null; brand?: string; status?: ProjectStatus },
   ): Promise<{ summary: ProjectSummary }> {
     return this.jsonRequest(`/api/projects/${encodeURIComponent(id)}`, 'PATCH', patch);
   }
@@ -430,6 +433,81 @@ export class KoraApiClient {
 
   getLibraryAssetUrl(filename: string): string {
     return `${this.baseUrl}/api/library/assets/${encodeURIComponent(filename)}`;
+  }
+
+  // ---------- Brands ----------
+
+  listBrands(q?: string): Promise<{ brands: BrandSummary[] }> {
+    const qs = buildQuery({ q });
+    return this.request(`/api/brands${qs}`);
+  }
+
+  createBrand(
+    input: Partial<Omit<Brand, 'id' | 'createdAt' | 'updatedAt'>> & { name: string },
+  ): Promise<{ brand: Brand }> {
+    return this.jsonRequest('/api/brands', 'POST', input);
+  }
+
+  getBrand(brandId: string): Promise<{ brand: Brand }> {
+    return this.request(`/api/brands/${encodeURIComponent(brandId)}`);
+  }
+
+  updateBrand(
+    brandId: string,
+    patch: Partial<Omit<Brand, 'id' | 'createdAt' | 'updatedAt'>>,
+  ): Promise<{ brand: Brand }> {
+    return this.jsonRequest(`/api/brands/${encodeURIComponent(brandId)}`, 'PATCH', patch);
+  }
+
+  deleteBrand(brandId: string): Promise<{ ok: boolean }> {
+    return this.request(`/api/brands/${encodeURIComponent(brandId)}`, { method: 'DELETE' });
+  }
+
+  uploadBrandLogo(brandId: string, file: File): Promise<{ brand: Brand }> {
+    const form = new FormData();
+    form.set('file', file);
+    return this.request(`/api/brands/${encodeURIComponent(brandId)}/logo`, {
+      method: 'POST',
+      body: form,
+    });
+  }
+
+  uploadBrandAsset(
+    brandId: string,
+    file: File,
+    opts?: { role?: AttachmentRole; label?: string },
+  ): Promise<{ asset: ProjectAttachment; brand: Brand }> {
+    const form = new FormData();
+    form.set('file', file);
+    if (opts?.role) form.set('role', opts.role);
+    if (opts?.label) form.set('label', opts.label);
+    return this.request(`/api/brands/${encodeURIComponent(brandId)}/assets`, {
+      method: 'POST',
+      body: form,
+    });
+  }
+
+  addBrandLinkAsset(
+    brandId: string,
+    input: { url: string; label?: string; role?: AttachmentRole },
+  ): Promise<{ asset: ProjectAttachment; brand: Brand }> {
+    return this.jsonRequest(`/api/brands/${encodeURIComponent(brandId)}/assets`, 'POST', {
+      kind: 'link',
+      url: input.url,
+      label: input.label?.trim() || input.url,
+      role: input.role ?? 'reference',
+    });
+  }
+
+  deleteBrandAsset(brandId: string, assetId: string): Promise<{ ok: boolean }> {
+    return this.request(
+      `/api/brands/${encodeURIComponent(brandId)}/assets/${encodeURIComponent(assetId)}`,
+      { method: 'DELETE' },
+    );
+  }
+
+  getBrandAssetUrl(filename: string): string {
+    return `${this.baseUrl}/api/brands/assets/${encodeURIComponent(filename)}`;
   }
 }
 

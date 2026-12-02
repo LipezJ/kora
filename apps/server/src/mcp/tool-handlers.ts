@@ -51,12 +51,15 @@ export class KoraMcpToolExecutor {
       case 'get_project_context': {
         const meta = await this.store.getProjectMeta(projectId);
         if (!meta) return { ok: false, error: 'Project not found' };
+        const brandKit = meta.brandId ? await this.store.getBrand(meta.brandId) : null;
         return {
           ok: true,
           data: {
             id: meta.id,
             title: meta.title,
+            brandId: meta.brandId,
             brand: meta.brand,
+            brandKit,
             brief: meta.brief,
             scenes: meta.scenes,
           },

@@ -44,6 +44,7 @@ export type ProjectBrief = z.infer<typeof ProjectBriefSchema>;
 export const ProjectSummarySchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
+  brandId: z.string().min(1).optional(),
   brand: z.string().optional(),
   kind: ProjectKindSchema,
   status: ProjectStatusSchema,

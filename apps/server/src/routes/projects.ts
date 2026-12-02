@@ -59,6 +59,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
     const body = await c.req.json().catch(() => ({}));
     const schema = z.object({
       title: z.string().optional(),
+      brandId: z.string().min(1).optional(),
       brand: z.string().optional(),
       brief: ProjectBriefSchema.partial().optional(),
     });
@@ -95,11 +96,19 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
     const body = z
       .object({
         title: z.string().min(1).optional(),
+        brandId: z.string().min(1).nullable().optional(),
         brand: z.string().optional(),
         status: ProjectStatusSchema.optional(),
       })
       .parse(await c.req.json());
     if (body.title !== undefined) meta.title = body.title;
+    if (body.brandId !== undefined) {
+      meta.brandId = body.brandId ?? undefined;
+      if (body.brandId) {
+        const brandRecord = await store.getBrand(body.brandId);
+        if (brandRecord) meta.brand = brandRecord.name;
+      }
+    }
     if (body.brand !== undefined) meta.brand = body.brand;
     if (body.status !== undefined) meta.status = body.status;
     await store.saveProjectMeta(meta);

@@ -1,5 +1,6 @@
 import type {
   AttachmentRole,
+  Brand,
   ManualEditorCommand,
   ProjectBrief,
   ProjectStatus,
@@ -18,10 +19,27 @@ export interface StudioContextValue {
   closeProject: () => void;
   createProject: (input?: {
     title?: string;
+    brandId?: string;
     brand?: string;
     brief?: Partial<ProjectBrief>;
   }) => Promise<string>;
   deleteProject: (projectId: string) => Promise<void>;
+  refreshBrands: (q?: string) => Promise<void>;
+  createBrand: (
+    input: Partial<Omit<Brand, 'id' | 'createdAt' | 'updatedAt'>> & { name: string },
+  ) => Promise<Brand>;
+  updateBrand: (
+    brandId: string,
+    patch: Partial<Omit<Brand, 'id' | 'createdAt' | 'updatedAt'>>,
+  ) => Promise<Brand>;
+  deleteBrand: (brandId: string) => Promise<void>;
+  uploadBrandLogo: (brandId: string, file: File) => Promise<Brand>;
+  uploadBrandAsset: (
+    brandId: string,
+    file: File,
+    opts?: { role?: AttachmentRole; label?: string },
+  ) => Promise<Brand>;
+  deleteBrandAsset: (brandId: string, assetId: string) => Promise<void>;
   updateBrief: (patch: Partial<ProjectBrief>, projectIdOverride?: string) => Promise<void>;
   uploadAttachment: (
     file: File,
@@ -109,7 +127,12 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
   }, []);
 
   const createProject = React.useCallback(
-    async (input?: { title?: string; brand?: string; brief?: Partial<ProjectBrief> }) => {
+    async (input?: {
+      title?: string;
+      brandId?: string;
+      brand?: string;
+      brief?: Partial<ProjectBrief>;
+    }) => {
       const res = await api.createProject(input);
       dispatch({ type: 'projects/added', summary: res.summary });
       return res.summary.id;
@@ -123,6 +146,74 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       dispatch({ type: 'projects/removed', projectId });
     },
     [api],
+  );
+
+  const refreshBrands = React.useCallback(
+    async (q?: string) => {
+      dispatch({ type: 'brands/loading' });
+      try {
+        const res = await api.listBrands(q);
+        dispatch({ type: 'brands/loaded', brands: res.brands });
+      } catch (err) {
+        dispatch({
+          type: 'error/set',
+          message: err instanceof Error ? err.message : 'No se pudieron cargar las marcas',
+        });
+      }
+    },
+    [api],
+  );
+
+  const createBrand = React.useCallback(
+    async (input: Partial<Omit<Brand, 'id' | 'createdAt' | 'updatedAt'>> & { name: string }) => {
+      const res = await api.createBrand(input);
+      await refreshBrands();
+      return res.brand;
+    },
+    [api, refreshBrands],
+  );
+
+  const updateBrand = React.useCallback(
+    async (brandId: string, patch: Partial<Omit<Brand, 'id' | 'createdAt' | 'updatedAt'>>) => {
+      const res = await api.updateBrand(brandId, patch);
+      await refreshBrands();
+      return res.brand;
+    },
+    [api, refreshBrands],
+  );
+
+  const deleteBrand = React.useCallback(
+    async (brandId: string) => {
+      await api.deleteBrand(brandId);
+      dispatch({ type: 'brands/removed', brandId });
+    },
+    [api],
+  );
+
+  const uploadBrandLogo = React.useCallback(
+    async (brandId: string, file: File) => {
+      const res = await api.uploadBrandLogo(brandId, file);
+      await refreshBrands();
+      return res.brand;
+    },
+    [api, refreshBrands],
+  );
+
+  const uploadBrandAsset = React.useCallback(
+    async (brandId: string, file: File, opts?: { role?: AttachmentRole; label?: string }) => {
+      const res = await api.uploadBrandAsset(brandId, file, opts);
+      await refreshBrands();
+      return res.brand;
+    },
+    [api, refreshBrands],
+  );
+
+  const deleteBrandAsset = React.useCallback(
+    async (brandId: string, assetId: string) => {
+      await api.deleteBrandAsset(brandId, assetId);
+      await refreshBrands();
+    },
+    [api, refreshBrands],
   );
 
   const updateBrief = React.useCallback(
@@ -320,6 +411,13 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       closeProject,
       createProject,
       deleteProject,
+      refreshBrands,
+      createBrand,
+      updateBrand,
+      deleteBrand,
+      uploadBrandLogo,
+      uploadBrandAsset,
+      deleteBrandAsset,
       updateBrief,
       uploadAttachment,
       addLinkAttachment,
@@ -343,6 +441,13 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       closeProject,
       createProject,
       deleteProject,
+      refreshBrands,
+      createBrand,
+      updateBrand,
+      deleteBrand,
+      uploadBrandLogo,
+      uploadBrandAsset,
+      deleteBrandAsset,
       updateBrief,
       uploadAttachment,
       addLinkAttachment,

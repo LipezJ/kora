@@ -1181,6 +1181,88 @@ export class DocumentService {
     return { ...res, card };
   }
 
+  /**
+   * Keeps an existing EditorDocumentV2 in sync when a user records a new take or selects
+   * a different take for a scene from the Tomas view and returns directly to the Editor.
+   */
+  async syncSceneSelectedTake(
+    projectId: string,
+    sceneId: string,
+  ): Promise<{ document: EditorDocumentV2; canUndo: boolean; canRedo: boolean } | null> {
+    const meta = await this.store.getProjectMeta(projectId);
+    if (!meta) return null;
+    const existingDoc = await this.store.getDocument<EditorDocumentV2>(projectId);
+    if (!existingDoc) return null;
+
+    const navTrackExisting = existingDoc.timeline.tracks.find((t) => t.role === 'primaryNarrative');
+    if (!navTrackExisting || navTrackExisting.clips.length === 0) return null;
+
+    const sceneIndex = meta.scenes.findIndex((s) => s.id === sceneId);
+    if (sceneIndex === -1) return null;
+    const scene = meta.scenes[sceneIndex]!;
+    const selectedTake = scene.takes.find((t) => t.selected) ?? scene.takes[0];
+    if (!selectedTake) return null;
+
+    return this.commitMutation(projectId, 'sync_scene_take', 'manual', (doc) => {
+      const fps = doc.canvas.fps || DEFAULT_FPS;
+      const navTrack = ensureTrack(doc, 'primaryNarrative', 'visual', 'Video principal', 0);
+
+      const mediaFilename = selectedTake.filePath.split('/').pop() ?? selectedTake.filePath;
+      const durSec = Math.max(
+        0.5,
+        selectedTake.durationSec && selectedTake.durationSec > 0
+          ? selectedTake.durationSec
+          : scene.targetDurationSec || 3,
+      );
+
+      doc.assets[selectedTake.assetId] = {
+        id: selectedTake.assetId,
+        kind: 'video',
+        label: `${scene.title} (toma)`,
+        locator: {
+          remoteUrl: `/api/projects/${encodeURIComponent(projectId)}/media/${encodeURIComponent(mediaFilename)}`,
+        },
+        metadata: {
+          durationSec: durSec,
+          hasAudio: true,
+        },
+      };
+
+      const mainClipId = `clip_${scene.id}_main`;
+      const existingClip = navTrack.clips.find(
+        (c): c is NarrativeTimelineClip => c.id === mainClipId && c.kind === 'narrative',
+      );
+
+      if (existingClip) {
+        existingClip.assetId = selectedTake.assetId;
+        existingClip.sourceInSec = 0;
+        existingClip.sourceOutSec = durSec;
+        existingClip.durationFrames = secToFrames(durSec, fps);
+      } else {
+        const newClip: NarrativeTimelineClip = {
+          id: mainClipId,
+          kind: 'narrative',
+          assetId: selectedTake.assetId,
+          startFrame: 0,
+          durationFrames: secToFrames(durSec, fps),
+          sourceInSec: 0,
+          sourceOutSec: durSec,
+          enabled: true,
+          properties: { treatment: 'full' },
+        };
+        const insertAt = Math.min(sceneIndex, navTrack.clips.length);
+        navTrack.clips.splice(insertAt, 0, newClip);
+      }
+
+      // Magnetic ripple so primaryNarrative stays tightly snapped back-to-back
+      let cursor = 0;
+      for (const c of navTrack.clips) {
+        c.startFrame = cursor;
+        cursor += c.durationFrames;
+      }
+    });
+  }
+
   private applyLayoutToClip(doc: EditorDocumentV2, clipId: string, layout: SceneLayoutId): void {
     const spec = SCENE_LAYOUT_SPECS[layout];
     if (spec.personFront) {

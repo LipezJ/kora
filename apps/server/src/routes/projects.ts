@@ -13,6 +13,7 @@ import {
   type ProjectAttachment,
   type SceneTake,
 } from '@kora/shared';
+import type { DocumentService } from '../engine/document-service';
 import type { AsrProvider } from '../providers/asr-groq';
 import {
   extractAudioPeaks,
@@ -27,6 +28,7 @@ export interface ProjectRoutesDeps {
   store: LocalFsStore;
   asr: AsrProvider;
   ws: ProjectWsHub;
+  docs?: DocumentService;
 }
 
 function inferAttachmentKind(filename: string, mimeType: string): AttachmentKind {
@@ -42,7 +44,7 @@ function safeExt(filename: string, fallback: string): string {
 }
 
 export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
-  const { store, asr, ws } = deps;
+  const { store, asr, ws, docs } = deps;
   const app = new Hono();
 
   // ---------- Projects CRUD ----------
@@ -317,6 +319,17 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
 
     await store.addTake(projectId, sceneId, take);
 
+    // Sync newly recorded take into existing Editor timeline immediately
+    if (docs) {
+      const synced = await docs.syncSceneSelectedTake(projectId, sceneId);
+      if (synced) {
+        ws.emit(projectId, {
+          event: 'document:updated',
+          payload: { ...synced, source: 'manual' },
+        });
+      }
+    }
+
     // Kick off ASR asynchronously and notify via WebSocket
     const jobId = `asr_${takeId}`;
     ws.emit(projectId, {
@@ -356,14 +369,24 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
   });
 
   app.patch('/api/projects/:id/scenes/:sceneId/takes/:takeId', async (c) => {
+    const projectId = c.req.param('id');
+    const sceneId = c.req.param('sceneId');
     const body = z.object({ selected: z.literal(true) }).parse(await c.req.json());
     if (!body.selected) return c.json({ error: 'Invalid take update' }, 400);
-    const scene = await store.selectTake(
-      c.req.param('id'),
-      c.req.param('sceneId'),
-      c.req.param('takeId'),
-    );
+    const scene = await store.selectTake(projectId, sceneId, c.req.param('takeId'));
     if (!scene) return c.json({ error: 'Take not found' }, 404);
+
+    // Sync selected take into existing Editor timeline immediately
+    if (docs) {
+      const synced = await docs.syncSceneSelectedTake(projectId, sceneId);
+      if (synced) {
+        ws.emit(projectId, {
+          event: 'document:updated',
+          payload: { ...synced, source: 'manual' },
+        });
+      }
+    }
+
     return c.json({ scene });
   });
 

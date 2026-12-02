@@ -63,7 +63,7 @@ export async function createApp(opts: CreateAppOptions): Promise<KoraServerInsta
   app.get('/api/health', (c) => c.json({ ok: true, service: 'kora-server' }));
   app.route('/', createBrandRoutes(store));
   app.route('/', createIdeaRoutes({ store, ws }));
-  app.route('/', createProjectRoutes({ store, asr, ws }));
+  app.route('/', createProjectRoutes({ store, asr, ws, docs }));
   app.route('/', createEditorRoutes({ store, docs, agent, asr, ws }));
   app.route('/', createMediaJobsRoutes({ store, docs, cutout, ws }));
   app.route('/', createLibraryRoutes(store, agent));

@@ -132,13 +132,16 @@ function ProjectWizardRoute({ step }: { step: 1 | 2 | 3 }) {
   const { projectId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { state } = useStudio();
+  const { state, openProject } = useStudio();
   const fromEditorState = Boolean((location.state as { fromEditor?: boolean } | null)?.fromEditor);
   const { projectId: resolvedId, title, hasExistingDraft } = useRouteProject(projectId);
 
   const returnToEditor =
     resolvedId && (fromEditorState || hasExistingDraft)
-      ? () => navigate(`/projects/${encodeURIComponent(resolvedId)}/editor`)
+      ? () => {
+          void openProject(resolvedId);
+          navigate(`/projects/${encodeURIComponent(resolvedId)}/editor`);
+        }
       : undefined;
 
   const goToStep = (nextStep: 1 | 2 | 3) => {

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, rename, stat, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { extractText } from 'unpdf';
 import { resolveFfmpegBin, resolveFfprobeBin } from './ffmpeg-bin';
@@ -99,6 +99,45 @@ function parseFfmpegProbeOutput(stderr: string): MediaProbeResult {
 async function probeDurationViaFfmpeg(filePath: string): Promise<number | undefined> {
   const res = await probeViaFfmpeg(filePath);
   return res.durationSec;
+}
+
+/**
+ * Remuxes Safari MediaRecorder fragmented MP4s into clean faststart MP4s with zero start offset
+ * so WebCodecs and iOS Safari render the very first frame at t=0 with zero blank lead-in.
+ */
+export async function normalizeRecordedMp4(filePath: string): Promise<void> {
+  if (!/\.(mp4|mov)$/i.test(filePath)) return;
+  const tmpOut = `${filePath}.faststart.mp4`;
+  try {
+    await execFileAsync(
+      ffmpegBin(),
+      [
+        '-y',
+        '-i',
+        filePath,
+        '-map',
+        '0:v:0',
+        '-map',
+        '0:a?',
+        '-c',
+        'copy',
+        '-movflags',
+        '+faststart',
+        '-avoid_negative_ts',
+        'make_zero',
+        tmpOut,
+      ],
+      { timeout: 15_000 },
+    );
+    const info = await stat(tmpOut);
+    if (info.size > 1024) {
+      await rename(tmpOut, filePath);
+    } else {
+      await unlink(tmpOut).catch(() => undefined);
+    }
+  } catch {
+    await unlink(tmpOut).catch(() => undefined);
+  }
 }
 
 export async function generateVideoThumbnail(

@@ -11,6 +11,15 @@ export function formatTimecode(sec?: number | null): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+export function formatTimecodeMs(sec?: number | null): string {
+  const safe = sec !== undefined && sec !== null && Number.isFinite(sec) && sec > 0 ? sec : 0;
+  const totalMs = Math.round(safe * 1000);
+  const m = Math.floor(totalMs / 60000);
+  const s = Math.floor((totalMs % 60000) / 1000);
+  const ms = totalMs % 1000;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
 export function formatDurationChip(sec: number): string {
   if (sec < 60) return `${sec} s`;
   if (sec % 60 === 0) return `${sec / 60} min`;

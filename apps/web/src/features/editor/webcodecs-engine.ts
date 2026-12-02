@@ -193,6 +193,7 @@ interface VideoAssetHandle {
   url: string;
   mode: 'loading' | 'webcodecs' | 'fallback' | 'error';
   firstTimestamp: number;
+  firstFrame: WrappedCanvas | null;
   input?: Input;
   canvasSink?: CanvasSink;
   audioSink?: AudioBufferSink;
@@ -667,7 +668,13 @@ export class WebCodecsPreviewEngine {
       return;
     }
 
-    const handle: VideoAssetHandle = { kind: 'video', url, mode: 'loading', firstTimestamp: 0 };
+    const handle: VideoAssetHandle = {
+      kind: 'video',
+      url,
+      mode: 'loading',
+      firstTimestamp: 0,
+      firstFrame: null,
+    };
     handle.loadPromise = this.initVideoHandle(handle);
     this.assets.set(url, handle);
   }
@@ -706,6 +713,10 @@ export class WebCodecsPreviewEngine {
           }
 
           handle.mode = 'webcodecs';
+          // Pre-decode frame 0 immediately so clips NEVER appear blank at start or on cuts
+          handle.firstFrame =
+            (await handle.canvasSink.getCanvas(handle.firstTimestamp).catch(() => null)) ??
+            (await handle.canvasSink.getCanvas(handle.firstTimestamp + 0.1).catch(() => null));
           if (!this.disposed) {
             this.renderAt(this.currentSec);
           }
@@ -810,6 +821,11 @@ export class WebCodecsPreviewEngine {
       this.cancelVideoGenerator(stream);
       stream.clipKey = clipKey;
       stream.assetUrl = assetUrl;
+      if (handle.firstFrame) {
+        stream.currentFrame = handle.firstFrame;
+      }
+    } else if (!stream.currentFrame && handle.firstFrame) {
+      stream.currentFrame = handle.firstFrame;
     }
 
     if (this.playing) {
@@ -1284,8 +1300,11 @@ export class WebCodecsPreviewEngine {
       } else {
         drawNavTransform(() => {
           if (frame.narrative!.asset.kind === 'video') {
-            if (this.mainStream.currentFrame) {
-              ctx.drawImage(this.mainStream.currentFrame.canvas, 0, 0, W, H);
+            const navCanvas =
+              this.mainStream.currentFrame?.canvas ??
+              (handle?.kind === 'video' ? handle.firstFrame?.canvas : null);
+            if (navCanvas) {
+              ctx.drawImage(navCanvas, 0, 0, W, H);
             } else if (
               handle?.kind === 'video' &&
               handle.fallbackVideo &&
@@ -1362,12 +1381,15 @@ export class WebCodecsPreviewEngine {
 
         const ovHandle = this.assets.get(frame.mediaOverlay.asset.url);
         if (frame.mediaOverlay.asset.kind === 'video') {
-          if (this.overlayStream.currentFrame) {
+          const ovCanvas =
+            this.overlayStream.currentFrame?.canvas ??
+            (ovHandle?.kind === 'video' ? ovHandle.firstFrame?.canvas : null);
+          if (ovCanvas) {
             drawCoverImage(
               ctx,
-              this.overlayStream.currentFrame.canvas,
-              this.overlayStream.currentFrame.canvas.width,
-              this.overlayStream.currentFrame.canvas.height,
+              ovCanvas,
+              ovCanvas.width,
+              ovCanvas.height,
               ox,
               oy,
               ow,

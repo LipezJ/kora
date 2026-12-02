@@ -14,7 +14,7 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlaybackClock } from '@/hooks/use-playback-clock';
-import { formatTimecode, triggerHaptic } from '@/lib/format';
+import { formatTimecodeMs, triggerHaptic } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { ParsedTimeline, ParsedTrackLane } from './document-parser';
 import { getCachedFilmstripFrames, getFilmstripFrames } from './filmstrip-cache';
@@ -215,7 +215,7 @@ export function EditorTimeline({
   useEffect(() => {
     return subscribeClock((sec) => {
       if (timecodeRef.current) {
-        timecodeRef.current.textContent = formatTimecode(sec);
+        timecodeRef.current.textContent = formatTimecodeMs(sec);
       }
       const shift = `translate3d(${(-sec * pxPerSec).toFixed(2)}px, 0, 0)`;
       if (rulerTrackRef.current) rulerTrackRef.current.style.transform = shift;
@@ -857,12 +857,12 @@ export function EditorTimeline({
         <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-xl bg-background/92 px-3 py-0.5 leading-tight backdrop-blur-sm">
           <span
             ref={timecodeRef}
-            className="font-mono text-[13px] font-semibold tabular-nums text-foreground"
+            className="font-mono text-[12px] font-semibold tabular-nums text-foreground"
           >
-            {formatTimecode(0)}
+            {formatTimecodeMs(0)}
           </span>
-          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-            {formatTimecode(timeline.totalDurationSec)}
+          <span className="font-mono text-[10.5px] tabular-nums text-muted-foreground">
+            {formatTimecodeMs(timeline.totalDurationSec)}
           </span>
         </div>
 

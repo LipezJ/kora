@@ -19,6 +19,7 @@ import {
   extractAudioPeaks,
   extractPdfText,
   generateVideoThumbnail,
+  normalizeRecordedMp4,
   probeMediaFile,
 } from '../providers/media-probe';
 import { LocalFsStore, buildProjectSummary } from '../storage/fs-store';
@@ -302,6 +303,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
     const filename = `${assetId}${ext}`;
     const absPath = join(store.projectMediaDir(projectId), filename);
     await writeFile(absPath, new Uint8Array(await file.arrayBuffer()));
+    await normalizeRecordedMp4(absPath);
 
     const probe = await probeMediaFile(absPath);
     const thumbName = `${assetId}.thumb.jpg`;

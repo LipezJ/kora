@@ -93,7 +93,7 @@ export function PreviewPlayer({
             handleToggle();
           }
         }}
-        className="relative flex aspect-[9/16] h-full max-h-[46dvh] items-center justify-center overflow-hidden rounded-[22px] border border-border bg-card shadow-sm select-none cursor-pointer"
+        className="relative flex aspect-[9/16] h-full max-h-[46dvh] items-center justify-center overflow-hidden border border-border bg-card shadow-sm select-none cursor-pointer"
       >
         <canvas
           ref={canvasRef}

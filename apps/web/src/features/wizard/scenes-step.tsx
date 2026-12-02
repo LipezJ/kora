@@ -45,7 +45,7 @@ export function ScenesStep({ onBack, onBuildDraft }: ScenesStepProps) {
         onLeftAction={onBack}
       />
 
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3 px-4 pb-32 pt-2">
+      <main className="flex w-full flex-1 flex-col gap-3 px-4 pb-32 pt-2 sm:px-6">
         {state.scenes.length === 0 ? (
           <section className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
             <p className="text-base font-semibold">No hay escenas todavía</p>
@@ -134,7 +134,7 @@ export function ScenesStep({ onBack, onBuildDraft }: ScenesStepProps) {
       </main>
 
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-white/[0.06] bg-background/94 backdrop-blur-lg pb-[max(0.85rem,env(safe-area-inset-bottom,0px))] pt-2.5">
-        <div className="mx-auto flex w-full max-w-md flex-col gap-1.5 px-4">
+        <div className="flex w-full flex-col gap-1.5 px-4 sm:px-6">
           <Button size="cta" onClick={onBuildDraft}>
             <Sparkles className="size-4" />
             Generar borrador

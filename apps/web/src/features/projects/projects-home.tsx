@@ -48,7 +48,7 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
   const hasAnyProjects = state.projects.length > 0;
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-3.5rem)] w-full max-w-md flex-col px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top,0px))]">
+    <div className="flex min-h-[calc(100dvh-3.5rem)] w-full flex-col px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top,0px))] sm:px-6">
       {/* Header (Pages 12 & 19) */}
       {searchOpen ? (
         <header className="flex h-11 items-center gap-2.5">
@@ -160,7 +160,7 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
 
       {/* Populated 3-column Grid (Page 12 exact) */}
       {hasAnyProjects ? (
-        <div className="mt-4 grid grid-cols-3 gap-2.5">
+        <div className="mt-4 grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5">
           {filtered.map((proj) => {
             const exported = proj.status === 'exported';
             return (
@@ -197,7 +197,7 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
 
       {/* Floating White Rounded-Square FAB (Page 12) */}
       {hasAnyProjects ? (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-30 mx-auto flex w-full max-w-md justify-end px-4">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-30 flex w-full justify-end px-4 sm:px-6">
           <button
             type="button"
             aria-label="Nuevo proyecto"

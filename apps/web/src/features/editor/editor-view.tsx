@@ -72,7 +72,7 @@ export function EditorView({ projectTitle, onClose, onOpenLibrary }: EditorViewP
   return (
     <div className="flex h-dvh flex-col bg-background pt-[env(safe-area-inset-top,0px)]">
       {/* Top Bar (Pages 4 & 10) */}
-      <header className="mx-auto flex h-13 w-full max-w-md shrink-0 items-center justify-between gap-2 px-3.5">
+      <header className="flex h-13 w-full shrink-0 items-center justify-between gap-2 px-3.5 sm:px-6">
         <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
@@ -100,7 +100,7 @@ export function EditorView({ projectTitle, onClose, onOpenLibrary }: EditorViewP
       </header>
 
       {/* Centered 9:16 Preview Canvas (flat solid surface, zero fake gradients) */}
-      <div className="mx-auto flex min-h-0 w-full max-w-md flex-1 items-center justify-center px-6 py-2">
+      <div className="flex min-h-0 w-full flex-1 items-center justify-center px-6 py-2">
         <div className="relative flex aspect-[9/16] h-full max-h-[46dvh] items-center justify-center overflow-hidden rounded-[22px] border border-white/[0.08] bg-[#16161b]">
           {hookText ? (
             <span className="px-4 text-center text-2xl font-black leading-tight text-[#fce588]">
@@ -113,7 +113,7 @@ export function EditorView({ projectTitle, onClose, onOpenLibrary }: EditorViewP
       </div>
 
       {/* Transport Row (Pages 4 & 10) */}
-      <div className="mx-auto flex h-12 w-full max-w-md shrink-0 items-center justify-between px-5">
+      <div className="flex h-12 w-full shrink-0 items-center justify-between px-5 sm:px-6">
         <button
           type="button"
           aria-label="Reproducir"
@@ -152,7 +152,7 @@ export function EditorView({ projectTitle, onClose, onOpenLibrary }: EditorViewP
       </div>
 
       {/* Multi-Track Timeline Shell (Pages 4 & 10) */}
-      <section className="relative mx-auto w-full max-w-md shrink-0 border-y border-white/[0.06] bg-[#101014] py-2">
+      <section className="relative w-full shrink-0 border-y border-white/[0.06] bg-[#101014] py-2">
         <div
           aria-hidden
           className="pointer-events-none absolute bottom-0 left-1/2 top-0 z-20 w-[2px] -translate-x-1/2 bg-white"
@@ -199,8 +199,8 @@ export function EditorView({ projectTitle, onClose, onOpenLibrary }: EditorViewP
       </section>
 
       {/* Bottom Scrollable Tool Rail (Pages 4 & 10) */}
-      <footer className="mx-auto w-full max-w-md shrink-0 bg-background pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] pt-2">
-        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3">
+      <footer className="w-full shrink-0 bg-background pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] pt-2">
+        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3 sm:justify-center sm:px-6">
           {[
             { id: 'copilot', label: 'Copiloto', icon: Sparkles, accent: true },
             { id: 'layout', label: 'Layout', icon: LayoutPanelTop },

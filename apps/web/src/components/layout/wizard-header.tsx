@@ -25,7 +25,7 @@ export function WizardHeader({
 }: WizardHeaderProps) {
   return (
     <header className="sticky top-0 z-30 bg-background/92 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
-      <div className="mx-auto flex h-13 w-full max-w-md items-center justify-between gap-2 px-4">
+      <div className="flex h-13 w-full items-center justify-between gap-2 px-4 sm:px-6">
         <button
           type="button"
           onClick={onLeftAction}
@@ -63,7 +63,7 @@ export function WizardHeader({
       </div>
 
       {/* 3-segment thin progress bar */}
-      <div className="mx-auto grid w-full max-w-md grid-cols-3 gap-1.5 px-4 pb-2.5">
+      <div className="grid w-full grid-cols-3 gap-1.5 px-4 pb-2.5 sm:px-6">
         {[1, 2, 3].map((idx) => (
           <div
             key={idx}

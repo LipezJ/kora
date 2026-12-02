@@ -237,7 +237,7 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
         onChange={(e) => void handleFilesSelected(e.target.files)}
       />
 
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-5 px-4 pb-8 pt-2">
+      <main className="flex w-full flex-1 flex-col gap-5 px-4 pb-8 pt-2 sm:px-6">
         <div>
           <h2 className="text-[26px] font-bold leading-tight tracking-tight">
             ¿Qué vamos a grabar?

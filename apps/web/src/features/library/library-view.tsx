@@ -59,7 +59,7 @@ export function LibraryView() {
   }, [api, category, query, searchOpen]);
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-3.5rem)] w-full max-w-md flex-col px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top,0px))]">
+    <div className="flex min-h-[calc(100dvh-3.5rem)] w-full flex-col px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top,0px))] sm:px-6">
       {/* Header or Search Header (Pages 14, 17, 21, 22, 23) */}
       {searchOpen ? (
         <header className="flex h-11 items-center gap-2.5">
@@ -233,7 +233,7 @@ export function LibraryView() {
 
       {/* Real Library Items Grid */}
       {items.length > 0 ? (
-        <div className="mt-4 grid grid-cols-3 gap-2.5">
+        <div className="mt-4 grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5">
           {items.map((item) => (
             <div key={item.id} className="flex flex-col gap-1.5">
               <div className="relative flex aspect-[9/14] w-full items-center justify-center overflow-hidden rounded-2xl border border-white/[0.06] bg-card p-2 text-center">

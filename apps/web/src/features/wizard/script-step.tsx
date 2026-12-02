@@ -124,7 +124,7 @@ export function ScriptStep({ projectTitle, onBack, onNextScenes }: ScriptStepPro
         onRefresh={() => void handleRegenerate()}
       />
 
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3.5 px-4 pb-28 pt-1">
+      <main className="flex w-full flex-1 flex-col gap-3.5 px-4 pb-28 pt-1 sm:px-6">
         {state.scenes.length > 0 ? (
           <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface px-3.5 py-2.5">
             <div className="flex items-center gap-2 text-xs font-medium text-[#d8d0ff]">
@@ -225,7 +225,7 @@ export function ScriptStep({ projectTitle, onBack, onNextScenes }: ScriptStepPro
 
       {/* Bottom Bar: Pide un ajuste... + Escenas -> */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-white/[0.06] bg-background/94 backdrop-blur-lg pb-[max(0.85rem,env(safe-area-inset-bottom,0px))] pt-2.5">
-        <div className="mx-auto flex w-full max-w-md items-center gap-2.5 px-4">
+        <div className="flex w-full items-center gap-2.5 px-4 sm:px-6">
           <form
             onSubmit={(e) => void handleAdjustSubmit(e)}
             className="flex h-12 flex-1 items-center gap-2 rounded-2xl border border-white/[0.08] bg-card px-3.5"

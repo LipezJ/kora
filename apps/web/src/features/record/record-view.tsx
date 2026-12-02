@@ -2,7 +2,7 @@ import { CircleDot } from 'lucide-react';
 
 export function RecordView() {
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-3.5rem)] w-full max-w-md flex-col px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top,0px))]">
+    <div className="flex min-h-[calc(100dvh-3.5rem)] w-full flex-col px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top,0px))] sm:px-6">
       <header className="flex h-11 items-center justify-between">
         <h1 className="text-[28px] font-bold leading-none tracking-tight">Grabar</h1>
       </header>

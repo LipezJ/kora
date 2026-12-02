@@ -1,10 +1,10 @@
 import { ArrowUpDown, CircleDot, LayoutGrid, Library, StickyNote, Tag } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export type RootTab = 'projects' | 'ideas' | 'new' | 'library' | 'brands';
+export type RootTab = 'projects' | 'ideas' | 'record' | 'library' | 'brands';
 
 export interface BottomTabBarProps {
-  active: Exclude<RootTab, 'new'>;
+  active: RootTab;
   onSelect: (tab: RootTab) => void;
 }
 
@@ -15,7 +15,7 @@ const ITEMS: Array<{
 }> = [
   { id: 'projects', label: 'Proyectos', icon: LayoutGrid },
   { id: 'ideas', label: 'Ideas', icon: StickyNote },
-  { id: 'new', label: 'Nuevo proyecto', icon: CircleDot },
+  { id: 'record', label: 'Grabar', icon: CircleDot },
   { id: 'library', label: 'Librería', icon: Library },
   { id: 'brands', label: 'Marcas', icon: Tag },
 ];
@@ -31,7 +31,7 @@ export function BottomTabBar({ active, onSelect }: BottomTabBarProps) {
       <div className="mx-auto grid h-14 w-full max-w-md grid-cols-5">
         {ITEMS.map((item) => {
           const Icon = item.icon;
-          const isActive = item.id !== 'new' && active === item.id;
+          const isActive = active === item.id;
           return (
             <button
               key={item.id}
@@ -45,7 +45,7 @@ export function BottomTabBar({ active, onSelect }: BottomTabBarProps) {
               )}
             >
               <Icon
-                className={cn(item.id === 'new' ? 'size-6' : 'size-5.5')}
+                className={cn(item.id === 'record' ? 'size-6' : 'size-5.5')}
                 strokeWidth={isActive ? 2.15 : 1.75}
               />
             </button>

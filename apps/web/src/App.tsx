@@ -5,13 +5,14 @@ import { EditorView } from '@/features/editor/editor-view';
 import { IdeasView } from '@/features/ideas/ideas-view';
 import { LibraryView } from '@/features/library/library-view';
 import { ProjectsHome } from '@/features/projects/projects-home';
+import { RecordView } from '@/features/record/record-view';
 import { BriefStep } from '@/features/wizard/brief-step';
 import { ScenesStep } from '@/features/wizard/scenes-step';
 import { ScriptStep } from '@/features/wizard/script-step';
 import { useStudio } from '@/store/studio-context';
 
 type Screen =
-  | { kind: 'tab'; tab: Exclude<RootTab, 'new'> }
+  | { kind: 'tab'; tab: RootTab }
   | { kind: 'wizard'; step: 1 | 2 | 3; title: string }
   | { kind: 'editor'; title: string };
 
@@ -24,10 +25,6 @@ export function App() {
   };
 
   const handleRootTab = (tab: RootTab) => {
-    if (tab === 'new') {
-      openNewProjectWizard();
-      return;
-    }
     setScreen({ kind: 'tab', tab });
   };
 
@@ -86,6 +83,8 @@ export function App() {
         />
       ) : screen.tab === 'ideas' ? (
         <IdeasView onNewProject={openNewProjectWizard} />
+      ) : screen.tab === 'record' ? (
+        <RecordView />
       ) : screen.tab === 'library' ? (
         <LibraryView />
       ) : (

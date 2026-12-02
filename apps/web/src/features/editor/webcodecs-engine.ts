@@ -57,6 +57,7 @@ type AssetHandle = VideoAssetHandle | ImageAssetHandle | AudioAssetHandle;
 interface VideoLayerStream {
   clipKey: string | null;
   assetUrl: string | null;
+  lastSourceTimeSec: number;
   currentFrame: WrappedCanvas | null;
   nextFrame: WrappedCanvas | null;
   generator: AsyncGenerator<WrappedCanvas, void, unknown> | null;
@@ -80,6 +81,7 @@ function createEmptyVideoStream(): VideoLayerStream {
   return {
     clipKey: null,
     assetUrl: null,
+    lastSourceTimeSec: -1,
     currentFrame: null,
     nextFrame: null,
     generator: null,
@@ -189,7 +191,7 @@ export class WebCodecsPreviewEngine {
     this.canvas = canvas;
     this.canvas.width = PREVIEW_WIDTH;
     this.canvas.height = PREVIEW_HEIGHT;
-    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) {
       throw new Error('Could not initialize 2D canvas context for preview player');
     }
@@ -567,13 +569,16 @@ export class WebCodecsPreviewEngine {
     }
 
     if (this.playing) {
-      // Check if we need to start or re-sync the sequential generator
-      const currentTs = stream.currentFrame?.timestamp ?? -Infinity;
-      const needsResync =
-        !stream.generator ||
-        clipChanged ||
-        sourceTimeSec < currentTs - 0.15 ||
-        (stream.currentFrame && sourceTimeSec > currentTs + 0.8);
+      const prevSourceTime = stream.lastSourceTimeSec;
+      stream.lastSourceTimeSec = sourceTimeSec;
+
+      const seekedBackward = prevSourceTime >= 0 && sourceTimeSec < prevSourceTime - 0.1;
+      const driftedFarAhead =
+        !stream.pullingNext &&
+        stream.currentFrame !== null &&
+        sourceTimeSec > stream.currentFrame.timestamp + 1.0;
+
+      const needsResync = !stream.generator || clipChanged || seekedBackward || driftedFarAhead;
 
       if (needsResync) {
         this.startSequentialVideoStream(
@@ -586,7 +591,7 @@ export class WebCodecsPreviewEngine {
       }
 
       // Advance to pre-decoded nextFrame if its timestamp has arrived
-      if (stream.nextFrame && sourceTimeSec >= stream.nextFrame.timestamp - 0.008) {
+      if (stream.nextFrame && sourceTimeSec >= stream.nextFrame.timestamp - 0.012) {
         stream.currentFrame = stream.nextFrame;
         stream.nextFrame = null;
         this.pullNextSequentialFrame(stream);
@@ -594,6 +599,7 @@ export class WebCodecsPreviewEngine {
         this.pullNextSequentialFrame(stream);
       }
     } else {
+      stream.lastSourceTimeSec = sourceTimeSec;
       // Paused or scrubbing: coalesce rapid requests so at most 1 decode is in flight
       const alreadyClose =
         !clipChanged &&

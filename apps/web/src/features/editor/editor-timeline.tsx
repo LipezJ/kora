@@ -62,9 +62,15 @@ interface TrimDragState {
 
 interface ClipDragState {
   clip: SelectedClipRef;
+  assetId?: string;
   startX: number;
   startY: number;
-  deltaY: number;
+  pointerX: number;
+  pointerY: number;
+  offsetX: number;
+  offsetY: number;
+  widthPx: number;
+  heightPx: number;
   currentStartSec: number;
   targetTrackId: string;
   snappedAnchorSec: number | null;
@@ -124,8 +130,10 @@ export function EditorTimeline({
   const longPressTimerRef = useRef<number | null>(null);
   const pendingDragRef = useRef<{
     clip: SelectedClipRef;
+    assetId?: string;
     startX: number;
     startY: number;
+    rect: DOMRect;
   } | null>(null);
 
   // Extract real video filmstrip frames via WebCodecs (mediabunny)
@@ -419,15 +427,21 @@ export function EditorTimeline({
     }
   };
 
-  // Long-press drag for any clip
-  const handleClipPointerDown = (e: React.PointerEvent<HTMLElement>, clip: SelectedClipRef) => {
+  // Long-press drag for any clip (uses a unified fixed DragOverlay so it never clips under lanes)
+  const handleClipPointerDown = (
+    e: React.PointerEvent<HTMLElement>,
+    clip: SelectedClipRef,
+    assetId?: string,
+  ) => {
     if (activePointersRef.current.size >= 2) return;
     e.stopPropagation();
     clock.pause();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const rect = el.getBoundingClientRect();
 
     cancelPendingDrag();
-    pendingDragRef.current = { clip, startX: e.clientX, startY: e.clientY };
+    pendingDragRef.current = { clip, assetId, startX: e.clientX, startY: e.clientY, rect };
 
     longPressTimerRef.current = window.setTimeout(() => {
       const pending = pendingDragRef.current;
@@ -436,9 +450,15 @@ export function EditorTimeline({
       onSelectClip(pending.clip);
       setClipDrag({
         clip: pending.clip,
+        assetId: pending.assetId,
         startX: pending.startX,
         startY: pending.startY,
-        deltaY: 0,
+        pointerX: pending.startX,
+        pointerY: pending.startY,
+        offsetX: pending.startX - pending.rect.left,
+        offsetY: pending.startY - pending.rect.top,
+        widthPx: pending.rect.width,
+        heightPx: pending.rect.height,
         currentStartSec: pending.clip.startSec,
         targetTrackId: pending.clip.trackId,
         snappedAnchorSec: null,
@@ -463,7 +483,6 @@ export function EditorTimeline({
     e.stopPropagation();
 
     const dx = e.clientX - clipDrag.startX;
-    const dy = e.clientY - clipDrag.startY;
     const rawStart = Math.max(0, clipDrag.clip.startSec + dx / pxPerSec);
     const targetTrackId = resolveTargetTrackAtY(e.clientY, clipDrag.clip);
     const targetLane = visibleLanes.find((l) => l.id === targetTrackId);
@@ -510,7 +529,8 @@ export function EditorTimeline({
       prev
         ? {
             ...prev,
-            deltaY: dy,
+            pointerX: e.clientX,
+            pointerY: e.clientY,
             currentStartSec: finalStart,
             targetTrackId,
             snappedAnchorSec,
@@ -645,9 +665,7 @@ export function EditorTimeline({
     let startSec = clip.startSec;
     let durationSec = clip.durationSec;
 
-    if (isDragging && clipDrag) {
-      startSec = clipDrag.currentStartSec;
-    } else if (isTrimming && trimDrag) {
+    if (isTrimming && trimDrag) {
       if (trimDrag.edge === 'left') {
         startSec = Math.max(0, clip.startSec + trimDrag.deltaSec);
         durationSec = Math.max(0.25, clip.durationSec - trimDrag.deltaSec);
@@ -658,35 +676,75 @@ export function EditorTimeline({
     return { startSec, durationSec, isDragging, isTrimming };
   };
 
-  const renderDropGhost = (lane: ParsedTrackLane, heightClass: string) => {
+  // Unified drop preview ghost across ALL lanes (primary narrative + secondary lanes)
+  const renderDropGhost = (lane: ParsedTrackLane, heightClass: string, radiusClass: string) => {
     if (!clipDrag?.active || clipDrag.targetTrackId !== lane.id) return null;
 
-    if (lane.role === 'narrative') {
-      // Glowing insertion bar at the exact cut slot where the video clip will drop
-      return (
-        <div
-          aria-hidden
-          className={cn(
-            'pointer-events-none absolute top-0 z-30 w-[3px] -translate-x-1/2 rounded-full bg-[#fce588] shadow-[0_0_10px_rgba(252,229,136,0.9)]',
-            heightClass,
-          )}
-          style={{ left: `${clipDrag.currentStartSec * pxPerSec}px` }}
-        />
-      );
-    }
+    const ghostWidth = Math.max(36, clipDrag.clip.durationSec * pxPerSec - 3);
+    return (
+      <div
+        aria-hidden
+        className={cn(
+          'pointer-events-none absolute top-0 z-20 border-2 border-dashed border-[#fce588] bg-[#fce588]/20 transition-[left,width,opacity,transform] duration-150 ease-[var(--ease-out)] [@starting-style]:scale-[0.96] [@starting-style]:opacity-0',
+          heightClass,
+          radiusClass,
+        )}
+        style={{
+          left: `${clipDrag.currentStartSec * pxPerSec}px`,
+          width: `${ghostWidth}px`,
+        }}
+      />
+    );
+  };
+
+  // Unified Floating DragOverlay (position: fixed, z-50) so dragged clips glide above EVERY lane cleanly
+  const renderFloatingDragOverlay = () => {
+    if (!clipDrag?.active) return null;
+    const { clip, assetId, pointerX, pointerY, offsetX, offsetY, widthPx, heightPx } = clipDrag;
+    const frames = assetId ? filmstrips[assetId] : undefined;
+    const fallbackThumb = assetId ? assetThumbnails[assetId] : undefined;
+    const tileCount = Math.max(1, Math.ceil(widthPx / 38));
+
+    const kindStyles =
+      clip.kind === 'graphic'
+        ? 'rounded-[5px] bg-[var(--track-hook)] text-[#0b0b0e] font-bold px-2.5'
+        : clip.kind === 'caption'
+          ? 'rounded-[5px] bg-[var(--track-caption)] text-white font-bold px-2.5'
+          : clip.kind === 'audio'
+            ? 'rounded-[5px] bg-[var(--track-audio)] text-white font-bold px-2.5'
+            : 'rounded-[3px] bg-secondary text-foreground';
 
     return (
       <div
         aria-hidden
         className={cn(
-          'pointer-events-none absolute top-0 z-15 rounded-[5px] border-2 border-dashed border-[#fce588] bg-[#fce588]/15',
-          heightClass,
+          'pointer-events-none fixed left-0 top-0 z-50 flex items-center overflow-hidden shadow-2xl ring-2 ring-[#fce588] transition-opacity duration-150 ease-[var(--ease-out)] [@starting-style]:opacity-0',
+          kindStyles,
         )}
         style={{
-          left: `${clipDrag.currentStartSec * pxPerSec}px`,
-          width: `${Math.max(36, clipDrag.clip.durationSec * pxPerSec - 3)}px`,
+          width: `${widthPx}px`,
+          height: `${heightPx}px`,
+          transform: `translate3d(${(pointerX - offsetX).toFixed(1)}px, ${(pointerY - offsetY).toFixed(1)}px, 0) scale(1.04)`,
+          opacity: 0.94,
         }}
-      />
+      >
+        {(clip.kind === 'narrative' || clip.kind === 'media') && frames && frames.length > 0 ? (
+          <div className="flex h-full w-full divide-x divide-black/25">
+            {Array.from({ length: tileCount }).map((_, tIdx) => {
+              const src = frames[Math.floor((tIdx / tileCount) * frames.length)] ?? frames[0]!;
+              return <img key={tIdx} src={src} alt="" className="h-full min-w-0 flex-1 object-cover" />;
+            })}
+          </div>
+        ) : (clip.kind === 'narrative' || clip.kind === 'media') && fallbackThumb ? (
+          <div className="flex h-full w-full divide-x divide-black/25">
+            {Array.from({ length: tileCount }).map((_, tIdx) => (
+              <img key={tIdx} src={fallbackThumb} alt="" className="h-full min-w-0 flex-1 object-cover" />
+            ))}
+          </div>
+        ) : (
+          <span className="truncate text-[11px]">{clip.label}</span>
+        )}
+      </div>
     );
   };
 
@@ -919,12 +977,12 @@ export function EditorTimeline({
                     <Mic className={cn('size-4', lane.muted && 'opacity-40')} />
                   </button>
 
-                  <div className={cn('relative h-full w-full', clipDrag?.active ? 'overflow-x-clip' : 'overflow-hidden')}>
+                  <div className="relative h-full w-full overflow-hidden">
                     <div
                       ref={setLaneTrackRef(lane.id)}
                       className="absolute left-1/2 top-[3px] flex h-[56px] items-center will-change-transform"
                     >
-                      {renderDropGhost(lane, 'h-[56px]')}
+                      {renderDropGhost(lane, 'h-[56px]', 'rounded-[2px]')}
                       {clips.map((clip, idx) => {
                         const asset = timeline.assets[clip.assetId];
                         const frames = filmstrips[clip.assetId];
@@ -945,9 +1003,19 @@ export function EditorTimeline({
                           speed: clip.speed,
                           muted: clip.muted,
                         };
-                        const { startSec, durationSec, isDragging } = getVisualGeometry(clipRef);
+                        const { startSec, durationSec, isDragging, isTrimming } =
+                          getVisualGeometry(clipRef);
                         const widthPx = Math.max(40, durationSec * pxPerSec - 3);
                         const tileCount = Math.max(1, Math.ceil(widthPx / 42));
+
+                        // Smoothly shift clips right to open space for the drop ghost when reordering/inserting into narrative
+                        const shiftRightPx =
+                          clipDrag?.active &&
+                          clipDrag.targetTrackId === lane.id &&
+                          clipDrag.clip.id !== clip.id &&
+                          clip.startSec >= clipDrag.currentStartSec - 0.01
+                            ? Math.max(36, clipDrag.clip.durationSec * pxPerSec)
+                            : 0;
 
                         // Check if there's a next clip to render a transition node between them
                         const hasNext = idx < clips.length - 1;
@@ -960,21 +1028,23 @@ export function EditorTimeline({
                             <div
                               role="button"
                               tabIndex={0}
-                              onPointerDown={(e) => handleClipPointerDown(e, clipRef)}
+                              onPointerDown={(e) => handleClipPointerDown(e, clipRef, clip.assetId)}
                               onPointerMove={handleClipPointerMove}
                               onPointerUp={(e) => handleClipPointerUp(e, clipRef)}
                               onPointerCancel={(e) => handleClipPointerUp(e, clipRef)}
                               className={cn(
-                                'absolute top-0 flex h-[56px] overflow-hidden rounded-[2px] bg-secondary cursor-pointer transition-opacity',
-                                isSelected ? 'z-10 ring-2 ring-[#fce588]' : '',
-                                isDragging && 'z-20 scale-[1.03] opacity-90 shadow-xl',
+                                'absolute top-0 flex h-[56px] overflow-hidden rounded-[2px] bg-secondary cursor-pointer',
+                                !isTrimming &&
+                                  'transition-[left,width,opacity,transform] duration-200 ease-[var(--ease-out)]',
+                                isSelected && !isDragging ? 'z-10 ring-2 ring-[#fce588]' : '',
+                                isDragging && 'opacity-25',
                               )}
                               style={{
                                 left: `${startSec * pxPerSec}px`,
                                 width: `${widthPx}px`,
                                 transform:
-                                  isDragging && clipDrag
-                                    ? `translate3d(0, ${clipDrag.deltaY}px, 0) scale(1.03)`
+                                  shiftRightPx > 0
+                                    ? `translate3d(${shiftRightPx}px, 0, 0)`
                                     : undefined,
                               }}
                             >
@@ -1102,7 +1172,7 @@ export function EditorTimeline({
                       ref={setLaneTrackRef(lane.id)}
                       className="absolute left-1/2 top-1 h-8 will-change-transform"
                     >
-                      {renderDropGhost(lane, 'h-8')}
+                      {renderDropGhost(lane, 'h-8', 'rounded-[5px]')}
                       {clips.map((clip) => {
                         const isSelected = selectedClip?.id === clip.id;
                         const clipRef: SelectedClipRef = {
@@ -1117,7 +1187,8 @@ export function EditorTimeline({
                           assetDurationSec: timeline.assets[clip.assetId]?.durationSec,
                           muted: clip.muted,
                         };
-                        const { startSec, durationSec, isDragging } = getVisualGeometry(clipRef);
+                        const { startSec, durationSec, isDragging, isTrimming } =
+                          getVisualGeometry(clipRef);
                         const widthPx = Math.max(52, durationSec * pxPerSec - 3);
                         const barCount = Math.max(8, Math.floor(widthPx / 5));
 
@@ -1132,8 +1203,10 @@ export function EditorTimeline({
                             onPointerCancel={(e) => handleClipPointerUp(e, clipRef)}
                             className={cn(
                               'absolute top-0 flex h-8 flex-col justify-between overflow-hidden rounded-[5px] bg-[var(--track-audio)] px-2 pt-0.5 text-left text-white cursor-pointer',
-                              isSelected && 'z-10 ring-2 ring-[#fce588]',
-                              isDragging && 'z-20 scale-[1.03] opacity-90 shadow-xl',
+                              !isTrimming &&
+                                'transition-[left,width,opacity] duration-200 ease-[var(--ease-out)]',
+                              isSelected && !isDragging && 'z-10 ring-2 ring-[#fce588]',
+                              isDragging && 'opacity-25',
                             )}
                             style={{
                               left: `${startSec * pxPerSec}px`,
@@ -1172,7 +1245,7 @@ export function EditorTimeline({
                   key={lane.id}
                   ref={setLaneRowRef(lane.id)}
                   className={cn(
-                    'relative h-[50px] w-full shrink-0 bg-card',
+                    'relative h-[50px] w-full shrink-0 origin-bottom bg-card transition-[opacity,transform,background-color] duration-200 ease-[var(--ease-out)] [@starting-style]:scale-y-95 [@starting-style]:opacity-0',
                     isDropTarget && 'bg-ai-surface/40',
                   )}
                 >
@@ -1225,7 +1298,7 @@ export function EditorTimeline({
                       ref={setLaneTrackRef(lane.id)}
                       className="absolute left-1/2 top-[3px] h-[44px] will-change-transform"
                     >
-                      {renderDropGhost(lane, 'h-[44px]')}
+                      {renderDropGhost(lane, 'h-[44px]', 'rounded-[3px]')}
                       {clips.map((clip, idx) => {
                         const asset = timeline.assets[clip.assetId];
                         const frames = filmstrips[clip.assetId];
@@ -1245,7 +1318,8 @@ export function EditorTimeline({
                           assetDurationSec: asset?.durationSec,
                           muted: clip.muted,
                         };
-                        const { startSec, durationSec, isDragging } = getVisualGeometry(clipRef);
+                        const { startSec, durationSec, isDragging, isTrimming } =
+                          getVisualGeometry(clipRef);
                         const widthPx = Math.max(44, durationSec * pxPerSec - 3);
                         const tileCount = Math.max(1, Math.ceil(widthPx / 34));
 
@@ -1254,22 +1328,20 @@ export function EditorTimeline({
                             key={clip.id}
                             role="button"
                             tabIndex={0}
-                            onPointerDown={(e) => handleClipPointerDown(e, clipRef)}
+                            onPointerDown={(e) => handleClipPointerDown(e, clipRef, clip.assetId)}
                             onPointerMove={handleClipPointerMove}
                             onPointerUp={(e) => handleClipPointerUp(e, clipRef)}
                             onPointerCancel={(e) => handleClipPointerUp(e, clipRef)}
                             className={cn(
-                              'absolute top-0 flex h-[44px] items-center overflow-hidden rounded-[3px] bg-secondary cursor-pointer transition-opacity',
-                              isSelected ? 'z-10 ring-2 ring-[#fce588]' : '',
-                              isDragging && 'z-40 opacity-90 shadow-2xl',
+                              'absolute top-0 flex h-[44px] items-center overflow-hidden rounded-[3px] bg-secondary cursor-pointer',
+                              !isTrimming &&
+                                'transition-[left,width,opacity] duration-200 ease-[var(--ease-out)]',
+                              isSelected && !isDragging ? 'z-10 ring-2 ring-[#fce588]' : '',
+                              isDragging && 'opacity-25',
                             )}
                             style={{
                               left: `${startSec * pxPerSec}px`,
                               width: `${widthPx}px`,
-                              transform:
-                                isDragging && clipDrag
-                                  ? `translate3d(0, ${clipDrag.deltaY}px, 0) scale(1.03)`
-                                  : undefined,
                             }}
                           >
                             {frames && frames.length > 0 ? (
@@ -1355,7 +1427,7 @@ export function EditorTimeline({
                       ref={setLaneTrackRef(lane.id)}
                       className="absolute left-1/2 top-1 h-[30px] will-change-transform"
                     >
-                      {renderDropGhost(lane, 'h-[30px]')}
+                      {renderDropGhost(lane, 'h-[30px]', 'rounded-[5px]')}
                       {clips.map((clip) => {
                         const isSelected = selectedClip?.id === clip.id;
                         const clipRef: SelectedClipRef = {
@@ -1367,7 +1439,8 @@ export function EditorTimeline({
                           endSec: clip.endSec,
                           durationSec: clip.durationSec,
                         };
-                        const { startSec, durationSec, isDragging } = getVisualGeometry(clipRef);
+                        const { startSec, durationSec, isDragging, isTrimming } =
+                          getVisualGeometry(clipRef);
 
                         return (
                           <div
@@ -1380,8 +1453,10 @@ export function EditorTimeline({
                             onPointerCancel={(e) => handleClipPointerUp(e, clipRef)}
                             className={cn(
                               'absolute top-0 flex h-[30px] items-center overflow-hidden rounded-[5px] bg-[var(--track-caption)] px-2.5 text-[11px] font-bold text-white cursor-pointer',
-                              isSelected && 'z-10 ring-2 ring-[#fce588]',
-                              isDragging && 'z-20 scale-[1.03] opacity-90 shadow-xl',
+                              !isTrimming &&
+                                'transition-[left,width,opacity] duration-200 ease-[var(--ease-out)]',
+                              isSelected && !isDragging && 'z-10 ring-2 ring-[#fce588]',
+                              isDragging && 'opacity-25',
                             )}
                             style={{
                               left: `${startSec * pxPerSec}px`,
@@ -1437,6 +1512,7 @@ export function EditorTimeline({
                     ref={setLaneTrackRef(lane.id)}
                     className="absolute left-1/2 top-1 h-[30px] will-change-transform"
                   >
+                    {renderDropGhost(lane, 'h-[30px]', 'rounded-[5px]')}
                     {clips.map((clip) => {
                       const isSelected = selectedClip?.id === clip.id;
                       const clipRef: SelectedClipRef = {
@@ -1448,7 +1524,8 @@ export function EditorTimeline({
                         endSec: clip.endSec,
                         durationSec: clip.durationSec,
                       };
-                      const { startSec, durationSec, isDragging } = getVisualGeometry(clipRef);
+                      const { startSec, durationSec, isDragging, isTrimming } =
+                        getVisualGeometry(clipRef);
 
                       return (
                         <div
@@ -1461,8 +1538,10 @@ export function EditorTimeline({
                           onPointerCancel={(e) => handleClipPointerUp(e, clipRef)}
                           className={cn(
                             'absolute top-0 flex h-[30px] items-center overflow-hidden rounded-[5px] bg-[var(--track-hook)] px-2.5 text-[11px] font-bold text-[#0b0b0e] cursor-pointer',
-                            isSelected && 'z-10 ring-2 ring-[#fce588]',
-                            isDragging && 'z-20 scale-[1.03] opacity-90 shadow-xl',
+                            !isTrimming &&
+                              'transition-[left,width,opacity] duration-200 ease-[var(--ease-out)]',
+                            isSelected && !isDragging && 'z-10 ring-2 ring-[#fce588]',
+                            isDragging && 'opacity-25',
                           )}
                           style={{
                             left: `${startSec * pxPerSec}px`,
@@ -1481,6 +1560,9 @@ export function EditorTimeline({
           })}
         </div>
       </section>
+
+      {/* Unified Floating DragOverlay rendered above all timeline tracks */}
+      {renderFloatingDragOverlay()}
     </div>
   );
 }

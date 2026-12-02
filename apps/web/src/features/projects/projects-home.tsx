@@ -133,7 +133,7 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
                 onClick={() => onOpenProject(proj.id)}
                 className="flex flex-col gap-1.5 text-left transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
               >
-                <div className="relative aspect-[9/14] w-full overflow-hidden rounded-2xl bg-[#1a1a22] border border-white/[0.06]">
+                <div className="relative aspect-[9/14] w-full overflow-hidden rounded-2xl border border-border bg-card">
                   {exported ? (
                     <span className="absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#1a2c22] text-[var(--status-ready)]">
                       <Check className="size-3" strokeWidth={2.75} />

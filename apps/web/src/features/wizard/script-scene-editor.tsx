@@ -182,7 +182,7 @@ export function SceneEditDrawer({
                 <button
                   type="button"
                   onClick={() => onQuickRewrite('reescribir')}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--ai-border)] bg-ai-surface px-3.5 py-1.5 text-xs font-semibold text-[#d8d0ff] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--ai-border)] bg-ai-surface px-3.5 py-1.5 text-xs font-semibold text-ai transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
                 >
                   <Sparkles className="size-3.5 text-ai" weight="fill" />
                   Reescribir
@@ -190,7 +190,7 @@ export function SceneEditDrawer({
                 <button
                   type="button"
                   onClick={() => onQuickRewrite('corto')}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--ai-border)] bg-ai-surface px-3.5 py-1.5 text-xs font-semibold text-[#d8d0ff] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--ai-border)] bg-ai-surface px-3.5 py-1.5 text-xs font-semibold text-ai transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
                 >
                   <Sparkles className="size-3.5 text-ai" weight="fill" />
                   Más corto
@@ -198,7 +198,7 @@ export function SceneEditDrawer({
                 <button
                   type="button"
                   onClick={() => onQuickRewrite('divertido')}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--ai-border)] bg-ai-surface px-3.5 py-1.5 text-xs font-semibold text-[#d8d0ff] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--ai-border)] bg-ai-surface px-3.5 py-1.5 text-xs font-semibold text-ai transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
                 >
                   <Sparkles className="size-3.5 text-ai" weight="fill" />
                   Más divertido

@@ -268,7 +268,8 @@ export function ScenesStep({
                             <img
                               src={thumbUrl}
                               alt={`Toma ${idx + 1}`}
-                              className="h-full w-full object-cover"
+                              draggable={false}
+                              className="pointer-events-none h-full w-full object-cover select-none"
                             />
                           ) : (
                             <div className="flex h-full w-full items-center justify-center bg-secondary text-xs text-muted-foreground">

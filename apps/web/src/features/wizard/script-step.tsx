@@ -138,7 +138,7 @@ export function ScriptStep({
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 px-4 pb-52 pt-3 sm:px-6">
         {state.scenes.length > 0 ? (
           <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface px-3.5 py-2.5">
-            <div className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-[#d8d0ff]">
+            <div className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-ai">
               <Sparkles className="size-3.5 shrink-0 text-ai" weight="fill" />
               <span className="truncate">
                 {state.scenes.length} {state.scenes.length === 1 ? 'escena' : 'escenas'} ·{' '}
@@ -164,7 +164,7 @@ export function ScriptStep({
                     setBusy(false);
                   }
                 }}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-ai/12 px-2.5 py-1.5 text-xs font-semibold text-ai transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
               >
                 <ArrowClockwise className="size-3.5" />
                 Regenerar
@@ -174,7 +174,7 @@ export function ScriptStep({
                   type="button"
                   disabled={busy}
                   onClick={() => void handleUndo()}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-ai/12 px-2.5 py-1.5 text-xs font-semibold text-ai transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
                 >
                   <ArrowUUpLeft className="size-3.5" />
                   Deshacer

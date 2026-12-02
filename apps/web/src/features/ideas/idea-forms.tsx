@@ -342,7 +342,7 @@ export function IdeaScriptForm({
 
         <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 px-4 pb-28 pt-3 sm:px-6">
           <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface px-3.5 py-2.5">
-            <div className="flex items-center gap-2 text-[13px] font-medium text-[#d8d0ff]">
+            <div className="flex items-center gap-2 text-[13px] font-medium text-ai">
               <Sparkles className="size-3.5 text-ai" weight="fill" />
               <span>
                 {scenes.length} {scenes.length === 1 ? 'escena' : 'escenas'} · {totalSec} s

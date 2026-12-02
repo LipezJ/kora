@@ -35,7 +35,7 @@ function ToastList() {
             key={t.id}
             toast={t}
             className={cn(
-              'relative flex items-start gap-2.5 rounded-2xl border border-white/10 bg-[#1a1a22]/95 p-3.5 text-foreground shadow-2xl backdrop-blur-md transition-[transform,opacity] duration-200 ease-[var(--ease-out)] data-[starting-style]:-translate-y-2 data-[starting-style]:opacity-0 data-[ending-style]:-translate-y-2 data-[ending-style]:opacity-0',
+              'relative flex items-start gap-2.5 rounded-2xl border border-border bg-popover/96 p-3.5 text-popover-foreground shadow-2xl backdrop-blur-md transition-[transform,opacity] duration-200 ease-[var(--ease-out)] data-[starting-style]:-translate-y-2 data-[starting-style]:opacity-0 data-[ending-style]:-translate-y-2 data-[ending-style]:opacity-0',
               t.type === 'error' && 'border-destructive/40',
             )}
           >
@@ -54,7 +54,7 @@ function ToastList() {
             </Toast.Content>
             <Toast.Close
               aria-label="Cerrar notificación"
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/10 hover:text-foreground cursor-pointer"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground cursor-pointer"
             >
               <X className="size-3.5" />
             </Toast.Close>

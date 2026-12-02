@@ -54,6 +54,15 @@ export interface StudioContextValue {
   adjustScript: (instruction: string, projectIdOverride?: string) => Promise<string>;
   undoScript: (projectIdOverride?: string) => Promise<void>;
   updateScene: (sceneId: string, patch: Partial<Scene>, projectIdOverride?: string) => Promise<void>;
+  reorderScenes: (orderedIds: string[]) => Promise<void>;
+  uploadTake: (sceneId: string, file: File) => Promise<void>;
+  selectTake: (sceneId: string, takeId: string) => Promise<void>;
+  deleteTake: (sceneId: string, takeId: string) => Promise<void>;
+  generateHookVariants: (
+    sceneId: string,
+    opts?: { currentText?: string; styleId?: string },
+  ) => Promise<string[]>;
+  buildDraft: (opts?: { removeSilences?: boolean; silenceThresholdSec?: number }) => Promise<void>;
   dispatchCommand: (command: ManualEditorCommand) => Promise<void>;
   undoDocument: () => Promise<void>;
   redoDocument: () => Promise<void>;
@@ -319,6 +328,68 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
     [api, state.activeProjectId],
   );
 
+  const reorderScenes = React.useCallback(
+    async (orderedIds: string[]) => {
+      if (!state.activeProjectId) return;
+      const res = await api.reorderScenes(state.activeProjectId, orderedIds);
+      dispatch({ type: 'scenes/updated', scenes: res.scenes });
+    },
+    [api, state.activeProjectId],
+  );
+
+  const uploadTake = React.useCallback(
+    async (sceneId: string, file: File) => {
+      if (!state.activeProjectId) return;
+      await api.uploadTake(state.activeProjectId, sceneId, file);
+      const refreshed = await api.getProject(state.activeProjectId);
+      dispatch({ type: 'project/loaded', detail: refreshed });
+    },
+    [api, state.activeProjectId],
+  );
+
+  const selectTake = React.useCallback(
+    async (sceneId: string, takeId: string) => {
+      if (!state.activeProjectId) return;
+      await api.updateTake(state.activeProjectId, sceneId, takeId, { selected: true });
+      const refreshed = await api.getProject(state.activeProjectId);
+      dispatch({ type: 'project/loaded', detail: refreshed });
+    },
+    [api, state.activeProjectId],
+  );
+
+  const deleteTake = React.useCallback(
+    async (sceneId: string, takeId: string) => {
+      if (!state.activeProjectId) return;
+      await api.deleteTake(state.activeProjectId, sceneId, takeId);
+      const refreshed = await api.getProject(state.activeProjectId);
+      dispatch({ type: 'project/loaded', detail: refreshed });
+    },
+    [api, state.activeProjectId],
+  );
+
+  const generateHookVariants = React.useCallback(
+    async (sceneId: string, opts?: { currentText?: string; styleId?: string }) => {
+      if (!state.activeProjectId) return [];
+      const res = await api.generateHookVariants(state.activeProjectId, sceneId, opts);
+      return res.variants;
+    },
+    [api, state.activeProjectId],
+  );
+
+  const buildDraft = React.useCallback(
+    async (opts?: { removeSilences?: boolean; silenceThresholdSec?: number }) => {
+      if (!state.activeProjectId) return;
+      const res = await api.buildDraft(state.activeProjectId, opts);
+      dispatch({
+        type: 'document/updated',
+        document: res.document,
+        canUndo: true,
+        canRedo: false,
+      });
+    },
+    [api, state.activeProjectId],
+  );
+
   const dispatchCommand = React.useCallback(
     async (command: ManualEditorCommand) => {
       if (!state.activeProjectId) return;
@@ -426,6 +497,12 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       adjustScript,
       undoScript,
       updateScene,
+      reorderScenes,
+      uploadTake,
+      selectTake,
+      deleteTake,
+      generateHookVariants,
+      buildDraft,
       dispatchCommand,
       undoDocument,
       redoDocument,
@@ -456,6 +533,12 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       adjustScript,
       undoScript,
       updateScene,
+      reorderScenes,
+      uploadTake,
+      selectTake,
+      deleteTake,
+      generateHookVariants,
+      buildDraft,
       dispatchCommand,
       undoDocument,
       redoDocument,

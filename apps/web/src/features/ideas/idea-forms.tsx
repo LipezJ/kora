@@ -47,15 +47,30 @@ export interface IdeaBriefFormProps {
 }
 
 export function IdeaBriefForm({ initialIdea, onClose, onSaved }: IdeaBriefFormProps) {
-  const { state, createIdea, updateIdea } = useStudio();
+  const {
+    state,
+    createIdea,
+    updateIdea,
+    addIdeaLinkItem,
+    uploadIdeaItem,
+    deleteIdeaItem,
+  } = useStudio();
+  const [currentIdea, setCurrentIdea] = useState<Idea | null>(initialIdea ?? null);
   const [brandId, setBrandId] = useState<string | undefined>(initialIdea?.brandId);
   const [text, setText] = useState(initialIdea?.text ?? '');
   const [durationSec, setDurationSec] = useState<number>(initialIdea?.targetDurationSec ?? 30);
   const [formatTags, setFormatTags] = useState<string[]>(initialIdea?.formatTags ?? ['review']);
   const [referenceIds, setReferenceIds] = useState<string[]>(initialIdea?.referenceIds ?? []);
+  const [attachments, setAttachments] = useState<ProjectAttachment[]>(
+    initialIdea?.attachments ?? [],
+  );
   const [brandDrawerOpen, setBrandDrawerOpen] = useState(false);
+  const [addRefDrawerOpen, setAddRefDrawerOpen] = useState(false);
   const [refPickerOpen, setRefPickerOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkLabel, setLinkLabel] = useState('');
   const [saving, setSaving] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const selectedBrand: BrandSummary | undefined = state.brands.find((b) => b.id === brandId);
   const referenceSets = state.ideas.filter((i) => i.kind === 'reference');
@@ -63,6 +78,74 @@ export function IdeaBriefForm({ initialIdea, onClose, onSaved }: IdeaBriefFormPr
     .map((id) => referenceSets.find((r) => r.id === id))
     .filter((r): r is Idea => Boolean(r));
   const linkedItems = linkedSets.flatMap((set) => set.items);
+
+  const ensureBriefIdea = async (): Promise<Idea> => {
+    if (currentIdea) return currentIdea;
+    const cleanText = text.trim();
+    const derivedTitle = cleanText.split(/[.!\n]/)[0]?.trim().slice(0, 48) || 'Brief sin título';
+    const created = await createIdea({
+      kind: 'brief',
+      title: derivedTitle,
+      brandId,
+      text: cleanText,
+      targetDurationSec: durationSec,
+      formatTags,
+      referenceIds,
+    });
+    setCurrentIdea(created);
+    return created;
+  };
+
+  const handleAddDirectLink = async () => {
+    const cleanUrl = linkUrl.trim();
+    if (!cleanUrl) return;
+    setSaving(true);
+    try {
+      const target = await ensureBriefIdea();
+      const updated = await addIdeaLinkItem(target.id, {
+        url: cleanUrl,
+        label: linkLabel.trim() || cleanUrl,
+      });
+      setCurrentIdea(updated);
+      setAttachments(updated.attachments);
+      setLinkUrl('');
+      setLinkLabel('');
+      setAddRefDrawerOpen(false);
+    } catch (err) {
+      toast.error('No se pudo agregar el link', err instanceof Error ? err.message : undefined);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUploadDirectFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setSaving(true);
+    try {
+      const target = await ensureBriefIdea();
+      let latest = target;
+      for (const file of Array.from(files)) {
+        latest = await uploadIdeaItem(target.id, file);
+      }
+      setCurrentIdea(latest);
+      setAttachments(latest.attachments);
+      setAddRefDrawerOpen(false);
+    } catch (err) {
+      toast.error('No se pudo subir el archivo', err instanceof Error ? err.message : undefined);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveDirectAttachment = async (attId: string) => {
+    if (!currentIdea) {
+      setAttachments((prev) => prev.filter((a) => a.id !== attId));
+      return;
+    }
+    const updated = await deleteIdeaItem(currentIdea.id, attId);
+    setCurrentIdea(updated);
+    setAttachments(updated.attachments);
+  };
 
   const handlePaste = async () => {
     try {
@@ -83,8 +166,8 @@ export function IdeaBriefForm({ initialIdea, onClose, onSaved }: IdeaBriefFormPr
     setSaving(true);
     try {
       const derivedTitle = cleanText.split(/[.!\n]/)[0]?.trim().slice(0, 48) || 'Brief sin título';
-      const saved = initialIdea
-        ? await updateIdea(initialIdea.id, {
+      const saved = currentIdea
+        ? await updateIdea(currentIdea.id, {
             title: derivedTitle,
             brandId,
             text: cleanText,
@@ -100,6 +183,7 @@ export function IdeaBriefForm({ initialIdea, onClose, onSaved }: IdeaBriefFormPr
             targetDurationSec: durationSec,
             formatTags,
             referenceIds,
+            attachments,
           });
       toast.success(initialIdea ? 'Brief actualizado' : 'Brief guardado en Ideas');
       onSaved(saved);
@@ -206,12 +290,36 @@ export function IdeaBriefForm({ initialIdea, onClose, onSaved }: IdeaBriefFormPr
           <div className="no-scrollbar -mx-1.5 -my-1 flex items-center gap-2 overflow-x-auto px-1.5 py-1">
             <button
               type="button"
-              aria-label="Añadir conjunto de referencias"
-              onClick={() => setRefPickerOpen(true)}
+              aria-label="Añadir referencia"
+              onClick={() => setAddRefDrawerOpen(true)}
               className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground active:scale-[0.94] cursor-pointer"
             >
               <Plus className="size-4.5" />
             </button>
+
+            {attachments.map((att) => (
+              <span
+                key={att.id}
+                className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-medium text-foreground"
+              >
+                {att.kind === 'pdf' ? (
+                  <FileText className="size-3.5 text-muted-foreground" />
+                ) : att.kind === 'image' ? (
+                  <ImageIcon className="size-3.5 text-muted-foreground" />
+                ) : (
+                  <LinkSimple className="size-3.5 text-muted-foreground" />
+                )}
+                <span className="max-w-[160px] truncate">{att.label}</span>
+                <button
+                  type="button"
+                  aria-label={`Quitar ${att.label}`}
+                  onClick={() => void handleRemoveDirectAttachment(att.id)}
+                  className="text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </span>
+            ))}
 
             {linkedSets.map((set) => (
               <span
@@ -337,6 +445,70 @@ export function IdeaBriefForm({ initialIdea, onClose, onSaved }: IdeaBriefFormPr
                 {brandId === b.id ? <Check className="size-4" /> : null}
               </button>
             ))}
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        accept="video/*,image/*,application/pdf"
+        className="hidden"
+        onChange={(e) => {
+          void handleUploadDirectFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Add Reference Drawer: File, Link, or Reference Set */}
+      <Sheet open={addRefDrawerOpen} onOpenChange={setAddRefDrawerOpen}>
+        <SheetContent side="bottom">
+          <SheetTitle className="mb-3 text-base font-bold">Añadir referencia</SheetTitle>
+          <div className="flex flex-col gap-3">
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-primary text-sm font-semibold text-primary-foreground cursor-pointer"
+            >
+              <UploadSimple className="size-4" />
+              Subir video, imagen o PDF
+            </button>
+
+            {referenceSets.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAddRefDrawerOpen(false);
+                  setRefPickerOpen(true);
+                }}
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl border border-border bg-card text-sm font-semibold text-foreground cursor-pointer"
+              >
+                <LinkSimple className="size-4" />
+                Elegir conjunto de Ideas
+              </button>
+            ) : null}
+
+            <input
+              value={linkUrl}
+              onChange={(e) => setLinkUrl(e.target.value)}
+              placeholder="O pega un link de Reel, TikTok o YouTube..."
+              className="h-12 rounded-2xl border border-border bg-background px-4 text-[16px] text-foreground focus:outline-none"
+            />
+            <input
+              value={linkLabel}
+              onChange={(e) => setLinkLabel(e.target.value)}
+              placeholder="Etiqueta corta (opcional)"
+              className="h-11 rounded-2xl border border-border bg-background px-4 text-[16px] text-foreground focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={!linkUrl.trim() || saving}
+              onClick={() => void handleAddDirectLink()}
+              className="inline-flex h-11 w-full items-center justify-center rounded-2xl bg-secondary text-sm font-semibold text-foreground disabled:opacity-45 cursor-pointer"
+            >
+              Guardar link
+            </button>
           </div>
         </SheetContent>
       </Sheet>

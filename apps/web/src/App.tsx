@@ -94,6 +94,9 @@ export function App() {
   }
 
   if (screen.kind === 'wizard') {
+    const goToStep = (step: 1 | 2 | 3) =>
+      setScreen({ kind: 'wizard', step, title: state.summary?.title ?? screen.title });
+
     if (screen.step === 1) {
       return (
         <BriefStep
@@ -101,6 +104,7 @@ export function App() {
           onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
           onCreateNewBrand={() => setScreen({ kind: 'brand-form', returnTo: 'wizard' })}
           onScriptReady={(title) => setScreen({ kind: 'wizard', step: 2, title })}
+          onSelectStep={goToStep}
         />
       );
     }
@@ -108,15 +112,20 @@ export function App() {
       return (
         <ScriptStep
           projectTitle={screen.title}
-          onBack={() => setScreen({ kind: 'wizard', step: 1, title: screen.title })}
-          onNextScenes={() => setScreen({ kind: 'wizard', step: 3, title: screen.title })}
+          onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
+          onSelectStep={goToStep}
+          onNextScenes={() => goToStep(3)}
         />
       );
     }
     return (
       <ScenesStep
-        onBack={() => setScreen({ kind: 'wizard', step: 2, title: screen.title })}
-        onBuildDraft={() => setScreen({ kind: 'editor', title: screen.title })}
+        projectTitle={screen.title}
+        onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
+        onSelectStep={goToStep}
+        onBuildDraft={() =>
+          setScreen({ kind: 'editor', title: state.summary?.title ?? screen.title })
+        }
       />
     );
   }
@@ -127,6 +136,9 @@ export function App() {
         projectTitle={screen.title}
         onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
         onOpenLibrary={() => setScreen({ kind: 'tab', tab: 'library' })}
+        onNavigateWizardStep={(step) =>
+          setScreen({ kind: 'wizard', step, title: state.summary?.title ?? screen.title })
+        }
       />
     );
   }

@@ -41,6 +41,7 @@ export interface BriefStepProps {
   onClose: () => void;
   onCreateNewBrand: () => void;
   onScriptReady: (projectTitle: string) => void;
+  onSelectStep?: (step: 1 | 2 | 3) => void;
 }
 
 export function BriefStep({
@@ -48,6 +49,7 @@ export function BriefStep({
   onClose,
   onCreateNewBrand,
   onScriptReady,
+  onSelectStep,
 }: BriefStepProps) {
   const {
     state,
@@ -229,13 +231,23 @@ export function BriefStep({
   const selectedLogoName = mediaBasename(selectedBrand?.logoPath);
   const selectedLogoUrl = selectedLogoName ? api.getBrandAssetUrl(selectedLogoName) : null;
 
+  const hasScript = state.scenes.length > 0;
+  const hasAnyTake = state.scenes.some((s) => s.takes.length > 0);
+
   return (
     <div className="flex min-h-dvh flex-col bg-background">
       <WizardHeader
         title={state.summary?.title ?? 'Nuevo proyecto'}
         step={1}
+        mode={hasScript ? 'tabs' : 'new'}
         leftAction="close"
         onLeftAction={onClose}
+        onSelectStep={onSelectStep}
+        completedSteps={{
+          1: Boolean(text.trim() || attachments.length > 0),
+          2: hasScript,
+          3: hasAnyTake,
+        }}
       />
 
       <input

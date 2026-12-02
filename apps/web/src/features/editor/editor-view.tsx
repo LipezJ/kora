@@ -17,7 +17,9 @@ import {
   UserFocus as ScanFace,
   X,
 } from '@phosphor-icons/react';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { useState } from 'react';
+import type { WizardStage } from '@/components/layout/wizard-header';
 import { DrawerActionHeader } from '@/components/ui/drawer';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
@@ -56,9 +58,15 @@ export interface EditorViewProps {
   projectTitle: string;
   onClose: () => void;
   onOpenLibrary: () => void;
+  onNavigateWizardStep: (step: WizardStage) => void;
 }
 
-export function EditorView({ projectTitle, onClose, onOpenLibrary }: EditorViewProps) {
+export function EditorView({
+  projectTitle,
+  onClose,
+  onOpenLibrary,
+  onNavigateWizardStep,
+}: EditorViewProps) {
   const { state } = useStudio();
   const [sheet, setSheet] = useState<ActiveSheet>(null);
   const [hookText, setHookText] = useState('');
@@ -83,10 +91,44 @@ export function EditorView({ projectTitle, onClose, onOpenLibrary }: EditorViewP
           >
             <X className="size-5" />
           </button>
-          <div className="flex min-w-0 items-center gap-1 text-[15px] font-semibold tracking-tight">
-            <span className="truncate">{title}</span>
-            <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
-          </div>
+          <Menu>
+            <MenuTrigger className="flex min-w-0 items-center gap-1 rounded-xl px-2 py-1 text-[15px] font-semibold tracking-tight text-foreground transition-colors hover:bg-secondary/70 active:scale-[0.97] cursor-pointer">
+              <span className="truncate">{title}</span>
+              <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+            </MenuTrigger>
+            <MenuContent
+              side="bottom"
+              align="start"
+              sideOffset={8}
+              collisionPadding={16}
+              className="z-50 flex w-[184px] flex-col divide-y divide-border overflow-hidden rounded-2xl border border-border bg-popover/96 shadow-2xl backdrop-blur-xl outline-none transition-[transform,opacity] duration-200 ease-[var(--ease-out)] [@starting-style]:scale-95 [@starting-style]:opacity-0"
+            >
+              <MenuItem
+                value="brief"
+                label="Ver brief"
+                onSelect={() => onNavigateWizardStep(1)}
+                className="flex h-11 items-center justify-between px-4 text-[14px] font-medium text-foreground outline-none transition-colors data-[highlighted]:bg-secondary/70 cursor-pointer"
+              >
+                <span>Brief</span>
+              </MenuItem>
+              <MenuItem
+                value="script"
+                label="Ver guión"
+                onSelect={() => onNavigateWizardStep(2)}
+                className="flex h-11 items-center justify-between px-4 text-[14px] font-medium text-foreground outline-none transition-colors data-[highlighted]:bg-secondary/70 cursor-pointer"
+              >
+                <span>Guión</span>
+              </MenuItem>
+              <MenuItem
+                value="scenes"
+                label="Ver tomas"
+                onSelect={() => onNavigateWizardStep(3)}
+                className="flex h-11 items-center justify-between px-4 text-[14px] font-medium text-foreground outline-none transition-colors data-[highlighted]:bg-secondary/70 cursor-pointer"
+              >
+                <span>Tomas</span>
+              </MenuItem>
+            </MenuContent>
+          </Menu>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">

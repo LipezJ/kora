@@ -53,6 +53,7 @@ export interface StudioContextValue {
   generateScript: (regenerate?: boolean, projectIdOverride?: string) => Promise<Scene[]>;
   adjustScript: (instruction: string, projectIdOverride?: string) => Promise<string>;
   undoScript: (projectIdOverride?: string) => Promise<void>;
+  createScene: (input: Partial<Scene>, projectIdOverride?: string) => Promise<Scene | null>;
   updateScene: (sceneId: string, patch: Partial<Scene>, projectIdOverride?: string) => Promise<void>;
   reorderScenes: (orderedIds: string[]) => Promise<void>;
   uploadTake: (sceneId: string, file: File) => Promise<void>;
@@ -318,6 +319,18 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
     [api, state.activeProjectId],
   );
 
+  const createScene = React.useCallback(
+    async (input: Partial<Scene>, projectIdOverride?: string) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return null;
+      const res = await api.createScene(targetId, input);
+      const nextScenes = res.scenes ?? [...state.scenes, res.scene];
+      dispatch({ type: 'scenes/updated', scenes: nextScenes });
+      return res.scene;
+    },
+    [api, state.activeProjectId, state.scenes],
+  );
+
   const updateScene = React.useCallback(
     async (sceneId: string, patch: Partial<Scene>, projectIdOverride?: string) => {
       const targetId = projectIdOverride ?? state.activeProjectId;
@@ -496,6 +509,7 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       generateScript,
       adjustScript,
       undoScript,
+      createScene,
       updateScene,
       reorderScenes,
       uploadTake,
@@ -532,6 +546,7 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       generateScript,
       adjustScript,
       undoScript,
+      createScene,
       updateScene,
       reorderScenes,
       uploadTake,

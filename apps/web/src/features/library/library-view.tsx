@@ -281,8 +281,9 @@ export function LibraryView() {
             <div key={item.id} className="flex flex-col gap-1.5">
               <div className="relative flex aspect-[9/14] w-full items-center justify-center overflow-hidden rounded-2xl border border-white/[0.06] bg-card p-2 text-center">
                 {item.source === 'ai' ? (
-                  <span className="absolute left-1.5 top-1.5 rounded-full bg-[#241c3d] px-1.5 py-0.5 text-[9px] font-bold text-[#c7b9ff]">
-                    ✦ IA
+                  <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-0.5 rounded-full bg-[#241c3d] px-1.5 py-0.5 text-[9px] font-bold text-[#c7b9ff]">
+                    <Sparkle className="size-2.5" weight="fill" />
+                    IA
                   </span>
                 ) : null}
                 <span className="text-xs font-bold leading-tight text-foreground">{item.name}</span>

@@ -459,7 +459,7 @@ export function PickReferenceSetDrawer({
 
           {referenceSets.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
-              Crea conjuntos en Ideas → Referencias para reutilizarlos en tus briefs.
+              Crea conjuntos en Ideas (Referencias) para reutilizarlos en tus briefs.
             </p>
           ) : (
             <div className="flex max-h-[46dvh] flex-col gap-2 overflow-y-auto">

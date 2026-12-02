@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
-import { readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, readFile, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -13,6 +15,7 @@ export interface CutoutResult {
 
 export interface CutoutProvider {
   readonly name: string;
+  readonly outputExt?: string;
   generateMatte(inputVideoPath: string, outputMattePath: string): Promise<void>;
 }
 
@@ -84,6 +87,41 @@ export class LocalCommandCutoutProvider implements CutoutProvider {
   }
 }
 
+/**
+ * Native macOS Apple Vision person segmentation (`VNGeneratePersonSegmentationRequest`).
+ * Runs 100% locally on Apple Neural Engine ($0, zero API keys), outputs H.264 grayscale matte MP4.
+ */
+export class MacVisionCutoutProvider implements CutoutProvider {
+  readonly name = 'mac-vision';
+  readonly outputExt = '.mp4';
+  private compilePromise: Promise<string> | null = null;
+
+  private async ensureBinary(): Promise<string> {
+    const binPath = join(tmpdir(), 'kora-vision-cutout-v1');
+    try {
+      await access(binPath);
+      return binPath;
+    } catch {
+      // Needs one-time compilation
+    }
+
+    if (!this.compilePromise) {
+      const swiftSrc = join(dirname(fileURLToPath(import.meta.url)), 'mac-vision-cutout.swift');
+      this.compilePromise = execFileAsync('swiftc', ['-O', swiftSrc, '-o', binPath], {
+        timeout: 60_000,
+      }).then(() => binPath);
+    }
+    return this.compilePromise;
+  }
+
+  async generateMatte(inputVideoPath: string, outputMattePath: string): Promise<void> {
+    const binPath = await this.ensureBinary();
+    await execFileAsync(binPath, [inputVideoPath, outputMattePath], {
+      timeout: 180_000,
+    });
+  }
+}
+
 export class CutoutService {
   constructor(private readonly provider: CutoutProvider) {}
 
@@ -92,7 +130,8 @@ export class CutoutService {
     assetId: string,
     inputVideoPath: string,
   ): Promise<CutoutResult> {
-    const outputMattePath = join(mattesDir, `${assetId}.webm`);
+    const ext = this.provider.outputExt ?? '.webm';
+    const outputMattePath = join(mattesDir, `${assetId}${ext}`);
     try {
       const info = await stat(outputMattePath);
       if (info.size > 0) {

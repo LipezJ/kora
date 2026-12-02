@@ -3,6 +3,7 @@ export interface ParsedAsset {
   kind: 'video' | 'image' | 'audio';
   label: string;
   url: string | null;
+  matteUrl: string | null;
   durationSec: number;
   hasAudio: boolean;
 }
@@ -242,6 +243,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
       kind,
       label: String(rec.label ?? id),
       url: typeof locator?.remoteUrl === 'string' ? locator.remoteUrl : null,
+      matteUrl: typeof rec.matteUrl === 'string' ? rec.matteUrl : null,
       durationSec: asNumber(meta?.durationSec, 0),
       hasAudio: Boolean(meta?.hasAudio),
     };

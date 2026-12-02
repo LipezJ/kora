@@ -347,7 +347,13 @@ export class WebCodecsPreviewEngine {
 
   private assets = new Map<string, AssetHandle>();
   private mainStream: VideoLayerStream = createEmptyVideoStream();
+  private mainMatteStream: VideoLayerStream = createEmptyVideoStream();
   private overlayStream: VideoLayerStream = createEmptyVideoStream();
+  private overlayMatteStream: VideoLayerStream = createEmptyVideoStream();
+  private cutoutCanvas: HTMLCanvasElement | null = null;
+  private cutoutCtx: CanvasRenderingContext2D | null = null;
+  private matteWorkCanvas: HTMLCanvasElement | null = null;
+  private matteWorkCtx: CanvasRenderingContext2D | null = null;
 
   private audioCtx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -392,7 +398,9 @@ export class WebCodecsPreviewEngine {
     this.timeline = timeline;
     this.syncAssets(timeline);
     this.resetVideoStream(this.mainStream);
+    this.resetVideoStream(this.mainMatteStream);
     this.resetVideoStream(this.overlayStream);
+    this.resetVideoStream(this.overlayMatteStream);
     this.stopAudioStream(this.narrativeAudio);
     this.stopAudioStream(this.overlayAudio);
     this.stopAudioStream(this.trackAudio);
@@ -434,7 +442,9 @@ export class WebCodecsPreviewEngine {
       this.renderAt(this.currentSec);
     } else {
       this.cancelVideoGenerator(this.mainStream);
+      this.cancelVideoGenerator(this.mainMatteStream);
       this.cancelVideoGenerator(this.overlayStream);
+      this.cancelVideoGenerator(this.overlayMatteStream);
       this.stopAudioStream(this.narrativeAudio);
       this.stopAudioStream(this.overlayAudio);
       this.stopAudioStream(this.trackAudio);
@@ -471,9 +481,24 @@ export class WebCodecsPreviewEngine {
         frame.narrative.clip.muted,
         frame.narrative.clip.volume,
       );
+      if (frame.narrative.clip.personMatte && frame.narrative.asset.matteUrl) {
+        this.updateVideoStream(
+          this.mainMatteStream,
+          `${frame.narrative.clip.id}:matte:${frame.narrative.asset.matteUrl}`,
+          frame.narrative.asset.matteUrl,
+          frame.narrative.sourceTimeSec,
+          frame.narrative.clip.sourceOutSec,
+        );
+      } else {
+        this.cancelVideoGenerator(this.mainMatteStream);
+        this.mainMatteStream.clipKey = null;
+        this.mainMatteStream.currentFrame = null;
+      }
     } else {
       this.cancelVideoGenerator(this.mainStream);
       this.mainStream.clipKey = null;
+      this.cancelVideoGenerator(this.mainMatteStream);
+      this.mainMatteStream.clipKey = null;
       this.stopAudioStream(this.narrativeAudio);
     }
 
@@ -498,9 +523,24 @@ export class WebCodecsPreviewEngine {
         frame.mediaOverlay.clip.muted,
         frame.mediaOverlay.clip.volume,
       );
+      if (frame.mediaOverlay.clip.personMatte && frame.mediaOverlay.asset.matteUrl) {
+        this.updateVideoStream(
+          this.overlayMatteStream,
+          `${frame.mediaOverlay.clip.id}:matte:${frame.mediaOverlay.asset.matteUrl}`,
+          frame.mediaOverlay.asset.matteUrl,
+          frame.mediaOverlay.sourceTimeSec,
+          ovEnd,
+        );
+      } else {
+        this.cancelVideoGenerator(this.overlayMatteStream);
+        this.overlayMatteStream.clipKey = null;
+        this.overlayMatteStream.currentFrame = null;
+      }
     } else {
       this.cancelVideoGenerator(this.overlayStream);
       this.overlayStream.clipKey = null;
+      this.cancelVideoGenerator(this.overlayMatteStream);
+      this.overlayMatteStream.clipKey = null;
       this.stopAudioStream(this.overlayAudio);
     }
 
@@ -528,7 +568,9 @@ export class WebCodecsPreviewEngine {
     this.disposed = true;
     this.playing = false;
     this.resetVideoStream(this.mainStream);
+    this.resetVideoStream(this.mainMatteStream);
     this.resetVideoStream(this.overlayStream);
+    this.resetVideoStream(this.overlayMatteStream);
     this.stopAudioStream(this.narrativeAudio);
     this.stopAudioStream(this.overlayAudio);
     this.stopAudioStream(this.trackAudio);
@@ -548,10 +590,23 @@ export class WebCodecsPreviewEngine {
   private syncAssets(timeline: ParsedTimeline): void {
     const activeUrls = new Set<string>();
     for (const asset of Object.values(timeline.assets)) {
-      if (!asset.url) continue;
-      activeUrls.add(asset.url);
-      if (!this.assets.has(asset.url)) {
-        this.loadAsset(asset);
+      if (asset.url) {
+        activeUrls.add(asset.url);
+        if (!this.assets.has(asset.url)) {
+          this.loadAsset(asset);
+        }
+      }
+      if (asset.matteUrl) {
+        activeUrls.add(asset.matteUrl);
+        if (!this.assets.has(asset.matteUrl)) {
+          this.loadAsset({
+            ...asset,
+            id: `${asset.id}_matte`,
+            kind: 'video',
+            url: asset.matteUrl,
+            hasAudio: false,
+          });
+        }
       }
     }
 
@@ -1059,6 +1114,54 @@ export class WebCodecsPreviewEngine {
     })();
   }
 
+  /**
+   * Composites a video frame with a grayscale alpha matte (white = foreground, black = background)
+   * onto a cached offscreen canvas so the subject renders cleanly with real transparency.
+   */
+  private composeMatteCutout(
+    source: CanvasImageSource,
+    matte: CanvasImageSource,
+    w: number,
+    h: number,
+  ): HTMLCanvasElement | null {
+    const rw = Math.max(2, Math.round(w));
+    const rh = Math.max(2, Math.round(h));
+    if (!this.cutoutCanvas) {
+      this.cutoutCanvas = document.createElement('canvas');
+      this.cutoutCtx = this.cutoutCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!this.matteWorkCanvas) {
+      this.matteWorkCanvas = document.createElement('canvas');
+      this.matteWorkCtx = this.matteWorkCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    const cCtx = this.cutoutCtx;
+    const mCtx = this.matteWorkCtx;
+    if (!cCtx || !mCtx) return null;
+
+    if (this.cutoutCanvas.width !== rw || this.cutoutCanvas.height !== rh) {
+      this.cutoutCanvas.width = rw;
+      this.cutoutCanvas.height = rh;
+      this.matteWorkCanvas.width = rw;
+      this.matteWorkCanvas.height = rh;
+    }
+
+    cCtx.clearRect(0, 0, rw, rh);
+    cCtx.drawImage(source, 0, 0, rw, rh);
+    mCtx.clearRect(0, 0, rw, rh);
+    mCtx.drawImage(matte, 0, 0, rw, rh);
+
+    const srcData = cCtx.getImageData(0, 0, rw, rh);
+    const maskData = mCtx.getImageData(0, 0, rw, rh);
+    const s = srcData.data;
+    const m = maskData.data;
+    for (let i = 0; i < s.length; i += 4) {
+      // Grayscale matte luminance (R channel) drives alpha
+      s[i + 3] = m[i]!;
+    }
+    cCtx.putImageData(srcData, 0, 0);
+    return this.cutoutCanvas;
+  }
+
   private drawCurrentComposite(): void {
     if (this.disposed) return;
     this.drawComposite(evaluatePlaybackFrame(this.timeline, this.currentSec));
@@ -1081,7 +1184,34 @@ export class WebCodecsPreviewEngine {
     const transitionShiftX =
       tr?.effect === 'whip_pan' ? Math.sin(tr.progress * Math.PI) * -0.18 * W : 0;
 
+    // Pre-resolve active graphics so `personLayer === 'behind'` can render behind the cutout subject
+    const activeGraphics =
+      this.draftHook && this.draftHook.text.trim()
+        ? [
+            {
+              id: '__draft__',
+              text: this.draftHook.text,
+              styleId: this.draftHook.styleId,
+              personLayer: this.draftHook.layer,
+              color: this.draftHook.color,
+              fontFamily: this.draftHook.fontFamily,
+              x: 0,
+              y: 0,
+              scale: 1,
+              rotation: 0,
+            },
+          ]
+        : frame.graphics;
+    const behindGraphics = activeGraphics.filter((g) => g.personLayer === 'behind');
+    const frontGraphics = activeGraphics.filter((g) => g.personLayer !== 'behind');
+
     // 1. Primary Narrative Layer
+    const hasMainMatte = Boolean(
+      frame.narrative?.clip.personMatte &&
+        this.mainStream.currentFrame &&
+        this.mainMatteStream.currentFrame,
+    );
+
     if (frame.narrative && frame.narrative.asset.url) {
       const liveNav =
         this.liveTransform?.kind === 'narrative' &&
@@ -1096,51 +1226,99 @@ export class WebCodecsPreviewEngine {
       const offsetX = (oxPct / 100) * W + transitionShiftX;
       const offsetY = (oyPct / 100) * H;
 
-      ctx.save();
-      ctx.globalAlpha = transitionOpacity;
-      ctx.translate(W / 2 + offsetX, H / 2 + offsetY);
-      if (rotDeg !== 0) {
-        ctx.rotate((rotDeg * Math.PI) / 180);
-      }
-      ctx.scale(zoom, zoom);
-      ctx.translate(-W / 2, -H / 2);
+      const drawNavTransform = (drawFn: () => void) => {
+        ctx.save();
+        ctx.globalAlpha = transitionOpacity;
+        ctx.translate(W / 2 + offsetX, H / 2 + offsetY);
+        if (rotDeg !== 0) ctx.rotate((rotDeg * Math.PI) / 180);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-W / 2, -H / 2);
+        drawFn();
+        ctx.restore();
+      };
 
       const handle = this.assets.get(frame.narrative.asset.url);
-      if (frame.narrative.asset.kind === 'video') {
-        if (this.mainStream.currentFrame) {
-          ctx.drawImage(this.mainStream.currentFrame.canvas, 0, 0, W, H);
-        } else if (
-          handle?.kind === 'video' &&
-          handle.fallbackVideo &&
-          handle.fallbackVideo.readyState >= 2
-        ) {
-          drawCoverImage(
-            ctx,
-            handle.fallbackVideo,
-            handle.fallbackVideo.videoWidth,
-            handle.fallbackVideo.videoHeight,
-            0,
-            0,
-            W,
-            H,
-          );
+      if (hasMainMatte && this.mainStream.currentFrame && this.mainMatteStream.currentFrame) {
+        if (behindGraphics.length > 0) {
+          // Text-behind-person: full video -> behind graphics -> cutout subject on top
+          drawNavTransform(() => {
+            ctx.drawImage(this.mainStream.currentFrame!.canvas, 0, 0, W, H);
+          });
+          behindGraphics.forEach((g, idx) => {
+            const liveG =
+              this.liveTransform?.kind === 'graphic' && this.liveTransform.clipId === g.id
+                ? this.liveTransform
+                : null;
+            this.drawHookGraphic(
+              ctx,
+              g.text,
+              g.styleId,
+              W,
+              W / 2 + ((liveG?.x ?? g.x ?? 0) / 100) * W,
+              (0.18 + idx * 0.11) * H + ((liveG?.y ?? g.y ?? 0) / 100) * H,
+              liveG?.scale ?? g.scale ?? 1,
+              liveG?.rotation ?? g.rotation ?? 0,
+              g.color,
+              g.fontFamily,
+            );
+          });
+        } else {
+          // Isolated subject preview on clean dark studio backdrop
+          const grad = ctx.createRadialGradient(W / 2, H * 0.42, 40, W / 2, H * 0.5, H * 0.65);
+          grad.addColorStop(0, '#23232c');
+          grad.addColorStop(1, '#0c0c10');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, W, H);
         }
-      } else if (handle?.kind === 'image' && handle.mode === 'ready' && handle.image) {
-        drawCoverImage(
-          ctx,
-          handle.image,
-          handle.image.naturalWidth,
-          handle.image.naturalHeight,
-          0,
-          0,
+        const cut = this.composeMatteCutout(
+          this.mainStream.currentFrame.canvas,
+          this.mainMatteStream.currentFrame.canvas,
           W,
           H,
         );
+        if (cut) {
+          drawNavTransform(() => {
+            ctx.drawImage(cut, 0, 0, W, H);
+          });
+        }
+      } else {
+        drawNavTransform(() => {
+          if (frame.narrative!.asset.kind === 'video') {
+            if (this.mainStream.currentFrame) {
+              ctx.drawImage(this.mainStream.currentFrame.canvas, 0, 0, W, H);
+            } else if (
+              handle?.kind === 'video' &&
+              handle.fallbackVideo &&
+              handle.fallbackVideo.readyState >= 2
+            ) {
+              drawCoverImage(
+                ctx,
+                handle.fallbackVideo,
+                handle.fallbackVideo.videoWidth,
+                handle.fallbackVideo.videoHeight,
+                0,
+                0,
+                W,
+                H,
+              );
+            }
+          } else if (handle?.kind === 'image' && handle.mode === 'ready' && handle.image) {
+            drawCoverImage(
+              ctx,
+              handle.image,
+              handle.image.naturalWidth,
+              handle.image.naturalHeight,
+              0,
+              0,
+              W,
+              H,
+            );
+          }
+        });
       }
-      ctx.restore();
     }
 
-    // 2. Composite Media Overlay Layer (B-roll / Split-screen / PiP bubble)
+    // 2. Composite Media Overlay Layer (B-roll / Split-screen / PiP bubble / Cutout subject)
     if (frame.mediaOverlay && frame.mediaOverlay.asset.url) {
       const liveOv =
         this.liveTransform?.kind === 'media' &&
@@ -1155,61 +1333,80 @@ export class WebCodecsPreviewEngine {
       const ovRot = liveOv?.rotation ?? pip?.rotation ?? 0;
       const radius = (pip?.borderRadius ?? 16) * 1.5;
 
+      const hasOverlayMatte = Boolean(
+        frame.mediaOverlay.clip.personMatte &&
+          this.overlayStream.currentFrame &&
+          this.overlayMatteStream.currentFrame,
+      );
+
       ctx.save();
       if (ovRot !== 0) {
         ctx.translate(ox + ow / 2, oy + oh / 2);
         ctx.rotate((ovRot * Math.PI) / 180);
         ctx.translate(-(ox + ow / 2), -(oy + oh / 2));
       }
-      drawRoundedRectPath(ctx, ox, oy, ow, oh, radius);
-      ctx.clip();
 
-      const ovHandle = this.assets.get(frame.mediaOverlay.asset.url);
-      if (frame.mediaOverlay.asset.kind === 'video') {
-        if (this.overlayStream.currentFrame) {
+      if (hasOverlayMatte && this.overlayStream.currentFrame && this.overlayMatteStream.currentFrame) {
+        const cut = this.composeMatteCutout(
+          this.overlayStream.currentFrame.canvas,
+          this.overlayMatteStream.currentFrame.canvas,
+          Math.min(W, Math.max(120, Math.round(ow))),
+          Math.min(H, Math.max(120, Math.round(oh))),
+        );
+        if (cut) {
+          ctx.drawImage(cut, ox, oy, ow, oh);
+        }
+      } else {
+        drawRoundedRectPath(ctx, ox, oy, ow, oh, radius);
+        ctx.clip();
+
+        const ovHandle = this.assets.get(frame.mediaOverlay.asset.url);
+        if (frame.mediaOverlay.asset.kind === 'video') {
+          if (this.overlayStream.currentFrame) {
+            drawCoverImage(
+              ctx,
+              this.overlayStream.currentFrame.canvas,
+              this.overlayStream.currentFrame.canvas.width,
+              this.overlayStream.currentFrame.canvas.height,
+              ox,
+              oy,
+              ow,
+              oh,
+            );
+          } else if (
+            ovHandle?.kind === 'video' &&
+            ovHandle.fallbackVideo &&
+            ovHandle.fallbackVideo.readyState >= 2
+          ) {
+            drawCoverImage(
+              ctx,
+              ovHandle.fallbackVideo,
+              ovHandle.fallbackVideo.videoWidth,
+              ovHandle.fallbackVideo.videoHeight,
+              ox,
+              oy,
+              ow,
+              oh,
+            );
+          }
+        } else if (ovHandle?.kind === 'image' && ovHandle.mode === 'ready' && ovHandle.image) {
           drawCoverImage(
             ctx,
-            this.overlayStream.currentFrame.canvas,
-            this.overlayStream.currentFrame.canvas.width,
-            this.overlayStream.currentFrame.canvas.height,
-            ox,
-            oy,
-            ow,
-            oh,
-          );
-        } else if (
-          ovHandle?.kind === 'video' &&
-          ovHandle.fallbackVideo &&
-          ovHandle.fallbackVideo.readyState >= 2
-        ) {
-          drawCoverImage(
-            ctx,
-            ovHandle.fallbackVideo,
-            ovHandle.fallbackVideo.videoWidth,
-            ovHandle.fallbackVideo.videoHeight,
+            ovHandle.image,
+            ovHandle.image.naturalWidth,
+            ovHandle.image.naturalHeight,
             ox,
             oy,
             ow,
             oh,
           );
         }
-      } else if (ovHandle?.kind === 'image' && ovHandle.mode === 'ready' && ovHandle.image) {
-        drawCoverImage(
-          ctx,
-          ovHandle.image,
-          ovHandle.image.naturalWidth,
-          ovHandle.image.naturalHeight,
-          ox,
-          oy,
-          ow,
-          oh,
-        );
-      }
 
-      ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-      ctx.lineWidth = 2;
-      drawRoundedRectPath(ctx, ox, oy, ow, oh, radius);
-      ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+        ctx.lineWidth = 2;
+        drawRoundedRectPath(ctx, ox, oy, ow, oh, radius);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -1221,26 +1418,10 @@ export class WebCodecsPreviewEngine {
       ctx.restore();
     }
 
-    // 4. Hook / Graphic Overlays (including live draft hook)
-    const activeGraphics =
-      this.draftHook && this.draftHook.text.trim()
-        ? [
-            {
-              id: '__draft__',
-              text: this.draftHook.text,
-              styleId: this.draftHook.styleId,
-              color: this.draftHook.color,
-              fontFamily: this.draftHook.fontFamily,
-              x: 0,
-              y: 0,
-              scale: 1,
-              rotation: 0,
-            },
-          ]
-        : frame.graphics;
-
-    if (activeGraphics.length > 0) {
-      activeGraphics.forEach((g, idx) => {
+    // 4. Hook / Graphic Overlays (front graphics, plus behind graphics if no main matte)
+    const remainingGraphics = hasMainMatte ? frontGraphics : activeGraphics;
+    if (remainingGraphics.length > 0) {
+      remainingGraphics.forEach((g, idx) => {
         const liveG =
           this.liveTransform?.kind === 'graphic' && this.liveTransform.clipId === g.id
             ? this.liveTransform

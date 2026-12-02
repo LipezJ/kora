@@ -9,6 +9,7 @@ import {
   CutoutService,
   FalRvmCutoutProvider,
   LocalCommandCutoutProvider,
+  MacVisionCutoutProvider,
   type CutoutProvider,
 } from './providers/cutout-provider';
 import { createBrandRoutes } from './routes/brands';
@@ -46,7 +47,13 @@ export async function createApp(opts: CreateAppOptions): Promise<KoraServerInsta
   const agent = opts.agent ?? new CodexAppServerAdapter(ws, { dataDir: store.rootDir });
   const cutoutProvider =
     opts.cutoutProvider ??
-    (process.env.KORA_LOCAL_RVM_CMD ? new LocalCommandCutoutProvider() : new FalRvmCutoutProvider());
+    (process.env.KORA_LOCAL_RVM_CMD
+      ? new LocalCommandCutoutProvider()
+      : process.env.FAL_KEY
+        ? new FalRvmCutoutProvider()
+        : process.platform === 'darwin'
+          ? new MacVisionCutoutProvider()
+          : new FalRvmCutoutProvider());
   const cutout = new CutoutService(cutoutProvider);
 
   const app = new Hono();

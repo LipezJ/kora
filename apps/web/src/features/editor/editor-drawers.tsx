@@ -201,10 +201,15 @@ export function EditorDrawers({
       ? timeline.graphicClips.find((c) => c.id === selectedClip.id) ?? null
       : null;
 
+  const targetCutoutClip =
+    selectedClip?.kind === 'media'
+      ? targetOverlayClip
+      : targetNarrativeClip;
+
   // Sync local drawer state when opening a specific tool sheet
   useEffect(() => {
     if (sheet === 'layout' || sheet === 'cutout') {
-      setAutoCutout(targetNarrativeClip?.personMatte ?? false);
+      setAutoCutout(targetCutoutClip?.personMatte ?? false);
     }
     if (sheet === 'audio') {
       setVolumeDb(targetAudioClip?.volumeDb ?? -8);
@@ -438,14 +443,14 @@ export function EditorDrawers({
   };
 
   const handleSaveCutout = async () => {
-    if (!targetNarrativeClip) {
+    if (!targetCutoutClip) {
       onClose();
       return;
     }
     try {
       await onDispatchCommand({
         type: 'set_clip_cutout',
-        clipId: targetNarrativeClip.id,
+        clipId: targetCutoutClip.id,
         cutoutEnabled: autoCutout,
       });
       onClose();
@@ -456,17 +461,18 @@ export function EditorDrawers({
   };
 
   const handleRunCutoutJob = async () => {
-    if (!projectId || !targetNarrativeClip) return;
+    if (!projectId || !targetCutoutClip) return;
     setBusyJob('cutout');
     try {
-      await api.runCutout(projectId, { clipId: targetNarrativeClip.id });
+      await api.runCutout(projectId, { clipId: targetCutoutClip.id });
       await onDispatchCommand({
         type: 'set_clip_cutout',
-        clipId: targetNarrativeClip.id,
+        clipId: targetCutoutClip.id,
         cutoutEnabled: true,
       });
+      await openProject(projectId);
       setAutoCutout(true);
-      toast.success('Máscara de persona generada');
+      toast.success('Recorte de sujeto listo');
     } catch (err) {
       toast.error('Error al generar recorte', err instanceof Error ? err.message : undefined);
     } finally {
@@ -1141,7 +1147,7 @@ export function EditorDrawers({
 
           <button
             type="button"
-            disabled={!targetNarrativeClip || busyJob === 'cutout'}
+            disabled={!targetCutoutClip || busyJob === 'cutout'}
             onClick={() => void handleRunCutoutJob()}
             className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface px-4 py-3 text-sm font-semibold text-ai disabled:opacity-40 active:scale-[0.98] cursor-pointer"
           >

@@ -24,30 +24,79 @@ export function createMediaJobsRoutes(deps: MediaJobsRoutesDeps): Hono {
   const app = new Hono();
   const exportJobs = new Map<string, ExportJob>();
 
-  // ---------- Video Cutout (RVM / serverless GPU with local mattes/ cache) ----------
-
-  app.post('/api/projects/:id/cutout', async (c) => {
-    const projectId = c.req.param('id');
+  async function resolveProjectAssetFile(
+    projectId: string,
+    input: { assetId?: string; clipId?: string },
+  ): Promise<{ assetId: string; absPath: string } | null> {
     const meta = await store.getProjectMeta(projectId);
-    if (!meta) return c.json({ error: 'Project not found' }, 404);
+    if (!meta) return null;
 
-    const { assetId } = z.object({ assetId: z.string().min(1) }).parse(await c.req.json());
+    let resolvedAssetId = input.assetId;
+    const doc = await docs.ensureDocument(projectId);
 
-    // Locate asset file from brief attachments or scene takes
-    const att = meta.brief.attachments.find((a) => a.id === assetId);
-    let relPath = att?.filePath;
+    if (!resolvedAssetId && input.clipId) {
+      for (const track of doc.timeline.tracks) {
+        const clip = track.clips.find((cl) => cl.id === input.clipId);
+        if (clip && (clip.kind === 'narrative' || clip.kind === 'media' || clip.kind === 'audio')) {
+          resolvedAssetId = clip.assetId;
+          break;
+        }
+      }
+    }
+    if (!resolvedAssetId) return null;
+
+    let relPath: string | undefined;
+    const att = meta.brief.attachments.find((a) => a.id === resolvedAssetId);
+    if (att?.filePath) relPath = att.filePath;
+
     if (!relPath) {
       for (const s of meta.scenes) {
-        const take = s.takes.find((t) => t.assetId === assetId);
+        const take = s.takes.find(
+          (t) => t.assetId === resolvedAssetId || `take_${t.id}` === resolvedAssetId,
+        );
         if (take) {
           relPath = take.filePath;
           break;
         }
       }
     }
-    if (!relPath) return c.json({ error: 'Asset not found in project' }, 404);
 
-    const absInput = resolve(store.projectDir(projectId), relPath);
+    if (!relPath) {
+      const docAsset = doc.assets[resolvedAssetId];
+      const loc = docAsset?.locator as unknown as Record<string, unknown> | undefined;
+      if (typeof loc?.localPath === 'string') {
+        relPath = loc.localPath;
+      } else if (typeof loc?.path === 'string') {
+        relPath = loc.path;
+      }
+    }
+
+    if (!relPath) return null;
+    return {
+      assetId: resolvedAssetId,
+      absPath: resolve(store.projectDir(projectId), relPath),
+    };
+  }
+
+  // ---------- Video Cutout (Apple Vision / RVM / serverless GPU with local mattes/ cache) ----------
+
+  app.post('/api/projects/:id/cutout', async (c) => {
+    const projectId = c.req.param('id');
+    const meta = await store.getProjectMeta(projectId);
+    if (!meta) return c.json({ error: 'Project not found' }, 404);
+
+    const body = z
+      .object({
+        assetId: z.string().min(1).optional(),
+        clipId: z.string().min(1).optional(),
+      })
+      .refine((v) => Boolean(v.assetId || v.clipId), 'assetId or clipId is required')
+      .parse(await c.req.json());
+
+    const resolved = await resolveProjectAssetFile(projectId, body);
+    if (!resolved) return c.json({ error: 'Asset not found in project' }, 404);
+
+    const { assetId, absPath: absInput } = resolved;
     const jobId = `cutout_${nanoid(8)}`;
     ws.emit(projectId, {
       event: 'job:progress',
@@ -60,6 +109,16 @@ export function createMediaJobsRoutes(deps: MediaJobsRoutesDeps): Hono {
         assetId,
         absInput,
       );
+      const matteFilename = basename(result.mattePath);
+      const matteUrl = `/api/projects/${encodeURIComponent(projectId)}/mattes/${encodeURIComponent(matteFilename)}`;
+
+      await docs.commitMutation(projectId, 'attach_asset_matte', 'manual', (doc) => {
+        const asset = doc.assets[assetId] as unknown as Record<string, unknown> | undefined;
+        if (asset) {
+          asset.matteUrl = matteUrl;
+        }
+      });
+
       ws.emit(projectId, {
         event: 'job:progress',
         payload: {
@@ -67,10 +126,10 @@ export function createMediaJobsRoutes(deps: MediaJobsRoutesDeps): Hono {
           kind: 'cutout',
           status: 'done',
           progressPct: 100,
-          result: { assetId, cached: result.cached, provider: result.provider },
+          result: { assetId, matteUrl, cached: result.cached, provider: result.provider },
         },
       });
-      return c.json({ jobId, ...result });
+      return c.json({ jobId, matteUrl, ...result });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Cutout failed';
       ws.emit(projectId, {
@@ -81,6 +140,18 @@ export function createMediaJobsRoutes(deps: MediaJobsRoutesDeps): Hono {
     }
   });
 
+  app.get('/api/projects/:id/mattes/:filename', async (c) => {
+    const projectId = c.req.param('id');
+    const filename = basename(c.req.param('filename'));
+    const filePath = join(store.projectMattesDir(projectId), filename);
+    const contentType = filename.endsWith('.webm') ? 'video/webm' : 'video/mp4';
+    try {
+      return await serveFileResponse(filePath, c.req.header('range'), contentType);
+    } catch {
+      return c.json({ error: 'Matte file not found' }, 404);
+    }
+  });
+
   // ---------- Audio Denoise (🎙️✨ track button) ----------
 
   app.post('/api/projects/:id/audio/denoise', async (c) => {
@@ -88,21 +159,18 @@ export function createMediaJobsRoutes(deps: MediaJobsRoutesDeps): Hono {
     const meta = await store.getProjectMeta(projectId);
     if (!meta) return c.json({ error: 'Project not found' }, 404);
 
-    const { assetId } = z.object({ assetId: z.string().min(1) }).parse(await c.req.json());
-    let relPath: string | undefined;
-    for (const s of meta.scenes) {
-      const take = s.takes.find((t) => t.assetId === assetId);
-      if (take) {
-        relPath = take.filePath;
-        break;
-      }
-    }
-    if (!relPath) {
-      relPath = meta.brief.attachments.find((a) => a.id === assetId)?.filePath;
-    }
-    if (!relPath) return c.json({ error: 'Asset not found' }, 404);
+    const body = z
+      .object({
+        assetId: z.string().min(1).optional(),
+        clipId: z.string().min(1).optional(),
+      })
+      .refine((v) => Boolean(v.assetId || v.clipId), 'assetId or clipId is required')
+      .parse(await c.req.json());
 
-    const absInput = resolve(store.projectDir(projectId), relPath);
+    const resolved = await resolveProjectAssetFile(projectId, body);
+    if (!resolved) return c.json({ error: 'Asset not found in project' }, 404);
+
+    const { assetId, absPath: absInput } = resolved;
     const ext = extname(absInput) || '.mp4';
     const outName = `${basename(absInput, ext)}.denoised${ext}`;
     const absOutput = join(store.projectMediaDir(projectId), outName);

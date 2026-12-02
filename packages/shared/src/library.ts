@@ -44,26 +44,34 @@ export interface LibraryFacets {
   styles: string[];
 }
 
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 export function filterLibraryItems(items: LibraryItem[], query: LibraryQuery): LibraryItem[] {
-  const needle = query.q?.trim().toLowerCase();
-  const brandNeedle = query.brand?.trim().toLowerCase();
-  const styleNeedle = query.style?.trim().toLowerCase();
+  const needle = query.q ? normalizeSearchText(query.q) : '';
+  const brandNeedle = query.brand ? normalizeSearchText(query.brand) : '';
+  const styleNeedle = query.style ? normalizeSearchText(query.style) : '';
 
   return items.filter((item) => {
     if (query.category && item.category !== query.category) return false;
     if (query.source && item.source !== query.source) return false;
-    if (brandNeedle && (item.brand ?? '').toLowerCase() !== brandNeedle) return false;
-    if (styleNeedle && (item.style ?? '').toLowerCase() !== styleNeedle) return false;
+    if (brandNeedle && normalizeSearchText(item.brand ?? '') !== brandNeedle) return false;
+    if (styleNeedle && normalizeSearchText(item.style ?? '') !== styleNeedle) return false;
     if (needle) {
-      const haystack = [
-        item.name,
-        item.brand ?? '',
-        item.style ?? '',
-        item.element?.label ?? '',
-        ...item.tags,
-      ]
-        .join(' ')
-        .toLowerCase();
+      const haystack = normalizeSearchText(
+        [
+          item.name,
+          item.brand ?? '',
+          item.style ?? '',
+          item.element?.label ?? '',
+          ...item.tags,
+        ].join(' '),
+      );
       if (!haystack.includes(needle)) return false;
     }
     return true;

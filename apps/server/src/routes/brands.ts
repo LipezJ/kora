@@ -1,6 +1,6 @@
-import { createReadStream } from 'node:fs';
-import { stat, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
+import { serveFileResponse } from '../lib/serve-file';
 import {
   AttachmentRoleSchema,
   BrandSchema,
@@ -66,14 +66,7 @@ export function createBrandRoutes(store: LocalFsStore): Hono {
       return c.json({ error: 'Invalid path' }, 400);
     }
     try {
-      const info = await stat(absPath);
-      const stream = createReadStream(absPath);
-      return new Response(stream as unknown as ReadableStream, {
-        headers: {
-          'Content-Length': String(info.size),
-          'Accept-Ranges': 'bytes',
-        },
-      });
+      return await serveFileResponse(absPath, c.req.header('range'));
     } catch {
       return c.json({ error: 'Brand asset not found' }, 404);
     }

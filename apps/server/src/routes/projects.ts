@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import { serveFileResponse } from '../lib/serve-file';
 import { stat, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { Hono } from 'hono';
@@ -401,14 +401,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
     const absPath = resolve(mediaDir, filename);
     if (!absPath.startsWith(mediaDir)) return c.json({ error: 'Invalid path' }, 400);
     try {
-      const info = await stat(absPath);
-      const stream = createReadStream(absPath);
-      return new Response(stream as unknown as ReadableStream, {
-        headers: {
-          'Content-Length': String(info.size),
-          'Accept-Ranges': 'bytes',
-        },
-      });
+      return await serveFileResponse(absPath, c.req.header('range'));
     } catch {
       return c.json({ error: 'Media not found' }, 404);
     }

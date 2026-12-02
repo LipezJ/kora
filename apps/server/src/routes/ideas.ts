@@ -1,6 +1,6 @@
-import { createReadStream } from 'node:fs';
-import { copyFile, stat, writeFile } from 'node:fs/promises';
+import { copyFile, writeFile } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
+import { serveFileResponse } from '../lib/serve-file';
 import {
   AttachmentRoleSchema,
   ConvertIdeaToProjectInputSchema,
@@ -312,34 +312,7 @@ export function createIdeaRoutes(deps: { store: LocalFsStore; ws: ProjectWsHub }
     }
     const abs = resolve(store.ideasAssetsDir, filename);
     try {
-      const st = await stat(abs);
-      const ext = extname(filename).toLowerCase();
-      const mime =
-        ext === '.mp4' || ext === '.m4v'
-          ? 'video/mp4'
-          : ext === '.mov'
-            ? 'video/quicktime'
-            : ext === '.webm'
-              ? 'video/webm'
-              : ext === '.png'
-                ? 'image/png'
-                : ext === '.jpg' || ext === '.jpeg'
-                  ? 'image/jpeg'
-                  : ext === '.webp'
-                    ? 'image/webp'
-                    : ext === '.pdf'
-                      ? 'application/pdf'
-                      : 'application/octet-stream';
-
-      const stream = createReadStream(abs);
-      return new Response(stream as unknown as ReadableStream, {
-        status: 200,
-        headers: {
-          'Content-Type': mime,
-          'Content-Length': String(st.size),
-          'Cache-Control': 'public, max-age=3600',
-        },
-      });
+      return await serveFileResponse(abs, c.req.header('range'));
     } catch {
       return c.json({ error: 'Asset not found' }, 404);
     }

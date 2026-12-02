@@ -1,6 +1,6 @@
-import { createReadStream } from 'node:fs';
-import { stat, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
+import { serveFileResponse } from '../lib/serve-file';
 import { Hono } from 'hono';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
@@ -34,14 +34,7 @@ export function createLibraryRoutes(store: LocalFsStore, agent: AgentAdapter): H
     const absPath = resolve(store.libraryAssetsDir, filename);
     if (!absPath.startsWith(store.libraryAssetsDir)) return c.json({ error: 'Invalid path' }, 400);
     try {
-      const info = await stat(absPath);
-      const stream = createReadStream(absPath);
-      return new Response(stream as unknown as ReadableStream, {
-        headers: {
-          'Content-Length': String(info.size),
-          'Accept-Ranges': 'bytes',
-        },
-      });
+      return await serveFileResponse(absPath, c.req.header('range'));
     } catch {
       return c.json({ error: 'Library asset not found' }, 404);
     }

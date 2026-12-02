@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import { serveFileResponse } from '../lib/serve-file';
 import { stat } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import { Hono } from 'hono';
@@ -218,15 +218,9 @@ export function createMediaJobsRoutes(deps: MediaJobsRoutesDeps): Hono {
     const exportId = c.req.param('exportId');
     const filePath = resolveExportFilePath(store.projectExportsDir(projectId), exportId);
     try {
-      const info = await stat(filePath);
-      const stream = createReadStream(filePath);
-      return new Response(stream as unknown as ReadableStream, {
-        headers: {
-          'Content-Type': 'video/mp4',
-          'Content-Length': String(info.size),
-          'Content-Disposition': `attachment; filename="${exportId}.mp4"`,
-        },
-      });
+      const res = await serveFileResponse(filePath, c.req.header('range'), 'video/mp4');
+      res.headers.set('Content-Disposition', `attachment; filename="${exportId}.mp4"`);
+      return res;
     } catch {
       return c.json({ error: 'Export file not found' }, 404);
     }

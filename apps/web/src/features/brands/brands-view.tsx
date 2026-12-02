@@ -1,17 +1,15 @@
 import type { BrandSummary } from '@kora/shared';
 import {
   Copy,
-  DotsThree as MoreHorizontal,
   MagnifyingGlass as Search,
   PencilSimple as Pencil,
   Plus,
   Trash as Trash2,
   X,
 } from '@phosphor-icons/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { KoraSettingsButton } from '@/components/layout/kora-settings-button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { BrandsEmptyIcon } from '@/components/ui/empty-state-icons';
 import { toast } from '@/components/ui/toaster';
 import { useStudio } from '@/store/studio-context';
@@ -20,6 +18,83 @@ function mediaBasename(path?: string): string | null {
   if (!path) return null;
   const parts = path.split('/');
   return parts[parts.length - 1] || null;
+}
+
+function BrandCardContent({
+  brand,
+  getBrandAssetUrl,
+}: {
+  brand: BrandSummary;
+  getBrandAssetUrl: (filename: string) => string;
+}) {
+  const logoName = mediaBasename(brand.logoPath);
+  const logoUrl = logoName ? getBrandAssetUrl(logoName) : null;
+  const kindLabel = brand.kind === 'app' ? 'App' : brand.kind === 'product' ? 'Producto' : 'Otro';
+
+  return (
+    <>
+      <div className="flex items-center gap-3">
+        <div
+          className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-border"
+          style={{
+            backgroundColor: logoUrl ? undefined : brand.accentColor ?? '#F8C6D4',
+          }}
+        >
+          {logoUrl ? (
+            <img src={logoUrl} alt={brand.name} className="h-full w-full object-cover" />
+          ) : (
+            <span className="text-lg font-bold text-[#151214]">
+              {brand.name[0]?.toUpperCase()}
+            </span>
+          )}
+        </div>
+        <div className="min-w-0">
+          <h3 className="truncate text-[15px] font-semibold leading-tight">{brand.name}</h3>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+            {kindLabel}
+            {brand.category ? ` · ${brand.category}` : ''}
+          </p>
+        </div>
+      </div>
+
+      <div className="flex items-end justify-between gap-3">
+        <div className="flex items-center gap-2">
+          {brand.assets.slice(0, 3).map((asset) => {
+            const thumb = mediaBasename(asset.thumbnailPath);
+            const thumbUrl = thumb ? getBrandAssetUrl(thumb) : null;
+            return (
+              <div
+                key={asset.id}
+                className="h-14 w-10 overflow-hidden rounded-xl border border-border bg-secondary"
+              >
+                {thumbUrl ? (
+                  <img src={thumbUrl} alt={asset.label} className="h-full w-full object-cover" />
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-col items-end gap-1.5">
+          {brand.colors.length > 0 ? (
+            <div className="flex items-center gap-1">
+              {brand.colors.slice(0, 4).map((hex) => (
+                <span
+                  key={hex}
+                  className="h-3.5 w-3.5 rounded-full border border-border"
+                  style={{ backgroundColor: hex }}
+                />
+              ))}
+            </div>
+          ) : null}
+          <span className="text-[11px] text-muted-foreground">
+            {brand.clipCount} clips · {brand.projectCount}{' '}
+            {brand.projectCount === 1 ? 'proyecto' : 'proyectos'}
+          </span>
+        </div>
+      </div>
+    </>
+  );
 }
 
 export interface BrandsViewProps {
@@ -32,12 +107,58 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
   const { api, state, refreshBrands, createBrand, deleteBrand } = useStudio();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [menuBrand, setMenuBrand] = useState<BrandSummary | null>(null);
+  const [contextBrand, setContextBrand] = useState<BrandSummary | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<BrandSummary | null>(null);
+
+  // Long-press gesture refs (Emil Kowalski mobile-native + pointer tracking)
+  const holdTimerRef = useRef<number | null>(null);
+  const startPointRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressFiredRef = useRef(false);
 
   useEffect(() => {
     void refreshBrands();
   }, [refreshBrands]);
+
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+    };
+  }, []);
+
+  const clearHold = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    startPointRef.current = null;
+  };
+
+  const startHold = (brand: BrandSummary, e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    longPressFiredRef.current = false;
+    startPointRef.current = { x: e.clientX, y: e.clientY };
+    clearHold();
+    holdTimerRef.current = window.setTimeout(() => {
+      longPressFiredRef.current = true;
+      if ('vibrate' in navigator) {
+        try {
+          navigator.vibrate(10);
+        } catch {
+          // ignore
+        }
+      }
+      setContextBrand(brand);
+    }, 420);
+  };
+
+  const moveHold = (e: React.PointerEvent) => {
+    if (!startPointRef.current) return;
+    const dx = e.clientX - startPointRef.current.x;
+    const dy = e.clientY - startPointRef.current.y;
+    if (Math.hypot(dx, dy) > 8) {
+      clearHold();
+    }
+  };
 
   const filtered = state.brands.filter((b) => {
     if (!query.trim()) return true;
@@ -48,7 +169,7 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
   const hasAny = state.brands.length > 0;
 
   const handleDuplicate = async (brand: BrandSummary) => {
-    setMenuBrand(null);
+    setContextBrand(null);
     try {
       await createBrand({
         name: `${brand.name} (copia)`,
@@ -82,7 +203,7 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
       {/* Header (Pages 18 & 24) */}
       {searchOpen ? (
         <header className="flex h-11 items-center gap-2.5">
-          <div className="flex h-10 flex-1 items-center gap-2 rounded-full bg-card px-3.5 border border-border">
+          <div className="flex h-10 flex-1 items-center gap-2 rounded-full border border-border bg-card px-3.5">
             <Search className="size-4 shrink-0 text-muted-foreground" />
             <input
               autoFocus
@@ -157,104 +278,45 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
         </section>
       ) : null}
 
-      {/* Populated Brand Cards (Page 18 exact) */}
+      {/* Populated Brand Cards (Page 18 exact — NO 3-dot button, long-press to open iOS context menu) */}
       {hasAny ? (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {filtered.map((brand) => {
-            const logoName = mediaBasename(brand.logoPath);
-            const logoUrl = logoName ? api.getBrandAssetUrl(logoName) : null;
-            const kindLabel =
-              brand.kind === 'app' ? 'App' : brand.kind === 'product' ? 'Producto' : 'Otro';
-
-            return (
-              <article
-                key={brand.id}
-                onClick={() => onOpenBrand(brand)}
-                className="flex flex-col gap-3.5 rounded-[22px] border border-border bg-card p-4 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.99] cursor-pointer"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div
-                      className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-border"
-                      style={{
-                        backgroundColor: logoUrl ? undefined : brand.accentColor ?? '#F8C6D4',
-                      }}
-                    >
-                      {logoUrl ? (
-                        <img src={logoUrl} alt={brand.name} className="h-full w-full object-cover" />
-                      ) : (
-                        <span className="text-lg font-bold text-[#151214]">
-                          {brand.name[0]?.toUpperCase()}
-                        </span>
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="truncate text-[15px] font-semibold leading-tight">
-                        {brand.name}
-                      </h3>
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                        {kindLabel}
-                        {brand.category ? ` · ${brand.category}` : ''}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    aria-label={`Opciones de ${brand.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMenuBrand(brand);
-                    }}
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
-                  >
-                    <MoreHorizontal className="size-4.5" />
-                  </button>
-                </div>
-
-                <div className="flex items-end justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    {brand.assets.slice(0, 3).map((asset) => {
-                      const thumb = mediaBasename(asset.thumbnailPath);
-                      const thumbUrl = thumb ? api.getBrandAssetUrl(thumb) : null;
-                      return (
-                        <div
-                          key={asset.id}
-                          className="h-14 w-10 overflow-hidden rounded-xl border border-border bg-secondary"
-                        >
-                          {thumbUrl ? (
-                            <img
-                              src={thumbUrl}
-                              alt={asset.label}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex flex-col items-end gap-1.5">
-                    {brand.colors.length > 0 ? (
-                      <div className="flex items-center gap-1">
-                        {brand.colors.slice(0, 4).map((hex) => (
-                          <span
-                            key={hex}
-                            className="h-3.5 w-3.5 rounded-full border border-border"
-                            style={{ backgroundColor: hex }}
-                          />
-                        ))}
-                      </div>
-                    ) : null}
-                    <span className="text-[11px] text-muted-foreground">
-                      {brand.clipCount} clips · {brand.projectCount}{' '}
-                      {brand.projectCount === 1 ? 'proyecto' : 'proyectos'}
-                    </span>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
+          {filtered.map((brand) => (
+            <article
+              key={brand.id}
+              role="button"
+              tabIndex={0}
+              onPointerDown={(e) => startHold(brand, e)}
+              onPointerMove={moveHold}
+              onPointerUp={clearHold}
+              onPointerCancel={clearHold}
+              onPointerLeave={clearHold}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                clearHold();
+                setContextBrand(brand);
+              }}
+              onClick={() => {
+                if (longPressFiredRef.current) {
+                  longPressFiredRef.current = false;
+                  return;
+                }
+                onOpenBrand(brand);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenBrand(brand);
+                }
+              }}
+              className="flex flex-col gap-3.5 rounded-[22px] border border-border bg-card p-4 text-left select-none transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.985] cursor-pointer"
+            >
+              <BrandCardContent
+                brand={brand}
+                getBrandAssetUrl={(f) => api.getBrandAssetUrl(f)}
+              />
+            </article>
+          ))}
         </div>
       ) : null}
 
@@ -267,53 +329,74 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
             onClick={onAddBrand}
             className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-xl transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
           >
-            <Plus className="size-6" strokeWidth={2.2} />
+            <Plus className="size-6" />
           </button>
         </div>
       ) : null}
 
-      {/* Context Actions Drawer (Page 33) */}
-      <Drawer open={Boolean(menuBrand)} onOpenChange={(o) => !o && setMenuBrand(null)}>
-        <DrawerContent>
-          <DrawerTitle className="text-center">{menuBrand?.name}</DrawerTitle>
-          <div className="flex flex-col divide-y divide-border overflow-hidden rounded-2xl border border-border bg-background/60">
-            <button
-              type="button"
-              onClick={() => {
-                if (menuBrand) onEditBrand(menuBrand);
-                setMenuBrand(null);
-              }}
-              className="flex items-center justify-between px-4 py-3.5 text-sm font-medium text-foreground cursor-pointer"
-            >
-              <span>Editar</span>
-              <Pencil className="size-4 text-muted-foreground" />
-            </button>
-            <button
-              type="button"
-              onClick={() => menuBrand && void handleDuplicate(menuBrand)}
-              className="flex items-center justify-between px-4 py-3.5 text-sm font-medium text-foreground cursor-pointer"
-            >
-              <span>Duplicar</span>
-              <Copy className="size-4 text-muted-foreground" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmDelete(menuBrand);
-                setMenuBrand(null);
-              }}
-              className="flex items-center justify-between px-4 py-3.5 text-sm font-medium text-destructive cursor-pointer"
-            >
-              <span>Eliminar</span>
-              <Trash2 className="size-4" />
-            </button>
-          </div>
-        </DrawerContent>
-      </Drawer>
+      {/* iOS-native Long-Press Context Overlay (Page 33 exact — elevated card + floating menu on blur) */}
+      <Dialog open={Boolean(contextBrand)} onOpenChange={(o) => !o && setContextBrand(null)}>
+        <DialogContent
+          showClose={false}
+          className="w-[calc(100%-2rem)] max-w-md border-0 bg-transparent p-0 shadow-none"
+        >
+          <DialogTitle className="sr-only">{contextBrand?.name}</DialogTitle>
+          {contextBrand ? (
+            <div className="flex flex-col items-start gap-3">
+              {/* Elevated Brand Card Preview */}
+              <div className="flex w-full flex-col gap-3.5 rounded-[22px] border border-border bg-card p-4 shadow-2xl">
+                <BrandCardContent
+                  brand={contextBrand}
+                  getBrandAssetUrl={(f) => api.getBrandAssetUrl(f)}
+                />
+              </div>
+
+              {/* Compact Floating Action Menu (origin-top-left, Page 33 exact) */}
+              <div className="flex w-[224px] origin-top-left flex-col divide-y divide-border overflow-hidden rounded-2xl border border-border bg-popover/96 shadow-2xl backdrop-blur-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = contextBrand;
+                    setContextBrand(null);
+                    onEditBrand(target);
+                  }}
+                  className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-foreground transition-colors hover:bg-secondary/60 active:bg-secondary cursor-pointer"
+                >
+                  <span>Editar</span>
+                  <Pencil className="size-4.5 text-foreground/85" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDuplicate(contextBrand)}
+                  className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-foreground transition-colors hover:bg-secondary/60 active:bg-secondary cursor-pointer"
+                >
+                  <span>Duplicar</span>
+                  <Copy className="size-4.5 text-foreground/85" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = contextBrand;
+                    setContextBrand(null);
+                    setConfirmDelete(target);
+                  }}
+                  className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-destructive transition-colors hover:bg-destructive/10 active:bg-destructive/15 cursor-pointer"
+                >
+                  <span>Eliminar</span>
+                  <Trash2 className="size-4.5" />
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       {/* Delete Confirmation Dialog (Page 34 exact) */}
       <Dialog open={Boolean(confirmDelete)} onOpenChange={(o) => !o && setConfirmDelete(null)}>
-        <DialogContent showClose={false} className="max-w-[300px] gap-0 overflow-hidden p-0 text-center">
+        <DialogContent
+          showClose={false}
+          className="max-w-[300px] gap-0 overflow-hidden p-0 text-center"
+        >
           <div className="px-5 py-5">
             <DialogTitle className="text-base font-bold">
               ¿Eliminar {confirmDelete?.name}?

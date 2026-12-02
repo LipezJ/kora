@@ -28,7 +28,7 @@ export function BottomTabBar({ active, onSelect }: BottomTabBarProps) {
       aria-label="Navegación principal"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.06] bg-background/95 backdrop-blur-lg pb-[env(safe-area-inset-bottom,0px)]"
     >
-      <div className="grid h-14 w-full grid-cols-5 sm:px-6">
+      <div className="mx-auto grid h-14 w-full max-w-md grid-cols-5">
         {ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = active === item.id;

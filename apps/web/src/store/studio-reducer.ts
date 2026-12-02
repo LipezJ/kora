@@ -65,7 +65,10 @@ export type StudioAction =
   | { type: 'project/loaded'; detail: ProjectDetailResponse }
   | { type: 'project/cleared' }
   | { type: 'brief/updated'; brief: ProjectBrief; summary?: ProjectSummary }
+  | { type: 'attachment/added'; attachment: ProjectBrief['attachments'][number] }
+  | { type: 'attachment/removed'; attachmentId: string }
   | { type: 'scenes/updated'; scenes: Scene[]; canUndoScript?: boolean }
+  | { type: 'scene/patched'; scene: Scene }
   | {
       type: 'document/updated';
       document: Record<string, unknown>;
@@ -140,11 +143,37 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
         summary: action.summary ?? state.summary,
       };
 
+    case 'attachment/added':
+      if (!state.brief) return state;
+      return {
+        ...state,
+        brief: {
+          ...state.brief,
+          attachments: [...state.brief.attachments, action.attachment],
+        },
+      };
+
+    case 'attachment/removed':
+      if (!state.brief) return state;
+      return {
+        ...state,
+        brief: {
+          ...state.brief,
+          attachments: state.brief.attachments.filter((a) => a.id !== action.attachmentId),
+        },
+      };
+
     case 'scenes/updated':
       return {
         ...state,
         scenes: action.scenes,
         canUndoScript: action.canUndoScript ?? state.canUndoScript,
+      };
+
+    case 'scene/patched':
+      return {
+        ...state,
+        scenes: state.scenes.map((s) => (s.id === action.scene.id ? action.scene : s)),
       };
 
     case 'document/updated':

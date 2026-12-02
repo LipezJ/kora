@@ -17,10 +17,11 @@ type Screen =
   | { kind: 'editor'; title: string };
 
 export function App() {
-  const { state, openProject } = useStudio();
+  const { state, openProject, closeProject } = useStudio();
   const [screen, setScreen] = useState<Screen>({ kind: 'tab', tab: 'projects' });
 
   const openNewProjectWizard = () => {
+    closeProject();
     setScreen({ kind: 'wizard', step: 1, title: 'Nuevo proyecto' });
   };
 
@@ -28,18 +29,27 @@ export function App() {
     setScreen({ kind: 'tab', tab });
   };
 
+  const handleOpenExistingProject = async (id: string) => {
+    const proj = state.projects.find((p) => p.id === id);
+    await openProject(id);
+    const title = proj?.title ?? 'Proyecto';
+    if (proj?.status === 'brief') {
+      setScreen({ kind: 'wizard', step: 1, title });
+    } else if (proj?.status === 'script') {
+      setScreen({ kind: 'wizard', step: 2, title });
+    } else if (proj?.status === 'scenes') {
+      setScreen({ kind: 'wizard', step: 3, title });
+    } else {
+      setScreen({ kind: 'editor', title });
+    }
+  };
+
   if (screen.kind === 'wizard') {
     if (screen.step === 1) {
       return (
         <BriefStep
           onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
-          onGenerateScript={(draft) =>
-            setScreen({
-              kind: 'wizard',
-              step: 2,
-              title: draft.text.slice(0, 28) || 'Nuevo proyecto',
-            })
-          }
+          onScriptReady={(title) => setScreen({ kind: 'wizard', step: 2, title })}
         />
       );
     }
@@ -75,11 +85,7 @@ export function App() {
       {screen.tab === 'projects' ? (
         <ProjectsHome
           onNewProject={openNewProjectWizard}
-          onOpenProject={(id) => {
-            void openProject(id);
-            const proj = state.projects.find((p) => p.id === id);
-            setScreen({ kind: 'editor', title: proj?.title ?? 'Proyecto' });
-          }}
+          onOpenProject={(id) => void handleOpenExistingProject(id)}
         />
       ) : screen.tab === 'ideas' ? (
         <IdeasView onNewProject={openNewProjectWizard} />

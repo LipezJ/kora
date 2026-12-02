@@ -135,7 +135,12 @@ export class KoraApiClient {
     return this.jsonRequest(
       `/api/projects/${encodeURIComponent(projectId)}/attachments`,
       'POST',
-      input,
+      {
+        kind: 'link',
+        url: input.url,
+        label: input.label?.trim() || input.url,
+        role: input.role ?? 'reference',
+      },
     );
   }
 

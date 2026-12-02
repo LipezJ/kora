@@ -1,4 +1,10 @@
-import type { ManualEditorCommand, ProjectBrief, ProjectStatus } from '@kora/shared';
+import type {
+  AttachmentRole,
+  ManualEditorCommand,
+  ProjectBrief,
+  ProjectStatus,
+  Scene,
+} from '@kora/shared';
 import * as React from 'react';
 import { koraApi, type KoraApiClient } from '@/lib/api';
 import { ProjectWsClient } from '@/lib/ws';
@@ -16,6 +22,20 @@ export interface StudioContextValue {
     brief?: Partial<ProjectBrief>;
   }) => Promise<string>;
   deleteProject: (projectId: string) => Promise<void>;
+  updateBrief: (patch: Partial<ProjectBrief>, projectIdOverride?: string) => Promise<void>;
+  uploadAttachment: (
+    file: File,
+    opts?: { role?: AttachmentRole; label?: string; projectIdOverride?: string },
+  ) => Promise<void>;
+  addLinkAttachment: (
+    input: { url: string; label?: string; role?: AttachmentRole },
+    projectIdOverride?: string,
+  ) => Promise<void>;
+  deleteAttachment: (attachmentId: string, projectIdOverride?: string) => Promise<void>;
+  generateScript: (regenerate?: boolean, projectIdOverride?: string) => Promise<Scene[]>;
+  adjustScript: (instruction: string, projectIdOverride?: string) => Promise<string>;
+  undoScript: (projectIdOverride?: string) => Promise<void>;
+  updateScene: (sceneId: string, patch: Partial<Scene>, projectIdOverride?: string) => Promise<void>;
   dispatchCommand: (command: ManualEditorCommand) => Promise<void>;
   undoDocument: () => Promise<void>;
   redoDocument: () => Promise<void>;
@@ -103,6 +123,109 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       dispatch({ type: 'projects/removed', projectId });
     },
     [api],
+  );
+
+  const updateBrief = React.useCallback(
+    async (patch: Partial<ProjectBrief>, projectIdOverride?: string) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return;
+      const res = await api.updateBrief(targetId, patch);
+      dispatch({ type: 'brief/updated', brief: res.brief, summary: res.summary });
+    },
+    [api, state.activeProjectId],
+  );
+
+  const uploadAttachment = React.useCallback(
+    async (
+      file: File,
+      opts?: { role?: AttachmentRole; label?: string; projectIdOverride?: string },
+    ) => {
+      const targetId = opts?.projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return;
+      const res = await api.uploadAttachment(targetId, file, {
+        role: opts?.role,
+        label: opts?.label,
+      });
+      dispatch({ type: 'attachment/added', attachment: res.attachment });
+    },
+    [api, state.activeProjectId],
+  );
+
+  const addLinkAttachment = React.useCallback(
+    async (
+      input: { url: string; label?: string; role?: AttachmentRole },
+      projectIdOverride?: string,
+    ) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return;
+      const res = await api.addLinkAttachment(targetId, input);
+      dispatch({ type: 'attachment/added', attachment: res.attachment });
+    },
+    [api, state.activeProjectId],
+  );
+
+  const deleteAttachment = React.useCallback(
+    async (attachmentId: string, projectIdOverride?: string) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return;
+      await api.deleteAttachment(targetId, attachmentId);
+      dispatch({ type: 'attachment/removed', attachmentId });
+    },
+    [api, state.activeProjectId],
+  );
+
+  const generateScript = React.useCallback(
+    async (regenerate?: boolean, projectIdOverride?: string) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return [];
+      const res = await api.generateScript(targetId, regenerate);
+      dispatch({
+        type: 'scenes/updated',
+        scenes: res.scenes,
+        canUndoScript: res.canUndoScript,
+      });
+      return res.scenes;
+    },
+    [api, state.activeProjectId],
+  );
+
+  const adjustScript = React.useCallback(
+    async (instruction: string, projectIdOverride?: string) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return '';
+      const res = await api.adjustScript(targetId, instruction);
+      dispatch({
+        type: 'scenes/updated',
+        scenes: res.scenes,
+        canUndoScript: res.canUndoScript,
+      });
+      return res.reply;
+    },
+    [api, state.activeProjectId],
+  );
+
+  const undoScript = React.useCallback(
+    async (projectIdOverride?: string) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return;
+      const res = await api.undoScript(targetId);
+      dispatch({
+        type: 'scenes/updated',
+        scenes: res.scenes,
+        canUndoScript: res.canUndoScript,
+      });
+    },
+    [api, state.activeProjectId],
+  );
+
+  const updateScene = React.useCallback(
+    async (sceneId: string, patch: Partial<Scene>, projectIdOverride?: string) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return;
+      const res = await api.updateScene(targetId, sceneId, patch);
+      dispatch({ type: 'scene/patched', scene: res.scene });
+    },
+    [api, state.activeProjectId],
   );
 
   const dispatchCommand = React.useCallback(
@@ -197,6 +320,14 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       closeProject,
       createProject,
       deleteProject,
+      updateBrief,
+      uploadAttachment,
+      addLinkAttachment,
+      deleteAttachment,
+      generateScript,
+      adjustScript,
+      undoScript,
+      updateScene,
       dispatchCommand,
       undoDocument,
       redoDocument,
@@ -212,6 +343,14 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       closeProject,
       createProject,
       deleteProject,
+      updateBrief,
+      uploadAttachment,
+      addLinkAttachment,
+      deleteAttachment,
+      generateScript,
+      adjustScript,
+      undoScript,
+      updateScene,
       dispatchCommand,
       undoDocument,
       redoDocument,

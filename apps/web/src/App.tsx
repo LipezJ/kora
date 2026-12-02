@@ -1,5 +1,8 @@
+import type { Brand, BrandSummary } from '@kora/shared';
 import { useState } from 'react';
 import { BottomTabBar, type RootTab } from '@/components/layout/bottom-tab-bar';
+import { BrandDetailView } from '@/features/brands/brand-detail';
+import { BrandFormView } from '@/features/brands/brand-form';
 import { BrandsView } from '@/features/brands/brands-view';
 import { EditorView } from '@/features/editor/editor-view';
 import { IdeasView } from '@/features/ideas/ideas-view';
@@ -13,16 +16,18 @@ import { useStudio } from '@/store/studio-context';
 
 type Screen =
   | { kind: 'tab'; tab: RootTab }
-  | { kind: 'wizard'; step: 1 | 2 | 3; title: string }
+  | { kind: 'wizard'; step: 1 | 2 | 3; title: string; initialBrandId?: string }
+  | { kind: 'brand-form'; brand?: Brand; returnTo?: 'brands' | 'wizard' }
+  | { kind: 'brand-detail'; brandId: string }
   | { kind: 'editor'; title: string };
 
 export function App() {
   const { state, openProject, closeProject } = useStudio();
   const [screen, setScreen] = useState<Screen>({ kind: 'tab', tab: 'projects' });
 
-  const openNewProjectWizard = () => {
+  const openNewProjectWizard = (brandId?: string) => {
     closeProject();
-    setScreen({ kind: 'wizard', step: 1, title: 'Nuevo proyecto' });
+    setScreen({ kind: 'wizard', step: 1, title: 'Nuevo proyecto', initialBrandId: brandId });
   };
 
   const handleRootTab = (tab: RootTab) => {
@@ -44,11 +49,57 @@ export function App() {
     }
   };
 
+  if (screen.kind === 'brand-form') {
+    return (
+      <BrandFormView
+        initialBrand={screen.brand}
+        onClose={() =>
+          setScreen(
+            screen.returnTo === 'wizard'
+              ? { kind: 'wizard', step: 1, title: 'Nuevo proyecto' }
+              : { kind: 'tab', tab: 'brands' },
+          )
+        }
+        onSaved={(saved) =>
+          setScreen(
+            screen.returnTo === 'wizard'
+              ? { kind: 'wizard', step: 1, title: 'Nuevo proyecto', initialBrandId: saved.id }
+              : { kind: 'brand-detail', brandId: saved.id },
+          )
+        }
+      />
+    );
+  }
+
+  if (screen.kind === 'brand-detail') {
+    const liveBrand: BrandSummary | undefined = state.brands.find((b) => b.id === screen.brandId);
+    if (!liveBrand) {
+      return (
+        <BrandsView
+          onAddBrand={() => setScreen({ kind: 'brand-form', returnTo: 'brands' })}
+          onOpenBrand={(b) => setScreen({ kind: 'brand-detail', brandId: b.id })}
+          onEditBrand={(b) => setScreen({ kind: 'brand-form', brand: b, returnTo: 'brands' })}
+        />
+      );
+    }
+    return (
+      <BrandDetailView
+        brand={liveBrand}
+        onBack={() => setScreen({ kind: 'tab', tab: 'brands' })}
+        onEdit={() => setScreen({ kind: 'brand-form', brand: liveBrand, returnTo: 'brands' })}
+        onNewProjectWithBrand={(brandId) => openNewProjectWizard(brandId)}
+        onOpenProject={(id) => void handleOpenExistingProject(id)}
+      />
+    );
+  }
+
   if (screen.kind === 'wizard') {
     if (screen.step === 1) {
       return (
         <BriefStep
+          initialBrandId={screen.initialBrandId}
           onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
+          onCreateNewBrand={() => setScreen({ kind: 'brand-form', returnTo: 'wizard' })}
           onScriptReady={(title) => setScreen({ kind: 'wizard', step: 2, title })}
         />
       );
@@ -84,17 +135,21 @@ export function App() {
     <div className="min-h-dvh bg-background text-foreground">
       {screen.tab === 'projects' ? (
         <ProjectsHome
-          onNewProject={openNewProjectWizard}
+          onNewProject={() => openNewProjectWizard()}
           onOpenProject={(id) => void handleOpenExistingProject(id)}
         />
       ) : screen.tab === 'ideas' ? (
-        <IdeasView onNewProject={openNewProjectWizard} />
+        <IdeasView onNewProject={() => openNewProjectWizard()} />
       ) : screen.tab === 'record' ? (
         <RecordView />
       ) : screen.tab === 'library' ? (
         <LibraryView />
       ) : (
-        <BrandsView onAddBrand={openNewProjectWizard} />
+        <BrandsView
+          onAddBrand={() => setScreen({ kind: 'brand-form', returnTo: 'brands' })}
+          onOpenBrand={(b) => setScreen({ kind: 'brand-detail', brandId: b.id })}
+          onEditBrand={(b) => setScreen({ kind: 'brand-form', brand: b, returnTo: 'brands' })}
+        />
       )}
 
       <BottomTabBar active={screen.tab} onSelect={handleRootTab} />

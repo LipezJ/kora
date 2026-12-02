@@ -1,7 +1,7 @@
 import { Moon, Sun } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 
 type ThemeMode = 'dark' | 'light';
 
@@ -75,19 +75,9 @@ export function KoraSettingsButton() {
         </svg>
       </button>
 
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="bottom">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="px-1 text-sm text-muted-foreground cursor-pointer"
-            >
-              ✕
-            </button>
-            <SheetTitle>Ajustes</SheetTitle>
-            <span className="w-6" />
-          </div>
+      <Drawer open={open} onOpenChange={setOpen}>
+        <DrawerContent>
+          <DrawerTitle className="text-center">Ajustes</DrawerTitle>
 
           <div className="flex flex-col gap-2">
             <span className="text-xs font-medium text-muted-foreground">Apariencia</span>
@@ -108,8 +98,8 @@ export function KoraSettingsButton() {
               </SegmentedControlItem>
             </SegmentedControl>
           </div>
-        </SheetContent>
-      </Sheet>
+        </DrawerContent>
+      </Drawer>
     </>
   );
 }

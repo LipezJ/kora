@@ -50,6 +50,7 @@ export function createBrandRoutes(store: LocalFsStore): Hono {
       kind: body.kind ?? 'product',
       category: body.category,
       logoPath: body.logoPath,
+      accentColor: body.accentColor,
       colors: body.colors ?? [],
       fonts: body.fonts ?? [],
       notes: body.notes ?? '',

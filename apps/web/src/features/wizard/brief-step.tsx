@@ -1,32 +1,30 @@
-import type { AttachmentRole, ProjectAttachment, ProjectKind } from '@kora/shared';
-import { FileText, Link2, Loader2, Plus, Sparkles, Upload, X } from 'lucide-react';
+import type { AttachmentRole, BrandSummary, ProjectAttachment, ProjectKind } from '@kora/shared';
+import {
+  Check,
+  FileText,
+  Link2,
+  Loader2,
+  Pencil,
+  Plus,
+  Sparkles,
+  Tag,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { WizardHeader } from '@/components/layout/wizard-header';
 import { Button } from '@/components/ui/button';
-import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { toast } from '@/components/ui/toaster';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 
-const STYLE_CHIPS_BY_KIND: Record<ProjectKind, string[]> = {
-  product: ['Review', 'Demo', 'Talking head', 'Hook pop'],
-  app: ['Showcase', 'Review', 'Tutorial', 'Talking head'],
-  other: ['Talking head', 'Storytime', 'Hook pop', 'Tutorial'],
-};
+const PRESET_DURATIONS = [15, 30, 60, 90] as const;
+const FORMAT_STYLES = ['Review', 'Demo', 'Talking head', 'Tutorial', 'Showcase', 'Hook pop'];
 
-type DurationOption = '30' | '45' | '60';
-
-function formatDuration(sec?: number): string {
-  if (!sec || !Number.isFinite(sec)) return '0:00';
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
-function deriveProjectTitle(text: string, kind: ProjectKind): string {
+function deriveProjectTitle(text: string, brandName?: string): string {
   const cleaned = text.trim().replace(/\s+/g, ' ');
-  if (!cleaned) return kind === 'app' ? 'Nuevo showcase' : 'Nuevo video';
+  if (!cleaned) return brandName ? `${brandName} · Nuevo` : 'Nuevo video';
   const firstSentence = cleaned.split(/[.!?\n]/)[0] ?? cleaned;
   const words = firstSentence.split(' ').slice(0, 5).join(' ');
   return words.length > 36 ? `${words.slice(0, 35)}…` : words;
@@ -39,14 +37,22 @@ function mediaBasename(path?: string): string | null {
 }
 
 export interface BriefStepProps {
+  initialBrandId?: string;
   onClose: () => void;
+  onCreateNewBrand: () => void;
   onScriptReady: (projectTitle: string) => void;
 }
 
-export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
+export function BriefStep({
+  initialBrandId,
+  onClose,
+  onCreateNewBrand,
+  onScriptReady,
+}: BriefStepProps) {
   const {
     state,
     api,
+    refreshBrands,
     createProject,
     openProject,
     updateBrief,
@@ -56,17 +62,17 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
     generateScript,
   } = useStudio();
 
-  const [kind, setKind] = useState<ProjectKind>(state.brief?.kind ?? 'product');
+  const [selectedBrandId, setSelectedBrandId] = useState<string | null>(
+    initialBrandId ?? state.summary?.brandId ?? null,
+  );
   const [text, setText] = useState(state.brief?.text ?? '');
-  const [durationSec, setDurationSec] = useState<DurationOption>(() => {
-    const dur = state.brief?.targetDurationSec;
-    if (dur === 30) return '30';
-    if (dur === 60) return '60';
-    return '45';
-  });
+  const [durationSec, setDurationSec] = useState<number>(state.brief?.targetDurationSec ?? 30);
+  const [draftDurationSec, setDraftDurationSec] = useState<number>(durationSec);
   const [selectedTags, setSelectedTags] = useState<string[]>(state.brief?.formatTags ?? []);
 
-  const [attachSheetOpen, setAttachSheetOpen] = useState(false);
+  const [brandDrawerOpen, setBrandDrawerOpen] = useState(false);
+  const [durationDrawerOpen, setDurationDrawerOpen] = useState(false);
+  const [attachDrawerOpen, setAttachDrawerOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkLabel, setLinkLabel] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -75,30 +81,37 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    void refreshBrands();
+  }, [refreshBrands]);
+
+  useEffect(() => {
     if (state.brief) {
-      setKind(state.brief.kind);
       setText(state.brief.text);
+      setDurationSec(state.brief.targetDurationSec);
+    }
+    if (state.summary?.brandId) {
+      setSelectedBrandId(state.summary.brandId);
     }
   }, [state.activeProjectId]);
 
-  const chips = STYLE_CHIPS_BY_KIND[kind];
+  const selectedBrand: BrandSummary | undefined = state.brands.find(
+    (b) => b.id === selectedBrandId,
+  );
+  const inferredKind: ProjectKind = selectedBrand?.kind ?? state.brief?.kind ?? 'product';
   const attachments: ProjectAttachment[] = state.brief?.attachments ?? [];
-  const videoClips = attachments.filter((a) => a.kind === 'video' || a.kind === 'image');
-  const docOrLinks = attachments.filter((a) => a.kind === 'pdf' || a.kind === 'link');
-  const totalClipSec = videoClips.reduce((acc, c) => acc + (c.durationSec ?? 0), 0);
-
-  const getTargetDurationSec = (): number => Number(durationSec);
-  const getFormatTags = (): string[] => selectedTags;
+  const isCustomDuration = !PRESET_DURATIONS.includes(durationSec as (typeof PRESET_DURATIONS)[number]);
 
   const ensureProjectId = async (): Promise<string> => {
     if (state.activeProjectId) return state.activeProjectId;
     const id = await createProject({
-      title: deriveProjectTitle(text, kind),
+      title: deriveProjectTitle(text, selectedBrand?.name),
+      brandId: selectedBrand?.id,
+      brand: selectedBrand?.name,
       brief: {
-        kind,
+        kind: inferredKind,
         text: text.trim(),
-        targetDurationSec: getTargetDurationSec(),
-        formatTags: getFormatTags(),
+        targetDurationSec: durationSec,
+        formatTags: selectedTags,
       },
     });
     await openProject(id);
@@ -125,27 +138,21 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
 
   const handleFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    setAttachSheetOpen(false);
+    setAttachDrawerOpen(false);
     setUploading(true);
     try {
       const projectId = await ensureProjectId();
       for (const file of Array.from(files)) {
-        const role: AttachmentRole =
-          file.type.startsWith('video/')
-            ? 'delivered_clip'
-            : file.type === 'application/pdf'
-              ? 'brand_guideline'
-              : 'reference';
+        const role: AttachmentRole = file.type.startsWith('video/')
+          ? 'delivered_clip'
+          : file.type === 'application/pdf'
+            ? 'brand_guideline'
+            : 'reference';
         await uploadAttachment(file, { role, projectIdOverride: projectId });
       }
-      toast.success(
-        files.length === 1 ? 'Archivo añadido' : `${files.length} archivos añadidos`,
-      );
+      toast.success(files.length === 1 ? 'Referencia añadida' : `${files.length} archivos añadidos`);
     } catch (err) {
-      toast.error(
-        'No se pudo subir el archivo',
-        err instanceof Error ? err.message : undefined,
-      );
+      toast.error('No se pudo subir el archivo', err instanceof Error ? err.message : undefined);
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -170,13 +177,10 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
       );
       setLinkUrl('');
       setLinkLabel('');
-      setAttachSheetOpen(false);
+      setAttachDrawerOpen(false);
       toast.success('Referencia añadida');
     } catch (err) {
-      toast.error(
-        'URL inválida',
-        err instanceof Error ? err.message : 'Verifica el link e intenta de nuevo.',
-      );
+      toast.error('URL inválida', err instanceof Error ? err.message : undefined);
     } finally {
       setUploading(false);
     }
@@ -194,14 +198,18 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
     if (!text.trim() && attachments.length === 0) return;
     setGenerating(true);
     try {
-      const title = state.summary?.title || deriveProjectTitle(text, kind);
+      const title = state.summary?.title || deriveProjectTitle(text, selectedBrand?.name);
       const projectId = await ensureProjectId();
+      await api.updateProject(projectId, {
+        brandId: selectedBrand?.id ?? null,
+        brand: selectedBrand?.name,
+      });
       await updateBrief(
         {
-          kind,
+          kind: inferredKind,
           text: text.trim(),
-          targetDurationSec: getTargetDurationSec(),
-          formatTags: getFormatTags(),
+          targetDurationSec: durationSec,
+          formatTags: selectedTags,
         },
         projectId,
       );
@@ -218,6 +226,8 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
   };
 
   const canContinue = (text.trim().length > 0 || attachments.length > 0) && !generating;
+  const selectedLogoName = mediaBasename(selectedBrand?.logoPath);
+  const selectedLogoUrl = selectedLogoName ? api.getBrandAssetUrl(selectedLogoName) : null;
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
@@ -242,25 +252,107 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
           <h2 className="text-[26px] font-bold leading-tight tracking-tight">
             ¿Qué vamos a grabar?
           </h2>
-          <p className="mt-1.5 min-h-[2.45rem] text-[14px] leading-[1.35] text-muted-foreground">
-            {kind === 'app'
-              ? 'Pega el brief y suma los clips que ya te entregaron.'
-              : 'Pega el brief de la marca. Armamos el guión con indicaciones por escena.'}
+          <p className="mt-1 text-[14px] leading-snug text-muted-foreground">
+            Pega el brief y ajusta lo básico.
           </p>
         </div>
 
-        {/* Producto / App / Otro */}
-        <SegmentedControl
-          value={kind}
-          onValueChange={(next) => {
-            if (next) setKind(next);
-          }}
-          className="w-full"
-        >
-          <SegmentedControlItem value="product">Producto</SegmentedControlItem>
-          <SegmentedControlItem value="app">App</SegmentedControlItem>
-          <SegmentedControlItem value="other">Otro</SegmentedControlItem>
-        </SegmentedControl>
+        {/* Brand Selector Card (Pages 25 & 26 exact) */}
+        <section className="flex flex-col gap-3 rounded-[20px] border border-border bg-card p-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              {selectedBrand ? (
+                <div
+                  className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border"
+                  style={{
+                    backgroundColor: selectedLogoUrl
+                      ? undefined
+                      : selectedBrand.accentColor ?? '#F8C6D4',
+                  }}
+                >
+                  {selectedLogoUrl ? (
+                    <img
+                      src={selectedLogoUrl}
+                      alt={selectedBrand.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-base font-bold text-[#151214]">
+                      {selectedBrand.name[0]?.toUpperCase()}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-secondary text-muted-foreground">
+                  <Tag className="size-4.5" />
+                </div>
+              )}
+
+              <div className="min-w-0">
+                <div className="truncate text-[14px] font-semibold leading-tight">
+                  {selectedBrand ? selectedBrand.name : 'Sin marca'}
+                </div>
+                <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                  {selectedBrand
+                    ? `${selectedBrand.kind === 'app' ? 'App' : selectedBrand.kind === 'product' ? 'Producto' : 'Otro'}${selectedBrand.category ? ` · ${selectedBrand.category}` : ''}`
+                    : 'Opcional · suma sus clips y paleta'}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setBrandDrawerOpen(true)}
+              className="h-8 shrink-0 rounded-full bg-secondary px-3.5 text-xs font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+            >
+              {selectedBrand ? 'Cambiar' : 'Elegir'}
+            </button>
+          </div>
+
+          {selectedBrand && (selectedBrand.clipCount > 0 || selectedBrand.colors.length > 0) ? (
+            <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+              <div className="flex items-center gap-1.5">
+                {selectedBrand.assets.slice(0, 4).map((asset) => {
+                  const t = mediaBasename(asset.thumbnailPath);
+                  const url = t ? api.getBrandAssetUrl(t) : null;
+                  return (
+                    <div
+                      key={asset.id}
+                      className="h-11 w-7 overflow-hidden rounded-lg border border-border bg-secondary"
+                    >
+                      {url ? (
+                        <img src={url} alt={asset.label} className="h-full w-full object-cover" />
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-col items-end gap-1">
+                {selectedBrand.clipCount > 0 ? (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--status-ready)]">
+                    <Check className="size-3.5" strokeWidth={2.5} />
+                    {selectedBrand.clipCount} clips entregados
+                  </span>
+                ) : null}
+                {selectedBrand.colors.length > 0 ? (
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
+                      {selectedBrand.colors.slice(0, 4).map((hex) => (
+                        <span
+                          key={hex}
+                          className="h-3 w-3 rounded-full border border-border"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                    <span className="text-[11px] text-muted-foreground">Paleta y fuentes</span>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </section>
 
         {/* Brief Card */}
         <section className="flex flex-col gap-2 rounded-[20px] border border-border bg-card p-4">
@@ -269,7 +361,7 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
             <button
               type="button"
               onClick={handlePaste}
-              className="rounded-full bg-secondary px-3 py-1 text-xs font-semibold text-foreground transition-[transform,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+              className="rounded-full bg-secondary px-3 py-1 text-xs font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
             >
               Pegar
             </button>
@@ -277,7 +369,7 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value.slice(0, 4000))}
-            rows={5}
+            rows={4}
             placeholder="Describe el producto o app, tono, puntos clave y CTA..."
             className="w-full resize-none bg-transparent leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
           />
@@ -286,121 +378,106 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
           </div>
         </section>
 
-        {/* Clips entregados / Referencias */}
-        <section className="flex flex-col gap-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-muted-foreground">
-              {kind === 'app' ? 'Clips entregados' : 'Referencias y clips'}
-            </span>
-            {videoClips.length > 0 ? (
-              <span className="text-xs tabular-nums text-muted-foreground">
-                {videoClips.length} · {formatDuration(totalClipSec)}
-              </span>
-            ) : null}
-          </div>
-
-          <div className="no-scrollbar flex items-start gap-2.5 overflow-x-auto pb-1">
-            {videoClips.map((clip) => {
-              const thumbName = mediaBasename(clip.thumbnailPath);
-              const thumbUrl =
-                thumbName && state.activeProjectId
-                  ? api.getMediaUrl(state.activeProjectId, thumbName)
-                  : null;
-              return (
-                <div key={clip.id} className="flex w-[86px] shrink-0 flex-col gap-1.5">
-                  <div className="relative h-[118px] w-full overflow-hidden rounded-2xl border border-white/10 bg-[#1e1e26]">
-                    {thumbUrl ? (
-                      <img
-                        src={thumbUrl}
-                        alt={clip.label}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : null}
-                    <button
-                      type="button"
-                      aria-label={`Eliminar ${clip.label}`}
-                      onClick={() => void handleRemoveAttachment(clip.id)}
-                      className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white cursor-pointer"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                    {clip.durationSec !== undefined ? (
-                      <span className="absolute bottom-1.5 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
-                        {formatDuration(clip.durationSec)}
-                      </span>
-                    ) : null}
-                  </div>
-                  <span className="truncate text-center text-[11px] text-muted-foreground">
-                    {clip.label}
-                  </span>
-                </div>
-              );
-            })}
-
+        {/* Referencias compact horizontal rail (Pages 25 & 26) */}
+        <section className="flex flex-col gap-2">
+          <span className="text-xs font-medium text-muted-foreground">Referencias</span>
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
             <button
               type="button"
               disabled={uploading}
-              onClick={() => setAttachSheetOpen(true)}
-              className="flex h-[118px] w-[86px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border border-white/[0.08] bg-card text-muted-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+              aria-label="Añadir referencia"
+              onClick={() => setAttachDrawerOpen(true)}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground active:scale-[0.95] cursor-pointer"
             >
               {uploading ? (
-                <Loader2 className="size-5 animate-spin text-foreground" />
+                <Loader2 className="size-4 animate-spin" />
               ) : (
-                <Plus className="size-5 text-foreground" />
+                <Plus className="size-4.5" />
               )}
-              <span className="text-[11px] font-medium">
-                {uploading ? 'Subiendo...' : 'Añadir'}
-              </span>
+            </button>
+
+            {attachments.map((item) => (
+              <div
+                key={item.id}
+                className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-medium text-foreground"
+              >
+                {item.kind === 'link' ? (
+                  <Link2 className="size-3.5 text-muted-foreground" />
+                ) : (
+                  <FileText className="size-3.5 text-muted-foreground" />
+                )}
+                <span className="max-w-[140px] truncate">{item.label}</span>
+                <button
+                  type="button"
+                  aria-label={`Quitar ${item.label}`}
+                  onClick={() => void handleRemoveAttachment(item.id)}
+                  className="text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Duración objetivo — Una sola (Pages 25, 26, 27 exact!) */}
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-muted-foreground">Duración objetivo</span>
+            <span className="text-[11px] text-muted-foreground">Una sola</span>
+          </div>
+          <div className="grid grid-cols-5 gap-1 rounded-2xl border border-border bg-card p-1">
+            {PRESET_DURATIONS.map((sec) => {
+              const active = durationSec === sec;
+              return (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => setDurationSec(sec)}
+                  className={cn(
+                    'h-9 rounded-xl text-[13px] font-semibold transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
+                    active
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-foreground/80 hover:text-foreground',
+                  )}
+                >
+                  {sec} s
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                setDraftDurationSec(durationSec);
+                setDurationDrawerOpen(true);
+              }}
+              className={cn(
+                'inline-flex h-9 items-center justify-center gap-1 rounded-xl text-[13px] font-semibold transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
+                isCustomDuration
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-foreground/80 hover:text-foreground',
+              )}
+            >
+              {isCustomDuration ? (
+                <>
+                  <span>{durationSec} s</span>
+                  <Pencil className="size-3" />
+                </>
+              ) : (
+                'Otra…'
+              )}
             </button>
           </div>
-
-          {docOrLinks.length > 0 ? (
-            <div className="flex flex-col gap-1.5 rounded-2xl border border-white/[0.06] bg-card px-3.5 py-2.5 text-xs">
-              {docOrLinks.map((item) => (
-                <div key={item.id} className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2 text-foreground">
-                    {item.kind === 'pdf' ? (
-                      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="truncate">{item.label}</span>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={`Eliminar ${item.label}`}
-                    onClick={() => void handleRemoveAttachment(item.id)}
-                    className="p-1 text-muted-foreground hover:text-foreground cursor-pointer"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : null}
         </section>
 
-        {/* Duration (Single-select SegmentedControl) */}
+        {/* Formato — Varios (Pages 25 & 26 exact!) */}
         <section className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-muted-foreground">Duración objetivo</span>
-          <SegmentedControl
-            value={durationSec}
-            onValueChange={(next) => {
-              if (next) setDurationSec(next);
-            }}
-            className="w-full"
-          >
-            <SegmentedControlItem value="30">30 s</SegmentedControlItem>
-            <SegmentedControlItem value="45">45 s</SegmentedControlItem>
-            <SegmentedControlItem value="60">60 s</SegmentedControlItem>
-          </SegmentedControl>
-        </section>
-
-        {/* Format Style Chips (Multi-select) */}
-        <section className="flex flex-col gap-2.5">
-          <span className="text-xs font-medium text-muted-foreground">Formato</span>
-          <div className="flex flex-wrap gap-2">
-            {chips.map((chip) => {
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-muted-foreground">Formato</span>
+            <span className="text-[11px] text-muted-foreground">Varios</span>
+          </div>
+          <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+            {FORMAT_STYLES.map((chip) => {
               const active = selectedTags.includes(chip);
               return (
                 <button
@@ -408,12 +485,13 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
                   type="button"
                   onClick={() => toggleTag(chip)}
                   className={cn(
-                    'h-9 rounded-full px-4 text-[13px] font-semibold transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
+                    'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
                     active
                       ? 'bg-primary text-primary-foreground'
                       : 'border border-border bg-card text-foreground/85',
                   )}
                 >
+                  {active ? <Check className="size-3.5" strokeWidth={2.5} /> : null}
                   {chip}
                 </button>
               );
@@ -421,8 +499,8 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
           </div>
         </section>
 
-        {/* Primary White CTA */}
-        <div className="mt-auto flex flex-col gap-2 pt-2">
+        {/* Primary CTA */}
+        <div className="mt-auto pt-2">
           <Button size="cta" disabled={!canContinue} onClick={() => void handleGenerate()}>
             {generating ? (
               <>
@@ -436,37 +514,196 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
               </>
             )}
           </Button>
-          <p className="text-center text-xs text-muted-foreground">
-            Podrás editar cada escena antes de grabar.
-          </p>
         </div>
       </main>
 
-      {/* Add Attachment Bottom Sheet */}
-      <Sheet open={attachSheetOpen} onOpenChange={setAttachSheetOpen}>
-        <SheetContent side="bottom">
+      {/* Drawer: Elegir Marca */}
+      <Drawer open={brandDrawerOpen} onOpenChange={setBrandDrawerOpen}>
+        <DrawerContent>
+          <DrawerTitle className="text-center">Marca del proyecto</DrawerTitle>
+
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedBrandId(null);
+                setBrandDrawerOpen(false);
+              }}
+              className={cn(
+                'flex items-center justify-between rounded-2xl border px-3.5 py-3 text-left text-sm font-medium cursor-pointer',
+                selectedBrandId === null
+                  ? 'border-foreground bg-secondary/60'
+                  : 'border-border bg-background/50',
+              )}
+            >
+              <span>Sin marca</span>
+              {selectedBrandId === null ? <Check className="size-4" /> : null}
+            </button>
+
+            {state.brands.map((brand) => {
+              const active = selectedBrandId === brand.id;
+              return (
+                <button
+                  key={brand.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedBrandId(brand.id);
+                    setBrandDrawerOpen(false);
+                  }}
+                  className={cn(
+                    'flex items-center justify-between rounded-2xl border px-3.5 py-3 text-left cursor-pointer',
+                    active ? 'border-foreground bg-secondary/60' : 'border-border bg-background/50',
+                  )}
+                >
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="flex h-9 w-9 items-center justify-center rounded-xl text-sm font-bold text-[#151214]"
+                      style={{ backgroundColor: brand.accentColor ?? '#F8C6D4' }}
+                    >
+                      {brand.name[0]?.toUpperCase()}
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold">{brand.name}</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {brand.clipCount} clips · {brand.colors.length} colores
+                      </div>
+                    </div>
+                  </div>
+                  {active ? <Check className="size-4" /> : null}
+                </button>
+              );
+            })}
+          </div>
+
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setBrandDrawerOpen(false);
+              onCreateNewBrand();
+            }}
+          >
+            <Plus className="size-4" />
+            Nueva marca
+          </Button>
+        </DrawerContent>
+      </Drawer>
+
+      {/* Drawer: Duración personalizada (Page 27 exact!) */}
+      <Drawer open={durationDrawerOpen} onOpenChange={setDurationDrawerOpen}>
+        <DrawerContent>
           <div className="flex items-center justify-between">
             <button
               type="button"
-              onClick={() => setAttachSheetOpen(false)}
+              onClick={() => setDurationDrawerOpen(false)}
               className="px-1 text-sm text-muted-foreground cursor-pointer"
             >
               ✕
             </button>
-            <SheetTitle>Añadir clip o referencia</SheetTitle>
-            <span className="w-6" />
+            <DrawerTitle>Duración</DrawerTitle>
+            <button
+              type="button"
+              onClick={() => {
+                setDurationSec(draftDurationSec);
+                setDurationDrawerOpen(false);
+              }}
+              className="px-1 text-sm font-semibold text-foreground cursor-pointer"
+            >
+              ✓
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-semibold text-[#0b0b0e] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
-          >
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-muted-foreground">Duración objetivo</span>
+              <span className="text-base font-bold tabular-nums">{draftDurationSec} s</span>
+            </div>
+
+            {/* Tick ruler slider (5 s -> 180 s) */}
+            <div className="relative flex h-13 items-center rounded-2xl border border-border bg-background px-3">
+              <div
+                aria-hidden
+                className="pointer-events-none flex w-full items-center justify-between"
+              >
+                {Array.from({ length: 23 }).map((_, idx) => (
+                  <span
+                    key={idx}
+                    className={cn(
+                      'w-[1.5px] rounded-full bg-muted-foreground/40',
+                      idx % 4 === 0 ? 'h-5' : 'h-3',
+                    )}
+                  />
+                ))}
+              </div>
+              <input
+                type="range"
+                min={5}
+                max={180}
+                step={5}
+                value={draftDurationSec}
+                onChange={(e) => setDraftDurationSec(Number(e.target.value))}
+                aria-label="Duración en segundos"
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              />
+              {/* Active highlight bar */}
+              <div
+                aria-hidden
+                className="pointer-events-none absolute bottom-0 left-0 top-0 rounded-2xl border-2 border-foreground/85 bg-foreground/[0.06]"
+                style={{
+                  width: `${Math.max(8, ((draftDurationSec - 5) / 175) * 100)}%`,
+                }}
+              />
+            </div>
+
+            <div className="flex justify-between text-[11px] text-muted-foreground">
+              <span>5 s</span>
+              <span>1 min</span>
+              <span>2 min</span>
+              <span>3 min</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-medium text-muted-foreground">Rápidas</span>
+            <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-border bg-background p-1">
+              {PRESET_DURATIONS.map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => setDraftDurationSec(sec)}
+                  className={cn(
+                    'h-9 rounded-xl text-xs font-semibold transition-colors cursor-pointer',
+                    draftDurationSec === sec
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-foreground/80',
+                  )}
+                >
+                  {sec} s
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--ai-border)] bg-ai-surface p-3.5 text-xs leading-relaxed text-foreground/90">
+            <Sparkles className="mt-0.5 size-4 shrink-0 text-ai" />
+            <span>
+              Desliza para elegir el tiempo exacto. El guión se ajusta a esta duración, con margen
+              de ±3 s.
+            </span>
+          </div>
+        </DrawerContent>
+      </Drawer>
+
+      {/* Drawer: Add Reference (no X, swipe down to dismiss) */}
+      <Drawer open={attachDrawerOpen} onOpenChange={setAttachDrawerOpen}>
+        <DrawerContent>
+          <DrawerTitle className="text-center">Añadir referencia</DrawerTitle>
+
+          <Button size="cta" onClick={() => fileInputRef.current?.click()}>
             <Upload className="size-4" />
             Subir video, imagen o PDF
-          </button>
+          </Button>
 
-          <form onSubmit={(e) => void handleAddLink(e)} className="flex flex-col gap-2.5 pt-1">
+          <form onSubmit={(e) => void handleAddLink(e)} className="flex flex-col gap-2.5">
             <span className="text-xs font-medium text-muted-foreground">
               O pega un link de referencia
             </span>
@@ -475,22 +712,22 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
               value={linkUrl}
               onChange={(e) => setLinkUrl(e.target.value)}
               placeholder="https://instagram.com/reel/..."
-              className="h-11 rounded-2xl border border-white/10 bg-background px-3.5 text-foreground placeholder:text-muted-foreground focus:outline-none"
+              className="h-11 rounded-2xl border border-border bg-background px-3.5 text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             <input
               type="text"
               value={linkLabel}
               onChange={(e) => setLinkLabel(e.target.value)}
               placeholder="Nombre (ej. Reel de referencia)"
-              className="h-11 rounded-2xl border border-white/10 bg-background px-3.5 text-foreground placeholder:text-muted-foreground focus:outline-none"
+              className="h-11 rounded-2xl border border-border bg-background px-3.5 text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             <Button type="submit" variant="secondary" disabled={!linkUrl.trim() || uploading}>
               <Link2 className="size-4" />
               Guardar link
             </Button>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DrawerContent>
+      </Drawer>
     </div>
   );
 }

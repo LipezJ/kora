@@ -7,6 +7,7 @@ export const BrandSchema = z.object({
   kind: ProjectKindSchema.default('product'),
   category: z.string().max(80).optional(),
   logoPath: z.string().optional(),
+  accentColor: z.string().optional(),
   colors: z.array(z.string().min(1)).max(8).default([]),
   fonts: z.array(z.string().min(1)).max(6).default([]),
   notes: z.string().max(2000).default(''),

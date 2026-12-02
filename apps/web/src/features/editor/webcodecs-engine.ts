@@ -26,6 +26,7 @@ interface VideoAssetHandle {
   kind: 'video';
   url: string;
   mode: 'loading' | 'webcodecs' | 'fallback' | 'error';
+  firstTimestamp: number;
   input?: Input;
   canvasSink?: CanvasSink;
   audioSink?: AudioBufferSink;
@@ -420,7 +421,7 @@ export class WebCodecsPreviewEngine {
       return;
     }
 
-    const handle: VideoAssetHandle = { kind: 'video', url, mode: 'loading' };
+    const handle: VideoAssetHandle = { kind: 'video', url, mode: 'loading', firstTimestamp: 0 };
     handle.loadPromise = this.initVideoHandle(handle);
     this.assets.set(url, handle);
   }
@@ -441,6 +442,8 @@ export class WebCodecsPreviewEngine {
             return;
           }
           handle.input = input;
+          const firstTs = await videoTrack.getFirstTimestamp().catch(() => 0);
+          handle.firstTimestamp = Number.isFinite(firstTs) && firstTs > 0 ? firstTs : 0;
           handle.canvasSink = new CanvasSink(videoTrack, {
             width: PREVIEW_WIDTH,
             height: PREVIEW_HEIGHT,
@@ -573,7 +576,12 @@ export class WebCodecsPreviewEngine {
         (stream.currentFrame && sourceTimeSec > currentTs + 0.8);
 
       if (needsResync) {
-        this.startSequentialVideoStream(stream, handle.canvasSink, sourceTimeSec, sourceEndSec);
+        this.startSequentialVideoStream(
+          stream,
+          handle.canvasSink,
+          Math.max(handle.firstTimestamp, sourceTimeSec),
+          sourceEndSec,
+        );
         return;
       }
 
@@ -668,8 +676,10 @@ export class WebCodecsPreviewEngine {
     }
 
     stream.scrubInFlight = true;
+    const safeTargetTime = Math.max(handle.firstTimestamp, targetTime);
     void handle.canvasSink
-      .getCanvas(targetTime)
+      .getCanvas(safeTargetTime)
+      .then((wrapped) => wrapped ?? handle.canvasSink!.getCanvas(safeTargetTime + 0.15))
       .then((wrapped) => {
         stream.scrubInFlight = false;
         if (this.disposed) return;

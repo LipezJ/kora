@@ -47,13 +47,18 @@ async function extractFrames(url: string, durationHintSec?: number): Promise<str
       });
       const videoTrack = await input.getPrimaryVideoTrack();
       if (videoTrack && (await videoTrack.canDecode())) {
+        const firstTsRaw = await videoTrack.getFirstTimestamp().catch(() => 0);
+        const firstTs = Number.isFinite(firstTsRaw) && firstTsRaw > 0 ? firstTsRaw : 0;
         const metaDur = await input.getDurationFromMetadata().catch(() => null);
         const totalDur = Math.max(0.4, metaDur ?? durationHintSec ?? 3);
         const count = Math.min(FILMSTRIP_FRAME_COUNT, Math.max(2, Math.ceil(totalDur * 1.2)));
         const timestamps: number[] = [];
         for (let i = 0; i < count; i++) {
-          const t = count === 1 ? 0 : (i / count) * Math.max(0.2, totalDur - 0.1);
-          timestamps.push(Number(t.toFixed(2)));
+          const t =
+            count === 1
+              ? firstTs
+              : firstTs + (i / count) * Math.max(0.2, totalDur - firstTs - 0.1);
+          timestamps.push(Number(t.toFixed(3)));
         }
 
         const sink = new CanvasSink(videoTrack, {

@@ -53,6 +53,16 @@ export interface StudioContextValue {
   ) => Promise<Idea>;
   updateIdea: (ideaId: string, patch: UpdateIdeaInput) => Promise<Idea>;
   deleteIdea: (ideaId: string) => Promise<void>;
+  addIdeaLinkItem: (
+    ideaId: string,
+    input: { url: string; label?: string; role?: AttachmentRole; notes?: string },
+  ) => Promise<Idea>;
+  uploadIdeaItem: (
+    ideaId: string,
+    file: File,
+    opts?: { label?: string; role?: AttachmentRole },
+  ) => Promise<Idea>;
+  deleteIdeaItem: (ideaId: string, itemId: string) => Promise<Idea>;
   convertIdeaToProject: (
     ideaId: string,
     input?: ConvertIdeaToProjectInput,
@@ -291,6 +301,36 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
     async (ideaId: string) => {
       await api.deleteIdea(ideaId);
       dispatch({ type: 'ideas/removed', ideaId });
+    },
+    [api],
+  );
+
+  const addIdeaLinkItem = React.useCallback(
+    async (
+      ideaId: string,
+      input: { url: string; label?: string; role?: AttachmentRole; notes?: string },
+    ) => {
+      const res = await api.addIdeaLinkItem(ideaId, input);
+      dispatch({ type: 'ideas/upserted', idea: res.idea });
+      return res.idea;
+    },
+    [api],
+  );
+
+  const uploadIdeaItem = React.useCallback(
+    async (ideaId: string, file: File, opts?: { label?: string; role?: AttachmentRole }) => {
+      const res = await api.uploadIdeaItem(ideaId, file, opts);
+      dispatch({ type: 'ideas/upserted', idea: res.idea });
+      return res.idea;
+    },
+    [api],
+  );
+
+  const deleteIdeaItem = React.useCallback(
+    async (ideaId: string, itemId: string) => {
+      const res = await api.deleteIdeaItem(ideaId, itemId);
+      dispatch({ type: 'ideas/upserted', idea: res.idea });
+      return res.idea;
     },
     [api],
   );
@@ -609,6 +649,9 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       uploadIdeaReference,
       updateIdea,
       deleteIdea,
+      addIdeaLinkItem,
+      uploadIdeaItem,
+      deleteIdeaItem,
       convertIdeaToProject,
       applyIdeaToProject,
       updateBrief,
@@ -653,6 +696,9 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       uploadIdeaReference,
       updateIdea,
       deleteIdea,
+      addIdeaLinkItem,
+      uploadIdeaItem,
+      deleteIdeaItem,
       convertIdeaToProject,
       applyIdeaToProject,
       updateBrief,

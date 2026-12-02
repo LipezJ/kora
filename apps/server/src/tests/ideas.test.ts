@@ -58,19 +58,46 @@ describe('Ideas CRUD & bidirectional Project integration', () => {
     expect(scriptRes.status).toBe(201);
     const { idea: scriptIdea } = (await scriptRes.json()) as { idea: { id: string } };
 
-    // 3. Create a link reference idea
+    // 3. Create a Reference Set with multiple items
     const refRes = await app.request('/api/ideas', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         kind: 'reference',
-        title: 'Reel ritmo rápido skincare',
-        url: 'https://instagram.com/reel/example',
-        notes: 'Copiar ritmo de los primeros 2 segundos',
+        title: 'Pack ritmo skincare',
+        notes: 'Referencias de ritmo rápido',
       }),
     });
     expect(refRes.status).toBe(201);
     const { idea: refIdea } = (await refRes.json()) as { idea: { id: string } };
+
+    const addItem1 = await app.request(`/api/ideas/${refIdea.id}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: 'https://instagram.com/reel/example',
+        label: 'Reel ritmo rápido skincare',
+      }),
+    });
+    expect(addItem1.status).toBe(201);
+
+    const addItem2 = await app.request(`/api/ideas/${refIdea.id}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: 'https://tiktok.com/@creator/video/123',
+        label: 'Hook directo TikTok',
+      }),
+    });
+    expect(addItem2.status).toBe(201);
+
+    // Link the Reference Set onto the Brief idea
+    const linkRefRes = await app.request(`/api/ideas/${briefIdea.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ referenceIds: [refIdea.id] }),
+    });
+    expect(linkRefRes.status).toBe(200);
 
     // 4. Filter by kind & query
     const filteredRes = await app.request('/api/ideas?kind=script&q=vitamina');
@@ -94,9 +121,20 @@ describe('Ideas CRUD & bidirectional Project integration', () => {
 
     const briefDetail = (await (
       await app.request(`/api/projects/${briefProjData.project.id}`)
-    ).json()) as { brief: { text: string; targetDurationSec: number } };
+    ).json()) as {
+      brief: {
+        text: string;
+        targetDurationSec: number;
+        attachments: Array<{ url?: string; label: string }>;
+      };
+    };
     expect(briefDetail.brief.text).toContain('LUME15');
     expect(briefDetail.brief.targetDurationSec).toBe(45);
+    expect(briefDetail.brief.attachments).toHaveLength(2);
+    expect(briefDetail.brief.attachments.map((a) => a.label)).toEqual([
+      'Reel ritmo rápido skincare',
+      'Hook directo TikTok',
+    ]);
 
     // 6. Convert script idea -> project (starts directly at step 2 with scenes & optional empty brief!)
     const scriptProjRes = await app.request(`/api/ideas/${scriptIdea.id}/to-project`, {
@@ -128,7 +166,7 @@ describe('Ideas CRUD & bidirectional Project integration', () => {
     const applyRefData = (await applyRefRes.json()) as {
       brief: { attachments: Array<{ kind: string; url?: string }> };
     };
-    expect(applyRefData.brief.attachments).toHaveLength(1);
+    expect(applyRefData.brief.attachments).toHaveLength(2);
     expect(applyRefData.brief.attachments[0]?.url).toBe('https://instagram.com/reel/example');
 
     // 8. Patch & Delete idea

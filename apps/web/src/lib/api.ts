@@ -550,6 +550,35 @@ export class KoraApiClient {
     return this.request(`/api/ideas/${encodeURIComponent(ideaId)}`, { method: 'DELETE' });
   }
 
+  addIdeaLinkItem(
+    ideaId: string,
+    input: { url: string; label?: string; role?: AttachmentRole; notes?: string },
+  ): Promise<{ item: ProjectAttachment; idea: Idea }> {
+    return this.jsonRequest(`/api/ideas/${encodeURIComponent(ideaId)}/items`, 'POST', input);
+  }
+
+  uploadIdeaItem(
+    ideaId: string,
+    file: File,
+    opts?: { label?: string; role?: AttachmentRole },
+  ): Promise<{ item: ProjectAttachment; idea: Idea }> {
+    const form = new FormData();
+    form.set('file', file);
+    if (opts?.label) form.set('label', opts.label);
+    if (opts?.role) form.set('role', opts.role);
+    return this.request(`/api/ideas/${encodeURIComponent(ideaId)}/items`, {
+      method: 'POST',
+      body: form,
+    });
+  }
+
+  deleteIdeaItem(ideaId: string, itemId: string): Promise<{ ok: boolean; idea: Idea }> {
+    return this.request(
+      `/api/ideas/${encodeURIComponent(ideaId)}/items/${encodeURIComponent(itemId)}`,
+      { method: 'DELETE' },
+    );
+  }
+
   convertIdeaToProject(
     ideaId: string,
     input?: ConvertIdeaToProjectInput,

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ProjectAttachmentSchema } from './project';
 
 export const IdeaKindSchema = z.enum(['brief', 'script', 'reference']);
 export type IdeaKind = z.infer<typeof IdeaKindSchema>;
@@ -18,13 +19,17 @@ export const IdeaSchema = z.object({
   title: z.string().min(1),
   brandId: z.string().min(1).optional(),
   noteColor: z.string().optional(),
-  // Brief / quick note fields
+  // Brief fields (recycles Brief form)
   text: z.string().default(''),
   targetDurationSec: z.number().positive().optional(),
   formatTags: z.array(z.string()).default([]),
-  // Reusable script scenes
+  referenceIds: z.array(z.string()).default([]),
+  attachments: z.array(ProjectAttachmentSchema).default([]),
+  // Reusable script scenes (recycles Guión form)
   scenes: z.array(IdeaSceneDraftSchema).default([]),
-  // Reference fields (link, PDF, image, or video)
+  // Reference set fields (conjunto de referencias: múltiples links, PDFs, imágenes o videos)
+  items: z.array(ProjectAttachmentSchema).default([]),
+  // Optional single-reference legacy/shortcut fields
   url: z.string().optional(),
   filePath: z.string().optional(),
   thumbnailPath: z.string().optional(),
@@ -44,7 +49,10 @@ export const CreateIdeaInputSchema = z.object({
   text: z.string().optional(),
   targetDurationSec: z.number().positive().optional(),
   formatTags: z.array(z.string()).optional(),
+  referenceIds: z.array(z.string()).optional(),
+  attachments: z.array(ProjectAttachmentSchema).optional(),
   scenes: z.array(IdeaSceneDraftSchema).optional(),
+  items: z.array(ProjectAttachmentSchema).optional(),
   url: z.string().optional(),
   notes: z.string().optional(),
 });

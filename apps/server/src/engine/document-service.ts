@@ -24,6 +24,7 @@ const DEFAULT_FPS = 30;
 const CANVAS_W = 1080;
 const CANVAS_H = 1920;
 
+const secToStartFrame = (sec: number, fps = DEFAULT_FPS) => Math.max(0, Math.round(sec * fps));
 const secToFrames = (sec: number, fps = DEFAULT_FPS) => Math.max(1, Math.round(sec * fps));
 const framesToSec = (frames: number, fps = DEFAULT_FPS) => Number((frames / fps).toFixed(2));
 
@@ -77,7 +78,7 @@ function buildSceneCaptionClips(
       out.push({
         id: `cap_${scene.id}_${i}`,
         kind: 'caption',
-        startFrame: sceneStartFrame + secToFrames(startSec, fps),
+        startFrame: sceneStartFrame + secToStartFrame(startSec, fps),
         durationFrames: Math.max(1, secToFrames(endSec - startSec, fps)),
         enabled: true,
         managed: true,
@@ -111,7 +112,7 @@ function buildSceneCaptionClips(
     out.push({
       id: `cap_${scene.id}_${idx}`,
       kind: 'caption',
-      startFrame: sceneStartFrame + secToFrames(startSec, fps),
+      startFrame: sceneStartFrame + secToStartFrame(startSec, fps),
       durationFrames: Math.max(1, secToFrames(durSec, fps)),
       enabled: true,
       managed: true,
@@ -580,7 +581,7 @@ export class DocumentService {
                     );
                   }
                 } else if (cmd.startSec !== undefined) {
-                  clip.startFrame = Math.max(0, secToFrames(cmd.startSec, fps));
+                  clip.startFrame = secToStartFrame(cmd.startSec, fps);
                 }
                 card = {
                   id: nanoid(6),
@@ -592,7 +593,7 @@ export class DocumentService {
               } else {
                 // Universal trim for graphic, caption, and audio clips
                 if (cmd.startSec !== undefined) {
-                  clip.startFrame = Math.max(0, secToFrames(cmd.startSec, fps));
+                  clip.startFrame = secToStartFrame(cmd.startSec, fps);
                 }
                 if (cmd.durationSec !== undefined) {
                   clip.durationFrames = Math.max(
@@ -851,7 +852,7 @@ export class DocumentService {
             if (!sourceTrack || sourceIdx === -1) break;
 
             const clip = sourceTrack.clips[sourceIdx]!;
-            const targetStartFrame = Math.max(0, secToFrames(cmd.startSec, fps));
+            const targetStartFrame = secToStartFrame(cmd.startSec, fps);
 
             // Determine destination track (same track, explicit existing track, or create a new track)
             let destTrack = sourceTrack;
@@ -1053,7 +1054,7 @@ export class DocumentService {
             const clip: GraphicTimelineClip = {
               id: `txt_${nanoid(6)}`,
               kind: 'graphic',
-              startFrame: secToFrames(cmd.startSec, fps),
+              startFrame: secToStartFrame(cmd.startSec, fps),
               durationFrames: secToFrames(cmd.durationSec, fps),
               enabled: true,
               anchor: { type: 'timeline' },
@@ -1118,7 +1119,7 @@ export class DocumentService {
               id: `aud_${nanoid(6)}`,
               kind: 'audio',
               assetId: cmd.libraryItemId,
-              startFrame: secToFrames(cmd.startSec, fps),
+              startFrame: secToStartFrame(cmd.startSec, fps),
               durationFrames: secToFrames(30, fps),
               sourceInSec: 0,
               enabled: true,
@@ -1144,7 +1145,7 @@ export class DocumentService {
                 (max, c) => Math.max(max, c.startFrame + c.durationFrames),
                 0,
               );
-              const startFrame = cmd.startSec !== undefined ? secToFrames(cmd.startSec, fps) : endFrame;
+              const startFrame = cmd.startSec !== undefined ? secToStartFrame(cmd.startSec, fps) : endFrame;
               const assetDur = doc.assets[cmd.assetId]?.metadata.durationSec ?? 5;
               const clip: NarrativeTimelineClip = {
                 id: `clip_${nanoid(6)}`,
@@ -1222,7 +1223,7 @@ export class DocumentService {
               id: `ov_${nanoid(6)}`,
               kind: 'media',
               assetId: cmd.assetId,
-              startFrame: secToFrames(cmd.startSec, fps),
+              startFrame: secToStartFrame(cmd.startSec, fps),
               durationFrames: secToFrames(cmd.durationSec, fps),
               sourceInSec: 0,
               sourceOutSec: cmd.durationSec,
@@ -1245,7 +1246,7 @@ export class DocumentService {
               id: `libov_${nanoid(6)}`,
               kind: 'graphic',
               assetId: cmd.libraryItemId,
-              startFrame: secToFrames(cmd.startSec, fps),
+              startFrame: secToStartFrame(cmd.startSec, fps),
               durationFrames: secToFrames(dur, fps),
               enabled: true,
               anchor: { type: 'timeline' },

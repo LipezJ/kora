@@ -31,6 +31,8 @@ export interface SelectedClipRef {
   durationSec: number;
   sourceInSec?: number;
   sourceOutSec?: number;
+  assetDurationSec?: number;
+  speed?: number;
   muted?: boolean;
 }
 
@@ -555,7 +557,19 @@ export function EditorTimeline({
       clampedDelta = Math.min(maxDelta, Math.max(minDelta, rawDelta));
     } else {
       const minDelta = -(trimDrag.clip.durationSec - 0.25);
-      clampedDelta = Math.max(minDelta, rawDelta);
+      const isMediaBound =
+        trimDrag.clip.kind === 'narrative' ||
+        trimDrag.clip.kind === 'media' ||
+        trimDrag.clip.kind === 'audio';
+      const assetMax = trimDrag.clip.assetDurationSec ?? 0;
+      const origOut =
+        trimDrag.clip.sourceOutSec ?? (trimDrag.clip.sourceInSec ?? 0) + trimDrag.clip.durationSec;
+      const speed = trimDrag.clip.speed ?? 1;
+      const maxDelta =
+        isMediaBound && assetMax > 0
+          ? Math.max(0, (assetMax - origOut) / speed)
+          : Infinity;
+      clampedDelta = Math.min(maxDelta, Math.max(minDelta, rawDelta));
     }
 
     setTrimDrag((prev) => (prev ? { ...prev, deltaSec: clampedDelta } : null));
@@ -876,6 +890,8 @@ export function EditorTimeline({
                           durationSec: clip.durationSec,
                           sourceInSec: clip.sourceInSec,
                           sourceOutSec: clip.sourceOutSec,
+                          assetDurationSec: asset?.durationSec,
+                          speed: clip.speed,
                           muted: clip.muted,
                         };
                         const { startSec, durationSec, isDragging } = getVisualGeometry(clipRef);
@@ -1042,6 +1058,7 @@ export function EditorTimeline({
                           endSec: clip.endSec,
                           durationSec: clip.durationSec,
                           sourceInSec: clip.sourceInSec,
+                          assetDurationSec: timeline.assets[clip.assetId]?.durationSec,
                           muted: clip.muted,
                         };
                         const { startSec, durationSec, isDragging } = getVisualGeometry(clipRef);
@@ -1144,6 +1161,7 @@ export function EditorTimeline({
                           durationSec: clip.durationSec,
                           sourceInSec: clip.sourceInSec,
                           sourceOutSec: clip.sourceOutSec,
+                          assetDurationSec: asset?.durationSec,
                           muted: clip.muted,
                         };
                         const { startSec, durationSec, isDragging } = getVisualGeometry(clipRef);

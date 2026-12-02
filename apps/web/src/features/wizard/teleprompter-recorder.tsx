@@ -109,8 +109,10 @@ export function TeleprompterRecorder({
 
   const words = scene.spokenText ? scene.spokenText.split(/\s+/) : [];
   const targetSec = Math.max(1, scene.targetDurationSec);
-  const spokenProgress = recording ? Math.min(1, elapsedSec / targetSec) : 0.45;
-  const highlightedWordCount = Math.max(1, Math.round(words.length * spokenProgress));
+  const spokenProgress = recording ? Math.min(1, elapsedSec / targetSec) : 1;
+  const highlightedWordCount = recording
+    ? Math.max(1, Math.round(words.length * spokenProgress))
+    : words.length;
 
   const handleToggleRecord = () => {
     if (uploading) return;

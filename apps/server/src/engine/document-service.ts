@@ -509,16 +509,32 @@ export class DocumentService {
               const prevDurationFrames = clip.durationFrames;
 
               if (clip.kind === 'narrative' || clip.kind === 'media') {
-                if (cmd.sourceInSec !== undefined) clip.sourceInSec = cmd.sourceInSec;
-                if (cmd.sourceOutSec !== undefined) clip.sourceOutSec = cmd.sourceOutSec;
+                const assetMaxDur = doc.assets[clip.assetId]?.metadata.durationSec;
+                if (cmd.sourceInSec !== undefined) {
+                  clip.sourceInSec = Math.max(0, cmd.sourceInSec);
+                }
+                if (cmd.sourceOutSec !== undefined) {
+                  clip.sourceOutSec =
+                    assetMaxDur && assetMaxDur > 0
+                      ? Math.min(assetMaxDur, Math.max(clip.sourceInSec + 0.2, cmd.sourceOutSec))
+                      : Math.max(clip.sourceInSec + 0.2, cmd.sourceOutSec);
+                } else if (assetMaxDur && assetMaxDur > 0 && clip.sourceOutSec > assetMaxDur) {
+                  clip.sourceOutSec = assetMaxDur;
+                }
                 const speed =
                   clip.kind === 'narrative'
                     ? Number((clip.properties as Record<string, unknown>).speed ?? 1) || 1
                     : 1;
-                const nextDur =
+                const maxTimelineDur =
+                  assetMaxDur && assetMaxDur > 0
+                    ? Math.max(0.2, (assetMaxDur - clip.sourceInSec) / speed)
+                    : undefined;
+                const rawNextDur =
                   cmd.durationSec !== undefined
                     ? Math.max(0.2, cmd.durationSec)
                     : Math.max(0.2, (clip.sourceOutSec - clip.sourceInSec) / speed);
+                const nextDur =
+                  maxTimelineDur !== undefined ? Math.min(maxTimelineDur, rawNextDur) : rawNextDur;
                 clip.durationFrames = secToFrames(nextDur, fps);
                 if (track.role === 'primaryNarrative') {
                   const frameDelta = clip.durationFrames - prevDurationFrames;

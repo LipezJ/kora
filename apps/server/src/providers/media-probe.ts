@@ -39,7 +39,6 @@ export async function probeMediaFile(filePath: string): Promise<MediaProbeResult
         ? Number(rawDuration.toFixed(2))
         : undefined;
 
-    // Fallback for MediaRecorder WebM/MP4 files whose container header omits format.duration
     if (durationSec === undefined) {
       durationSec = await probeDurationViaFfmpeg(filePath);
     }
@@ -51,22 +50,55 @@ export async function probeMediaFile(filePath: string): Promise<MediaProbeResult
       hasAudio: Boolean(audioStream),
     };
   } catch {
-    // Graceful fallback when ffprobe is not installed or file is synthetic in tests
-    return {};
+    // ffprobe is often absent when only ffmpeg-static is bundled; fall back to ffmpeg directly
+    return probeViaFfmpeg(filePath);
   }
 }
 
-async function probeDurationViaFfmpeg(filePath: string): Promise<number | undefined> {
+async function probeViaFfmpeg(filePath: string): Promise<MediaProbeResult> {
   try {
     const { stderr } = await execFileAsync(ffmpegBin(), ['-i', filePath, '-f', 'null', '-']);
-    const matches = [...stderr.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)];
-    const last = matches[matches.length - 1];
-    if (!last) return undefined;
-    const sec = Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]);
-    return Number.isFinite(sec) && sec > 0 ? Number(sec.toFixed(2)) : undefined;
-  } catch {
-    return undefined;
+    return parseFfmpegProbeOutput(stderr);
+  } catch (err) {
+    const stderr =
+      err && typeof err === 'object' && 'stderr' in err && typeof err.stderr === 'string'
+        ? err.stderr
+        : '';
+    return stderr ? parseFfmpegProbeOutput(stderr) : {};
   }
+}
+
+function parseFfmpegProbeOutput(stderr: string): MediaProbeResult {
+  let durationSec: number | undefined;
+  const headerMatch = stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+  if (headerMatch) {
+    const sec = Number(headerMatch[1]) * 3600 + Number(headerMatch[2]) * 60 + Number(headerMatch[3]);
+    if (Number.isFinite(sec) && sec > 0) {
+      durationSec = Number(sec.toFixed(2));
+    }
+  }
+  if (durationSec === undefined) {
+    const timeMatches = [...stderr.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)];
+    const last = timeMatches[timeMatches.length - 1];
+    if (last) {
+      const sec = Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]);
+      if (Number.isFinite(sec) && sec > 0) {
+        durationSec = Number(sec.toFixed(2));
+      }
+    }
+  }
+
+  const dimMatch = stderr.match(/Video:.*?,\s*(\d{2,5})x(\d{2,5})(?:[\s,\[]|$)/);
+  const width = dimMatch ? Number(dimMatch[1]) : undefined;
+  const height = dimMatch ? Number(dimMatch[2]) : undefined;
+  const hasAudio = /Stream\s+#\d+:\d+.*Audio:/i.test(stderr);
+
+  return { durationSec, width, height, hasAudio };
+}
+
+async function probeDurationViaFfmpeg(filePath: string): Promise<number | undefined> {
+  const res = await probeViaFfmpeg(filePath);
+  return res.durationSec;
 }
 
 export async function generateVideoThumbnail(

@@ -1,0 +1,394 @@
+export interface ParsedAsset {
+  id: string;
+  kind: 'video' | 'image' | 'audio';
+  label: string;
+  url: string | null;
+  durationSec: number;
+  hasAudio: boolean;
+}
+
+export interface ParsedVideoClip {
+  id: string;
+  trackId: string;
+  assetId: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  sourceInSec: number;
+  sourceOutSec: number;
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+  personMatte: boolean;
+  muted: boolean;
+  volume: number;
+}
+
+export interface ParsedMediaOverlayClip {
+  id: string;
+  trackId: string;
+  assetId: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  sourceInSec: number;
+  pipLayout?: {
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+    borderRadius?: number;
+  };
+  personMatte: boolean;
+  muted: boolean;
+}
+
+export interface ParsedGraphicClip {
+  id: string;
+  trackId: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  text: string;
+  styleId: string;
+  personLayer: 'front' | 'behind';
+  html?: string;
+}
+
+export interface ParsedCaptionClip {
+  id: string;
+  trackId: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  text: string;
+}
+
+export interface ParsedAudioClip {
+  id: string;
+  trackId: string;
+  assetId: string;
+  label: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  sourceInSec: number;
+  volume: number;
+  muted: boolean;
+}
+
+export interface ParsedTransition {
+  id: string;
+  atSec: number;
+  durationSec: number;
+  effect: string;
+}
+
+export interface ParsedTimeline {
+  fps: number;
+  totalDurationSec: number;
+  assets: Record<string, ParsedAsset>;
+  narrativeClips: ParsedVideoClip[];
+  mediaOverlayClips: ParsedMediaOverlayClip[];
+  graphicClips: ParsedGraphicClip[];
+  captionClips: ParsedCaptionClip[];
+  audioClips: ParsedAudioClip[];
+  transitions: ParsedTransition[];
+  trackIds: {
+    narrative?: string;
+    graphics?: string;
+    captions?: string;
+    audio?: string;
+  };
+}
+
+export interface ActivePlaybackFrame {
+  currentSec: number;
+  narrative: { clip: ParsedVideoClip; asset: ParsedAsset; sourceTimeSec: number } | null;
+  mediaOverlay: { clip: ParsedMediaOverlayClip; asset: ParsedAsset; sourceTimeSec: number } | null;
+  graphics: ParsedGraphicClip[];
+  caption: ParsedCaptionClip | null;
+  audio: Array<{ clip: ParsedAudioClip; asset: ParsedAsset; sourceTimeSec: number }>;
+  transition: { effect: string; progress: number } | null;
+}
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function asNumber(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+export function parseStudioDocument(rawDoc: Record<string, unknown> | null): ParsedTimeline {
+  const empty: ParsedTimeline = {
+    fps: 30,
+    totalDurationSec: 0,
+    assets: {},
+    narrativeClips: [],
+    mediaOverlayClips: [],
+    graphicClips: [],
+    captionClips: [],
+    audioClips: [],
+    transitions: [],
+    trackIds: {},
+  };
+
+  if (!rawDoc) return empty;
+
+  const timeline = asRecord(rawDoc.timeline);
+  const fps = Math.max(1, asNumber(timeline?.fps, 30));
+  const rawAssets = asRecord(rawDoc.assets) ?? {};
+  const assets: Record<string, ParsedAsset> = {};
+
+  for (const [id, val] of Object.entries(rawAssets)) {
+    const rec = asRecord(val);
+    if (!rec) continue;
+    const locator = asRecord(rec.locator);
+    const meta = asRecord(rec.metadata);
+    const kindRaw = String(rec.kind ?? 'video');
+    const kind: ParsedAsset['kind'] =
+      kindRaw === 'image' ? 'image' : kindRaw === 'audio' ? 'audio' : 'video';
+    assets[id] = {
+      id,
+      kind,
+      label: String(rec.label ?? id),
+      url: typeof locator?.remoteUrl === 'string' ? locator.remoteUrl : null,
+      durationSec: asNumber(meta?.durationSec, 0),
+      hasAudio: Boolean(meta?.hasAudio),
+    };
+  }
+
+  const narrativeClips: ParsedVideoClip[] = [];
+  const mediaOverlayClips: ParsedMediaOverlayClip[] = [];
+  const graphicClips: ParsedGraphicClip[] = [];
+  const captionClips: ParsedCaptionClip[] = [];
+  const audioClips: ParsedAudioClip[] = [];
+  const trackIds: ParsedTimeline['trackIds'] = {};
+
+  const rawTracks = Array.isArray(timeline?.tracks) ? timeline.tracks : [];
+  let maxEndSec = 0;
+
+  for (const rawTrack of rawTracks) {
+    const track = asRecord(rawTrack);
+    if (!track) continue;
+    const trackId = String(track.id ?? '');
+    const role = String(track.role ?? '');
+    const trackHidden = track.visible === false;
+    const trackMuted = track.muted === true;
+
+    if (role === 'primaryNarrative') trackIds.narrative = trackId;
+    if (role === 'graphics') trackIds.graphics = trackId;
+    if (role === 'managedCaptions') trackIds.captions = trackId;
+    if (role === 'audio') trackIds.audio = trackId;
+
+    const clips = Array.isArray(track.clips) ? track.clips : [];
+    for (const rawClip of clips) {
+      const clip = asRecord(rawClip);
+      if (!clip || clip.enabled === false) continue;
+
+      const startFrame = asNumber(clip.startFrame, 0);
+      const durationFrames = Math.max(1, asNumber(clip.durationFrames, fps));
+      const startSec = startFrame / fps;
+      const durationSec = durationFrames / fps;
+      const endSec = startSec + durationSec;
+      if (endSec > maxEndSec) maxEndSec = endSec;
+
+      const kind = String(clip.kind ?? '');
+      const id = String(clip.id ?? `${trackId}_${startFrame}`);
+
+      if (kind === 'narrative' && !trackHidden) {
+        const props = asRecord(clip.properties);
+        const framing = asRecord(props?.framing);
+        narrativeClips.push({
+          id,
+          trackId,
+          assetId: String(clip.assetId ?? ''),
+          startSec,
+          endSec,
+          durationSec,
+          sourceInSec: asNumber(clip.sourceInSec, 0),
+          sourceOutSec: asNumber(clip.sourceOutSec, durationSec),
+          zoom: asNumber(framing?.zoom, 1),
+          offsetX: asNumber(framing?.x, 0),
+          offsetY: asNumber(framing?.y, 0),
+          personMatte: Boolean(props?.personMatte),
+          muted: trackMuted || Boolean(props?.audioMuted),
+          volume: asNumber(props?.volume, 1),
+        });
+      } else if (kind === 'media' && !trackHidden) {
+        const video = asRecord(clip.video);
+        const pip = asRecord(clip.pipLayout);
+        mediaOverlayClips.push({
+          id,
+          trackId,
+          assetId: String(clip.assetId ?? ''),
+          startSec,
+          endSec,
+          durationSec,
+          sourceInSec: asNumber(clip.sourceInSec, 0),
+          pipLayout: pip
+            ? {
+                x: typeof pip.x === 'number' ? pip.x : undefined,
+                y: typeof pip.y === 'number' ? pip.y : undefined,
+                width: typeof pip.width === 'number' ? pip.width : undefined,
+                height: typeof pip.height === 'number' ? pip.height : undefined,
+                borderRadius: typeof pip.borderRadius === 'number' ? pip.borderRadius : undefined,
+              }
+            : undefined,
+          personMatte: Boolean(video?.personMatte),
+          muted: trackMuted || video?.audioMuted !== false,
+        });
+      } else if (kind === 'graphic' && !trackHidden) {
+        const block = asRecord(clip.block);
+        const text = String(block?.text ?? '').trim();
+        const html = typeof block?.html === 'string' ? block.html : undefined;
+        if (text || html) {
+          graphicClips.push({
+            id,
+            trackId,
+            startSec,
+            endSec,
+            durationSec,
+            text,
+            styleId: String(block?.style ?? 'bold'),
+            personLayer: block?.personLayer === 'behind' ? 'behind' : 'front',
+            html,
+          });
+        }
+      } else if (kind === 'caption' && !trackHidden) {
+        const block = asRecord(clip.block);
+        const text = String(block?.text ?? '').trim();
+        if (text) {
+          captionClips.push({
+            id,
+            trackId,
+            startSec,
+            endSec,
+            durationSec,
+            text,
+          });
+        }
+      } else if (kind === 'audio') {
+        const assetId = String(clip.assetId ?? '');
+        audioClips.push({
+          id,
+          trackId,
+          assetId,
+          label: assets[assetId]?.label ?? 'Audio',
+          startSec,
+          endSec,
+          durationSec,
+          sourceInSec: asNumber(clip.sourceInSec, 0),
+          volume: asNumber(clip.volume, 0.8),
+          muted: trackMuted || Boolean(clip.muted),
+        });
+      }
+    }
+  }
+
+  const rawTransitions = Array.isArray(timeline?.transitions) ? timeline.transitions : [];
+  const transitions: ParsedTransition[] = rawTransitions
+    .map((t, idx) => {
+      const rec = asRecord(t);
+      if (!rec) return null;
+      return {
+        id: String(rec.id ?? `tr_${idx}`),
+        atSec: asNumber(rec.atSec, 0),
+        durationSec: Math.max(0.1, asNumber(rec.durationSec, 0.35)),
+        effect: String(rec.effect ?? 'dissolve'),
+      };
+    })
+    .filter((t): t is ParsedTransition => Boolean(t));
+
+  narrativeClips.sort((a, b) => a.startSec - b.startSec);
+  mediaOverlayClips.sort((a, b) => a.startSec - b.startSec);
+  graphicClips.sort((a, b) => a.startSec - b.startSec);
+  captionClips.sort((a, b) => a.startSec - b.startSec);
+  audioClips.sort((a, b) => a.startSec - b.startSec);
+
+  return {
+    fps,
+    totalDurationSec: Number(maxEndSec.toFixed(2)),
+    assets,
+    narrativeClips,
+    mediaOverlayClips,
+    graphicClips,
+    captionClips,
+    audioClips,
+    transitions,
+    trackIds,
+  };
+}
+
+export function evaluatePlaybackFrame(
+  timeline: ParsedTimeline,
+  currentSec: number,
+): ActivePlaybackFrame {
+  const t = Math.max(0, currentSec);
+
+  const navClip =
+    timeline.narrativeClips.find((c) => t >= c.startSec && t < c.endSec) ??
+    (t >= timeline.totalDurationSec && timeline.narrativeClips.length > 0
+      ? timeline.narrativeClips[timeline.narrativeClips.length - 1]
+      : undefined);
+
+  const narrative =
+    navClip && timeline.assets[navClip.assetId]
+      ? {
+          clip: navClip,
+          asset: timeline.assets[navClip.assetId]!,
+          sourceTimeSec: navClip.sourceInSec + Math.max(0, t - navClip.startSec),
+        }
+      : null;
+
+  const ovClip = timeline.mediaOverlayClips.find((c) => t >= c.startSec && t < c.endSec);
+  const mediaOverlay =
+    ovClip && timeline.assets[ovClip.assetId]
+      ? {
+          clip: ovClip,
+          asset: timeline.assets[ovClip.assetId]!,
+          sourceTimeSec: ovClip.sourceInSec + Math.max(0, t - ovClip.startSec),
+        }
+      : null;
+
+  const graphics = timeline.graphicClips.filter((c) => t >= c.startSec && t < c.endSec);
+  const caption = timeline.captionClips.find((c) => t >= c.startSec && t < c.endSec) ?? null;
+
+  const audio = timeline.audioClips
+    .filter((c) => !c.muted && t >= c.startSec && t < c.endSec)
+    .map((clip) => {
+      const asset = timeline.assets[clip.assetId];
+      if (!asset) return null;
+      return {
+        clip,
+        asset,
+        sourceTimeSec: clip.sourceInSec + Math.max(0, t - clip.startSec),
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+  let transition: ActivePlaybackFrame['transition'] = null;
+  for (const tr of timeline.transitions) {
+    const half = tr.durationSec / 2;
+    const start = tr.atSec - half;
+    const end = tr.atSec + half;
+    if (t >= start && t <= end) {
+      transition = {
+        effect: tr.effect,
+        progress: (t - start) / tr.durationSec,
+      };
+      break;
+    }
+  }
+
+  return {
+    currentSec: t,
+    narrative,
+    mediaOverlay,
+    graphics,
+    caption,
+    audio,
+    transition,
+  };
+}

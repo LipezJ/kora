@@ -8,24 +8,31 @@ import {
   Layout as LayoutPanelTop,
   Microphone as Mic,
   MusicNotes as Music,
+  Pause,
   Play,
   Plus,
   Sparkle as Sparkles,
   SpeakerHigh as Volume2,
+  SpeakerSlash,
   Stack as SquareStack,
   TextAa as Type,
   UserFocus as ScanFace,
   X,
 } from '@phosphor-icons/react';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { WizardStage } from '@/components/layout/wizard-header';
 import { DrawerActionHeader } from '@/components/ui/drawer';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
+import { toast } from '@/components/ui/toaster';
+import { usePlaybackClock } from '@/hooks/use-playback-clock';
+import { formatTimecode } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
+import { evaluatePlaybackFrame, parseStudioDocument } from './document-parser';
+import { PreviewPlayer } from './preview-player';
 
 type ActiveSheet = null | 'copilot' | 'layout' | 'hook';
 
@@ -40,7 +47,7 @@ const LAYOUT_IDS: SceneLayoutId[] = [
 
 const HOOK_STYLES = [
   { id: 'bold', sample: 'BOLD', className: 'font-black tracking-tight text-[#fce588]' },
-  { id: 'editorial', sample: 'Editorial', className: 'font-serif italic text-white' },
+  { id: 'editorial', sample: 'Editorial', className: 'font-serif italic text-foreground' },
   {
     id: 'pop',
     sample: 'POP',
@@ -49,10 +56,12 @@ const HOOK_STYLES = [
   {
     id: 'outline',
     sample: 'OUT',
-    className: 'font-black tracking-wide text-transparent [-webkit-text-stroke:1.2px_#ffffff]',
+    className: 'font-black tracking-wide text-transparent [-webkit-text-stroke:1.2px_currentColor]',
   },
-  { id: 'caps', sample: 'CAPS', className: 'font-extrabold tracking-widest text-white' },
+  { id: 'caps', sample: 'CAPS', className: 'font-extrabold tracking-widest text-foreground' },
 ] as const;
+
+const PX_PER_SEC = 44;
 
 export interface EditorViewProps {
   projectTitle: string;
@@ -67,7 +76,7 @@ export function EditorView({
   onOpenLibrary,
   onNavigateWizardStep,
 }: EditorViewProps) {
-  const { state } = useStudio();
+  const { state, dispatchCommand, undoDocument, redoDocument } = useStudio();
   const [sheet, setSheet] = useState<ActiveSheet>(null);
   const [hookText, setHookText] = useState('');
   const [hookLayer, setHookLayer] = useState<'front' | 'behind'>('behind');
@@ -76,11 +85,84 @@ export function EditorView({
   const [autoCutout, setAutoCutout] = useState(true);
   const [copilotInput, setCopilotInput] = useState('');
 
+  const scrubRef = useRef<{ startX: number; startSec: number } | null>(null);
+
+  const timeline = useMemo(() => parseStudioDocument(state.document), [state.document]);
+  const clock = usePlaybackClock({ totalDurationSec: timeline.totalDurationSec });
+  const frame = useMemo(
+    () => evaluatePlaybackFrame(timeline, clock.currentSec),
+    [timeline, clock.currentSec],
+  );
+
   const title = state.summary?.title ?? projectTitle;
+  const hasClips = timeline.narrativeClips.length > 0;
+  const trackShiftPx = -clock.currentSec * PX_PER_SEC;
+
+  const handleSaveHook = async () => {
+    const clean = hookText.trim();
+    if (!clean) {
+      setSheet(null);
+      return;
+    }
+    try {
+      await dispatchCommand({
+        type: 'set_hook_config',
+        text: clean,
+        layer: hookLayer,
+        styleId: hookStyle,
+      });
+      setHookText('');
+      setSheet(null);
+      toast.success('Hook guardado en el timeline');
+    } catch (err) {
+      toast.error('No se pudo añadir el hook', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleSaveLayout = async () => {
+    const activeClip = frame.narrative?.clip;
+    if (!activeClip) {
+      setSheet(null);
+      return;
+    }
+    try {
+      await dispatchCommand({
+        type: 'set_clip_layout',
+        clipId: activeClip.id,
+        layout,
+      });
+      await dispatchCommand({
+        type: 'set_clip_cutout',
+        clipId: activeClip.id,
+        cutoutEnabled: autoCutout,
+      });
+      setSheet(null);
+      toast.success('Layout actualizado');
+    } catch (err) {
+      toast.error('No se pudo actualizar el layout', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleTimelinePointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (timeline.totalDurationSec <= 0) return;
+    clock.pause();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    scrubRef.current = { startX: e.clientX, startSec: clock.currentSec };
+  };
+
+  const handleTimelinePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (!scrubRef.current) return;
+    const dx = e.clientX - scrubRef.current.startX;
+    clock.seek(scrubRef.current.startSec - dx / PX_PER_SEC);
+  };
+
+  const handleTimelinePointerUp = () => {
+    scrubRef.current = null;
+  };
 
   return (
     <div className="flex h-dvh flex-col bg-background pt-[env(safe-area-inset-top,0px)]">
-      {/* Top Bar (Pages 4 & 10) */}
+      {/* Top Bar */}
       <header className="flex h-13 w-full shrink-0 items-center justify-between gap-2 px-3.5 sm:px-6">
         <div className="flex min-w-0 items-center gap-1.5">
           <button
@@ -142,36 +224,57 @@ export function EditorView({
         </div>
       </header>
 
-      {/* Centered 9:16 Preview Canvas (flat solid surface, zero fake gradients) */}
-      <div className="flex min-h-0 w-full flex-1 items-center justify-center px-6 py-2">
-        <div className="relative flex aspect-[9/16] h-full max-h-[46dvh] items-center justify-center overflow-hidden rounded-[22px] border border-border bg-card">
-          {hookText ? (
-            <span className="px-4 text-center text-2xl font-black leading-tight text-[#fce588]">
-              {hookText}
-            </span>
-          ) : (
-            <span className="text-xs text-muted-foreground">9:16</span>
-          )}
-        </div>
-      </div>
+      {/* Real 9:16 Preview Player synced to StudioDocument */}
+      <PreviewPlayer
+        frame={frame}
+        playing={clock.playing}
+        muted={clock.muted}
+        hasClips={hasClips}
+        draftHook={
+          sheet === 'hook' && hookText.trim()
+            ? { text: hookText, styleId: hookStyle, layer: hookLayer }
+            : null
+        }
+        onTogglePlay={clock.togglePlay}
+      />
 
-      {/* Transport Row (Pages 4 & 10) */}
+      {/* Transport Row */}
       <div className="flex h-12 w-full shrink-0 items-center justify-between px-5 sm:px-6">
-        <button
-          type="button"
-          aria-label="Reproducir"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
-        >
-          <Play className="size-4.5 fill-current" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label={clock.playing ? 'Pausar' : 'Reproducir'}
+            disabled={!hasClips}
+            onClick={clock.togglePlay}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground disabled:opacity-35 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
+          >
+            {clock.playing ? (
+              <Pause className="size-4.5" weight="fill" />
+            ) : (
+              <Play className="size-4.5" weight="fill" />
+            )}
+          </button>
+          <button
+            type="button"
+            aria-label={clock.muted ? 'Activar sonido' : 'Silenciar'}
+            onClick={clock.toggleMute}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
+          >
+            {clock.muted ? <SpeakerSlash className="size-4" /> : <Volume2 className="size-4" />}
+          </button>
+        </div>
 
         <div className="flex items-center gap-4 text-xs tabular-nums">
           <div className="flex flex-col items-center leading-tight">
-            <span className="font-semibold text-foreground">00:00</span>
-            <span className="text-[10px] text-muted-foreground">00:00</span>
+            <span className="font-semibold text-foreground">
+              {formatTimecode(clock.currentSec)}
+            </span>
+            <span className="text-[10px] text-muted-foreground">
+              {formatTimecode(timeline.totalDurationSec)}
+            </span>
           </div>
           <span className="h-4 w-px bg-border" />
-          <span className="text-muted-foreground">1s</span>
+          <span className="text-muted-foreground">{timeline.fps}fps</span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -179,6 +282,7 @@ export function EditorView({
             type="button"
             aria-label="Deshacer"
             disabled={!state.canUndoDoc}
+            onClick={() => void undoDocument()}
             className="inline-flex h-8 w-8 items-center justify-center rounded-full text-foreground disabled:opacity-35 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
           >
             <Undo2 className="size-4" />
@@ -187,6 +291,7 @@ export function EditorView({
             type="button"
             aria-label="Rehacer"
             disabled={!state.canRedoDoc}
+            onClick={() => void redoDocument()}
             className="inline-flex h-8 w-8 items-center justify-center rounded-full text-foreground disabled:opacity-35 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
           >
             <Redo2 className="size-4" />
@@ -194,54 +299,143 @@ export function EditorView({
         </div>
       </div>
 
-      {/* Multi-Track Timeline Shell (Pages 4 & 10) */}
-      <section className="relative w-full shrink-0 border-y border-border bg-card py-2">
+      {/* Scrubbable Multi-Track Timeline synced to StudioDocument */}
+      <section
+        onPointerDown={handleTimelinePointerDown}
+        onPointerMove={handleTimelinePointerMove}
+        onPointerUp={handleTimelinePointerUp}
+        onPointerCancel={handleTimelinePointerUp}
+        className="relative w-full shrink-0 touch-none select-none overflow-hidden border-y border-border bg-card py-2"
+      >
+        {/* Center Playhead */}
         <div
           aria-hidden
           className="pointer-events-none absolute bottom-0 left-1/2 top-0 z-20 w-[2px] -translate-x-1/2 bg-foreground"
         />
 
         <div className="flex flex-col gap-1.5">
-          <div className="flex h-8 items-center">
-            <div className="flex w-14 shrink-0 items-center justify-center text-muted-foreground">
+          {/* Track 1: Graphics / Hooks */}
+          <div className="relative flex h-8 items-center">
+            <div className="z-10 flex w-14 shrink-0 items-center justify-center bg-card text-muted-foreground">
               <Eye className="size-3.5" />
             </div>
-            <div className="h-7 flex-1" />
+            <div className="relative h-7 flex-1 overflow-hidden">
+              <div
+                className="absolute left-1/2 top-0 h-full"
+                style={{ transform: `translateX(${trackShiftPx}px)` }}
+              >
+                {timeline.graphicClips.map((clip) => (
+                  <div
+                    key={clip.id}
+                    className="absolute top-0 flex h-7 items-center overflow-hidden rounded-lg bg-[var(--track-hook)] px-2 text-[11px] font-bold text-[#0b0b0e]"
+                    style={{
+                      left: `${clip.startSec * PX_PER_SEC}px`,
+                      width: `${Math.max(28, clip.durationSec * PX_PER_SEC - 2)}px`,
+                    }}
+                  >
+                    <span className="truncate">{clip.text}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
 
-          <div className="flex h-8 items-center">
-            <div className="flex w-14 shrink-0 items-center justify-center text-muted-foreground">
+          {/* Track 2: Captions */}
+          <div className="relative flex h-8 items-center">
+            <div className="z-10 flex w-14 shrink-0 items-center justify-center bg-card text-muted-foreground">
               <Eye className="size-3.5" />
             </div>
-            <div className="h-7 flex-1" />
+            <div className="relative h-7 flex-1 overflow-hidden">
+              <div
+                className="absolute left-1/2 top-0 h-full"
+                style={{ transform: `translateX(${trackShiftPx}px)` }}
+              >
+                {timeline.captionClips.map((clip) => (
+                  <div
+                    key={clip.id}
+                    className="absolute top-0 flex h-7 items-center overflow-hidden rounded-lg bg-[var(--track-caption)] px-2 text-[11px] font-semibold text-white"
+                    style={{
+                      left: `${clip.startSec * PX_PER_SEC}px`,
+                      width: `${Math.max(24, clip.durationSec * PX_PER_SEC - 2)}px`,
+                    }}
+                  >
+                    <span className="truncate">{clip.text}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
 
-          <div className="flex h-8 items-center">
-            <div className="flex w-14 shrink-0 items-center justify-center text-muted-foreground">
+          {/* Track 3: Audio */}
+          <div className="relative flex h-8 items-center">
+            <div className="z-10 flex w-14 shrink-0 items-center justify-center bg-card text-muted-foreground">
               <Volume2 className="size-3.5" />
             </div>
-            <div className="h-7 flex-1" />
+            <div className="relative h-7 flex-1 overflow-hidden">
+              <div
+                className="absolute left-1/2 top-0 h-full"
+                style={{ transform: `translateX(${trackShiftPx}px)` }}
+              >
+                {timeline.audioClips.map((clip) => (
+                  <div
+                    key={clip.id}
+                    className="absolute top-0 flex h-7 items-center overflow-hidden rounded-lg bg-[var(--track-audio)] px-2 text-[11px] font-semibold text-white"
+                    style={{
+                      left: `${clip.startSec * PX_PER_SEC}px`,
+                      width: `${Math.max(32, clip.durationSec * PX_PER_SEC - 2)}px`,
+                    }}
+                  >
+                    <span className="truncate">{clip.label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
 
-          <div className="flex h-11 items-center">
-            <div className="flex w-14 shrink-0 items-center justify-center gap-2 text-muted-foreground">
+          {/* Track 4: Primary Narrative Video Clips */}
+          <div className="relative flex h-11 items-center">
+            <div className="z-10 flex w-14 shrink-0 items-center justify-center gap-2 bg-card text-muted-foreground">
               <Volume2 className="size-3.5" />
               <Mic className="size-3.5" />
             </div>
-            <div className="flex flex-1 items-center pl-[calc(50%-3.5rem)]">
-              <button
-                type="button"
-                aria-label="Añadir clip"
-                className="ml-2 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
+            <div className="relative h-10 flex-1 overflow-hidden">
+              <div
+                className="absolute left-1/2 top-0 flex h-full items-center"
+                style={{ transform: `translateX(${trackShiftPx}px)` }}
               >
-                <Plus className="size-4" />
-              </button>
+                {timeline.narrativeClips.map((clip, idx) => {
+                  const asset = timeline.assets[clip.assetId];
+                  return (
+                    <div
+                      key={clip.id}
+                      className="absolute top-0 flex h-10 items-center overflow-hidden rounded-lg border border-border bg-secondary px-2 text-[11px] font-semibold text-foreground"
+                      style={{
+                        left: `${clip.startSec * PX_PER_SEC}px`,
+                        width: `${Math.max(32, clip.durationSec * PX_PER_SEC - 2)}px`,
+                      }}
+                    >
+                      <span className="truncate">{asset?.label ?? `Clip ${idx + 1}`}</span>
+                    </div>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  aria-label="Añadir clip"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => onNavigateWizardStep(3)}
+                  style={{ left: `${timeline.totalDurationSec * PX_PER_SEC + 8}px` }}
+                  className="absolute inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
+                >
+                  <Plus className="size-4" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Bottom Scrollable Tool Rail (Pages 4 & 10) */}
+      {/* Bottom Scrollable Tool Rail */}
       <footer className="w-full shrink-0 bg-background pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] pt-2">
         <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3 sm:justify-center sm:px-6">
           {[
@@ -266,7 +460,10 @@ export function EditorView({
                 }}
                 className="flex min-w-[60px] shrink-0 flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-medium text-foreground/85 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
               >
-                <Icon className={cn('size-5', tool.accent && 'text-ai')} />
+                <Icon
+                  className={cn('size-5', tool.accent && 'text-ai')}
+                  weight={tool.accent ? 'fill' : 'bold'}
+                />
                 <span className={cn(tool.accent && 'text-ai')}>{tool.label}</span>
               </button>
             );
@@ -274,7 +471,7 @@ export function EditorView({
         </div>
       </footer>
 
-      {/* Sheet: Copiloto (6 · Editor + Copiloto IA — centered title + collapse chevron, NO X/Check) */}
+      {/* Sheet: Copiloto */}
       <Sheet open={sheet === 'copilot'} onOpenChange={(o) => !o && setSheet(null)}>
         <SheetContent side="bottom">
           <div className="mb-4 grid grid-cols-[2.25rem_1fr_2.25rem] items-center">
@@ -319,13 +516,13 @@ export function EditorView({
         </SheetContent>
       </Sheet>
 
-      {/* Sheet: Layout (Page 9) */}
+      {/* Sheet: Layout */}
       <Sheet open={sheet === 'layout'} onOpenChange={(o) => !o && setSheet(null)}>
         <SheetContent side="bottom">
           <DrawerActionHeader
             title="Layout"
             onCancel={() => setSheet(null)}
-            onConfirm={() => setSheet(null)}
+            onConfirm={() => void handleSaveLayout()}
           />
 
           <div className="grid grid-cols-2 gap-2.5">
@@ -339,11 +536,11 @@ export function EditorView({
                   className={cn(
                     'flex flex-col items-center gap-2 rounded-2xl border p-3 text-center transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer',
                     active
-                      ? 'border-white bg-white/[0.06] text-white'
-                      : 'border-white/[0.07] bg-secondary/60 text-foreground/85',
+                      ? 'border-foreground bg-secondary text-foreground'
+                      : 'border-border bg-secondary/40 text-foreground/85',
                   )}
                 >
-                  <div className="flex h-9 w-6 items-center justify-center rounded-md border border-white/15 bg-[#262030]">
+                  <div className="flex h-9 w-6 items-center justify-center rounded-md border border-border bg-[#262030]">
                     <div className="h-3 w-3 rounded-full bg-[#d8a788]" />
                   </div>
                   <span className="text-xs font-medium">{SCENE_LAYOUT_SPECS[id].label}</span>
@@ -359,27 +556,27 @@ export function EditorView({
         </SheetContent>
       </Sheet>
 
-      {/* Sheet: Hook (Page 11) */}
+      {/* Sheet: Hook */}
       <Sheet open={sheet === 'hook'} onOpenChange={(o) => !o && setSheet(null)}>
         <SheetContent side="bottom">
           <DrawerActionHeader
             title="Hook"
             onCancel={() => setSheet(null)}
-            onConfirm={() => setSheet(null)}
+            onConfirm={() => void handleSaveHook()}
           />
 
-          <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-background px-3.5 py-2">
+          <div className="flex items-center gap-2 rounded-2xl border border-border bg-background px-3.5 py-2">
             <input
               value={hookText}
               onChange={(e) => setHookText(e.target.value)}
               placeholder="Texto del hook..."
-              className="min-w-0 flex-1 bg-transparent font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none"
+              className="min-w-0 flex-1 bg-transparent text-[16px] font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             <button
               type="button"
               className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-[var(--ai-border)] bg-ai-surface px-3 text-xs font-semibold text-ai active:scale-[0.96] cursor-pointer"
             >
-              <Sparkles className="size-3.5" />
+              <Sparkles className="size-3.5" weight="fill" />
               Variantes
             </button>
           </div>
@@ -419,7 +616,7 @@ export function EditorView({
                     onClick={() => setHookStyle(st.id)}
                     className={cn(
                       'flex h-16 w-[76px] shrink-0 items-center justify-center rounded-2xl border bg-background transition-[transform,border-color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
-                      active ? 'border-white' : 'border-white/[0.08]',
+                      active ? 'border-foreground' : 'border-border',
                     )}
                   >
                     <span className={cn('text-sm', st.className)}>{st.sample}</span>

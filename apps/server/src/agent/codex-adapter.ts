@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { nanoid } from 'nanoid';
 import type { KoraMcpToolExecutor } from '../mcp/tool-handlers';
+import { buildAgentSystemPrompt, type AgentPromptMode } from '../prompts/modes';
 import type { ProjectWsHub } from '../ws/hub';
 
-export type AgentTurnMode = 'script_generate' | 'script_adjust' | 'copilot_chat' | 'hook_variants';
+export type AgentTurnMode = AgentPromptMode;
 
 export interface AgentTurnRequest {
   projectId: string;
@@ -33,7 +34,8 @@ const MCP_ENTRY = resolve(THIS_DIR, '../mcp/stdio-server.ts');
 
 /**
  * Official local `codex app-server` adapter (JSON-RPC over stdio).
- * Spawns the unmodified Codex CLI binary with `kora-mcp` configured as its MCP server.
+ * Spawns the unmodified Codex CLI binary with `kora-mcp` configured as its MCP server
+ * and passes the layered system prompt (`buildAgentSystemPrompt`) for the active mode.
  */
 export class CodexAppServerAdapter implements AgentAdapter {
   private readonly codexBin: string;
@@ -48,6 +50,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
   }
 
   async runTurn(req: AgentTurnRequest): Promise<AgentTurnResponse> {
+    const systemPrompt = buildAgentSystemPrompt(req.mode);
     const child = spawn(this.codexBin, ['app-server'], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
@@ -91,7 +94,13 @@ export class CodexAppServerAdapter implements AgentAdapter {
       const rl = createInterface({ input: child.stdout });
       rl.on('line', (line) => {
         if (!line.trim()) return;
-        let msg: { id?: number; method?: string; params?: Record<string, unknown>; result?: unknown; error?: { message?: string } };
+        let msg: {
+          id?: number;
+          method?: string;
+          params?: Record<string, unknown>;
+          result?: unknown;
+          error?: { message?: string };
+        };
         try {
           msg = JSON.parse(line) as typeof msg;
         } catch {
@@ -139,6 +148,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
             clientInfo: { name: 'kora-server', version: '0.1.0' },
           });
           const threadRes = (await sendRpc('thread/start', {
+            instructions: systemPrompt,
             mcpServers: {
               kora: {
                 command: process.execPath,
@@ -156,7 +166,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
           const threadId = threadRes.thread?.id ?? threadRes.threadId;
           await sendRpc('turn/start', {
             threadId,
-            input: [{ type: 'text', text: `[mode=${req.mode}] ${req.prompt}` }],
+            input: [{ type: 'text', text: req.prompt }],
           });
         } catch (err) {
           fail(err instanceof Error ? err : new Error(String(err)));
@@ -265,18 +275,34 @@ export class InProcessMcpAgentAdapter implements AgentAdapter {
         ctx,
       );
       reply = '3 variantes propuestas.';
+    } else if (req.mode === 'hook_from_reference') {
+      await this.executor.execute(
+        'save_hook_to_library',
+        {
+          name: 'Hook desde referencia',
+          style: 'Editorial',
+          label: 'MIRA ESTO',
+          innerHtml: '<h1 class="kora-hook">MIRA ESTO</h1>',
+          timelineBody: 'tl.from(".kora-hook",{y:24,opacity:0,duration:0.4},0);',
+        },
+        ctx,
+      );
+      totalChanges += 1;
+      reply = 'Hook creado y guardado en tu librería.';
     } else if (req.mode === 'script_adjust') {
       reply = 'Ajuste de guión registrado.';
     }
 
-    this.ws.emit(req.projectId, {
-      event: 'agent:turn_delta',
-      payload: { turnId: req.turnId, textDelta: reply },
-    });
-    this.ws.emit(req.projectId, {
-      event: 'agent:turn_done',
-      payload: { turnId: req.turnId, undoGroupId: req.undoGroupId, totalChanges },
-    });
+    if (req.projectId) {
+      this.ws.emit(req.projectId, {
+        event: 'agent:turn_delta',
+        payload: { turnId: req.turnId, textDelta: reply },
+      });
+      this.ws.emit(req.projectId, {
+        event: 'agent:turn_done',
+        payload: { turnId: req.turnId, undoGroupId: req.undoGroupId, totalChanges },
+      });
+    }
 
     return { turnId: req.turnId, undoGroupId: req.undoGroupId, reply, totalChanges };
   }

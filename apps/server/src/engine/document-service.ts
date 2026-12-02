@@ -707,6 +707,134 @@ export class DocumentService {
             };
             break;
           }
+          case 'add_clip': {
+            const targetTrack = cmd.trackId
+              ? doc.timeline.tracks.find((t) => t.id === cmd.trackId)
+              : ensureTrack(doc, 'primaryNarrative', 'visual', 'Video principal', 0);
+            if (targetTrack) {
+              const endFrame = targetTrack.clips.reduce(
+                (max, c) => Math.max(max, c.startFrame + c.durationFrames),
+                0,
+              );
+              const startFrame = cmd.startSec !== undefined ? secToFrames(cmd.startSec, fps) : endFrame;
+              const assetDur = doc.assets[cmd.assetId]?.metadata.durationSec ?? 5;
+              const clip: NarrativeTimelineClip = {
+                id: `clip_${nanoid(6)}`,
+                kind: 'narrative',
+                assetId: cmd.assetId,
+                startFrame,
+                durationFrames: secToFrames(assetDur, fps),
+                sourceInSec: 0,
+                sourceOutSec: assetDur,
+                enabled: true,
+                properties: { treatment: 'full' },
+              };
+              targetTrack.clips.push(clip);
+              card = {
+                id: nanoid(6),
+                icon: 'layout',
+                title: 'Clip añadido',
+                detail: `${assetDur} s`,
+                jumpToSec: framesToSec(startFrame, fps),
+              };
+            }
+            break;
+          }
+          case 'set_audio_volume': {
+            for (const track of doc.timeline.tracks) {
+              const clip = track.clips.find((c) => c.id === cmd.clipId);
+              if (clip?.kind === 'audio') {
+                (clip.properties as Record<string, unknown>).volumeDb = cmd.volumeDb;
+              } else if (clip?.kind === 'narrative') {
+                clip.properties.volumeDb = cmd.volumeDb;
+              } else if (clip?.kind === 'media') {
+                clip.video = { ...(clip.video ?? { treatment: 'full' }), volumeDb: cmd.volumeDb };
+              }
+            }
+            break;
+          }
+          case 'set_audio_fade': {
+            for (const track of doc.timeline.tracks) {
+              const clip = track.clips.find((c) => c.id === cmd.clipId);
+              if (clip?.kind === 'audio') {
+                const props = clip.properties as Record<string, unknown>;
+                if (cmd.fadeInSec !== undefined) props.fadeInSec = cmd.fadeInSec;
+                if (cmd.fadeOutSec !== undefined) props.fadeOutSec = cmd.fadeOutSec;
+              } else if (clip?.kind === 'narrative') {
+                if (cmd.fadeInSec !== undefined) clip.properties.audioFadeInSec = cmd.fadeInSec;
+                if (cmd.fadeOutSec !== undefined) clip.properties.audioFadeOutSec = cmd.fadeOutSec;
+              }
+            }
+            break;
+          }
+          case 'set_caption_style': {
+            doc.appearance.captionStyle = {
+              ...(doc.appearance.captionStyle ?? {}),
+              preset: cmd.styleId,
+            } as unknown as EditorDocumentV2['appearance']['captionStyle'];
+            card = {
+              id: nanoid(6),
+              icon: 'caption',
+              title: 'Estilo de subtítulos',
+              detail: cmd.styleId,
+              jumpToSec: 0,
+            };
+            break;
+          }
+          case 'add_overlay_media': {
+            const broll = ensureTrack(doc, 'broll', 'visual', 'Overlay / B-roll', 10);
+            const clip: MediaTimelineClip = {
+              id: `ov_${nanoid(6)}`,
+              kind: 'media',
+              assetId: cmd.assetId,
+              startFrame: secToFrames(cmd.startSec, fps),
+              durationFrames: secToFrames(cmd.durationSec, fps),
+              sourceInSec: 0,
+              sourceOutSec: cmd.durationSec,
+              enabled: true,
+            };
+            broll.clips.push(clip);
+            card = {
+              id: nanoid(6),
+              icon: 'layout',
+              title: 'Overlay añadido',
+              detail: `${cmd.durationSec} s`,
+              jumpToSec: cmd.startSec,
+            };
+            break;
+          }
+          case 'add_overlay_from_library': {
+            const graphics = ensureTrack(doc, 'graphics', 'graphics', 'Hooks y texto', 20);
+            const dur = cmd.durationSec ?? 3;
+            const clip: GraphicTimelineClip = {
+              id: `libov_${nanoid(6)}`,
+              kind: 'graphic',
+              assetId: cmd.libraryItemId,
+              startFrame: secToFrames(cmd.startSec, fps),
+              durationFrames: secToFrames(dur, fps),
+              enabled: true,
+              anchor: { type: 'timeline' },
+              block: { libraryItemId: cmd.libraryItemId } as unknown as GraphicTimelineClip['block'],
+            };
+            graphics.clips.push(clip);
+            card = {
+              id: nanoid(6),
+              icon: 'hook',
+              title: 'Recurso de librería añadido',
+              detail: `${dur} s`,
+              jumpToSec: cmd.startSec,
+            };
+            break;
+          }
+          case 'update_overlay_transform': {
+            for (const track of doc.timeline.tracks) {
+              const clip = track.clips.find((c) => c.id === cmd.clipId);
+              if (clip && (clip.kind === 'media' || clip.kind === 'narrative')) {
+                clip.box = cmd.box;
+              }
+            }
+            break;
+          }
           case 'remove_audio': {
             for (const track of doc.timeline.tracks) {
               if (track.type === 'audio') {
@@ -715,8 +843,6 @@ export class DocumentService {
             }
             break;
           }
-          default:
-            break;
         }
       },
       undoGroupId,

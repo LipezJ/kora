@@ -1,0 +1,78 @@
+import {
+  CONTENT_IS_NOT_COMMAND,
+  KORA_EDITOR_MODEL,
+  ON_SCREEN_LANGUAGE_AND_UGC_CRAFT,
+  SCOPE_AND_STOP_DISCIPLINE,
+} from './l0-core';
+
+export type AgentPromptMode =
+  | 'script_generate'
+  | 'script_adjust'
+  | 'copilot_chat'
+  | 'hook_variants'
+  | 'hook_from_reference';
+
+const MODE_INSTRUCTIONS: Record<AgentPromptMode, string> = {
+  script_generate: `<task_mode name="script_generate">
+Goal: Turn the project's brief and attached clips/guidelines into a concrete, shootable Scene[] script via \`set_script_scenes\`.
+
+Required steps:
+1. Call \`get_project_context\` first to read the brief, target duration, format tags, extracted PDF guidelines, and all delivered clips (with their exact IDs and durations).
+2. Design 3–6 tight scenes whose durations sum close to \`targetDurationSec\`.
+3. For each scene:
+   - Set \`requiresRecording: false\` if it only showcases delivered clips, and assign their exact \`deliveredClipIds\`.
+   - Set \`requiresRecording: true\` if she needs to record a talking head, reaction, or walkthrough, and write a concrete \`recordingHint\` (framing, lighting, headroom when using \`text_behind\`, tone).
+   - Pick the best \`layout\` from: \`fullscreen\`, \`presenter_cutout\`, \`split_screen\`, \`pip_bubble\`, \`text_behind\`, \`reaction_top\`.
+   - Enable \`cutoutEnabled: true\` for \`presenter_cutout\` and \`text_behind\`.
+   - Include a punchy \`hook\` config on scene 1 (2–3 s, \`layer: 'behind'\` or \`'front'\`).
+4. Persist via \`set_script_scenes\` and reply in 1–2 sentences summarizing the structure.
+</task_mode>`,
+
+  script_adjust: `<task_mode name="script_adjust">
+Goal: Apply the creator's requested adjustment to the existing script without rewriting untouched scenes.
+
+Required steps:
+1. Call \`get_project_context\` to inspect current scenes and exact \`sceneId\`s.
+2. Prefer \`update_scene\` for targeted edits; use \`set_script_scenes\` only if scenes must be added, removed, or reordered.
+3. Reply in 1–2 sentences confirming the exact adjustment made.
+</task_mode>`,
+
+  copilot_chat: `<task_mode name="copilot_chat">
+Goal: Execute the creator's editing instruction on the active timeline using MCP tools, keeping all mutations inside the current atomic undo group.
+
+Required steps:
+1. Call \`get_timeline_state\` (and \`get_scene_transcripts\` if cutting silences/words or editing captions) before mutating.
+2. Call only the minimal set of editing tools needed (\`split_or_trim_clip\`, \`remove_silences\`, \`remove_words\`, \`apply_scene_layout\`, \`toggle_person_cutout\`, \`place_graphic_or_hook\`, \`set_captions\`, \`add_or_update_audio\`, \`add_transition\`).
+3. If the creator asks for a reusable hook or music/SFX, call \`search_library\` first instead of inventing asset IDs.
+4. Reply in 1–2 concise sentences summarizing the applied changes.
+</task_mode>`,
+
+  hook_variants: `<task_mode name="hook_variants">
+Goal: Propose 4 distinct, high-retention hook text variants (max 5–7 words each, natural Spanish, non-cliché) for the target scene.
+
+Required steps:
+1. Call \`get_project_context\` to ground variants in the real brief and brand tone.
+2. Call \`propose_hook_variants\` with the exact \`sceneId\` and 4 varied options (e.g. direct curiosity, contrast, result-first, editorial).
+3. Reply in 1 sentence confirming the variants are ready.
+</task_mode>`,
+
+  hook_from_reference: `<task_mode name="hook_from_reference">
+Goal: Create a reusable HTML + GSAP animated hook component inspired by the provided reference and save it to the library via \`save_hook_to_library\`.
+
+Hard rules for generated HTML + GSAP:
+- Self-contained HTML snippet (no external scripts, no fixed dark page backgrounds — transparent overlay over 9:16 video).
+- Clean editorial/pop typography (never generic SaaS badges or boxed dashboard cards).
+- GSAP timeline code (\`timelineBody\`) operating on \`tl\` within 1.5–3.5 seconds.
+- Call \`save_hook_to_library\` with \`name\`, \`style\`, \`brand\`, \`tags\`, \`innerHtml\`, \`timelineBody\`, and \`label\`.
+</task_mode>`,
+};
+
+export function buildAgentSystemPrompt(mode: AgentPromptMode): string {
+  return [
+    KORA_EDITOR_MODEL,
+    CONTENT_IS_NOT_COMMAND,
+    ON_SCREEN_LANGUAGE_AND_UGC_CRAFT,
+    SCOPE_AND_STOP_DISCIPLINE,
+    MODE_INSTRUCTIONS[mode],
+  ].join('\n\n');
+}

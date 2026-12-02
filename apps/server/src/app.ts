@@ -62,7 +62,7 @@ export async function createApp(opts: CreateAppOptions): Promise<KoraServerInsta
   app.route('/', createProjectRoutes({ store, asr, ws }));
   app.route('/', createEditorRoutes({ store, docs, agent, asr, ws }));
   app.route('/', createMediaJobsRoutes({ store, docs, cutout, ws }));
-  app.route('/', createLibraryRoutes(store));
+  app.route('/', createLibraryRoutes(store, agent));
 
   return { app, store, docs, mcpExecutor, ws };
 }

@@ -1,5 +1,6 @@
-import { writeFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { createReadStream } from 'node:fs';
+import { stat, writeFile } from 'node:fs/promises';
+import { extname, join, resolve } from 'node:path';
 import { Hono } from 'hono';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
@@ -9,10 +10,11 @@ import {
   LibraryQuerySchema,
   LibrarySourceSchema,
 } from '@kora/shared';
+import type { AgentAdapter } from '../agent/codex-adapter';
 import { probeMediaFile } from '../providers/media-probe';
 import type { LocalFsStore } from '../storage/fs-store';
 
-export function createLibraryRoutes(store: LocalFsStore): Hono {
+export function createLibraryRoutes(store: LocalFsStore, agent: AgentAdapter): Hono {
   const app = new Hono();
 
   app.get('/api/library', async (c) => {
@@ -25,6 +27,24 @@ export function createLibraryRoutes(store: LocalFsStore): Hono {
     });
     const result = await store.listLibrary(query);
     return c.json(result);
+  });
+
+  app.get('/api/library/assets/:filename', async (c) => {
+    const filename = c.req.param('filename');
+    const absPath = resolve(store.libraryAssetsDir, filename);
+    if (!absPath.startsWith(store.libraryAssetsDir)) return c.json({ error: 'Invalid path' }, 400);
+    try {
+      const info = await stat(absPath);
+      const stream = createReadStream(absPath);
+      return new Response(stream as unknown as ReadableStream, {
+        headers: {
+          'Content-Length': String(info.size),
+          'Accept-Ranges': 'bytes',
+        },
+      });
+    } catch {
+      return c.json({ error: 'Library asset not found' }, 404);
+    }
   });
 
   app.post('/api/library', async (c) => {
@@ -95,7 +115,7 @@ export function createLibraryRoutes(store: LocalFsStore): Hono {
 
   app.post('/api/library/hooks/from-reference', async (c) => {
     const contentType = c.req.header('content-type') ?? '';
-    let referenceUrl: string | undefined;
+    let referenceDesc = '';
     let name = 'Hook desde referencia';
     let brand: string | undefined;
     let style: string | undefined;
@@ -109,7 +129,7 @@ export function createLibraryRoutes(store: LocalFsStore): Hono {
           style: z.string().optional(),
         })
         .parse(await c.req.json());
-      referenceUrl = body.url;
+      referenceDesc = `URL de referencia: ${body.url}`;
       if (body.name) name = body.name;
       brand = body.brand;
       style = body.style;
@@ -119,7 +139,9 @@ export function createLibraryRoutes(store: LocalFsStore): Hono {
       if (file instanceof File) {
         const refId = nanoid(8);
         const ext = extname(file.name).toLowerCase() || '.bin';
-        await writeFile(join(store.libraryAssetsDir, `ref_${refId}${ext}`), new Uint8Array(await file.arrayBuffer()));
+        const refPath = join(store.libraryAssetsDir, `ref_${refId}${ext}`);
+        await writeFile(refPath, new Uint8Array(await file.arrayBuffer()));
+        referenceDesc = `Archivo de referencia local: ${refPath}`;
       }
       const n = form.get('name');
       if (typeof n === 'string' && n.trim()) name = n.trim();
@@ -129,15 +151,23 @@ export function createLibraryRoutes(store: LocalFsStore): Hono {
       if (typeof s === 'string' && s.trim()) style = s.trim();
     }
 
-    // Job queued — actual AI hook generation connects in Paso 3 (codex app-server + MCP)
-    const jobId = `hook_gen_${nanoid(8)}`;
+    const turnId = `hook_gen_${nanoid(8)}`;
+    const result = await agent.runTurn({
+      projectId: '',
+      turnId,
+      undoGroupId: `undo_${turnId}`,
+      mode: 'hook_from_reference',
+      prompt: `Crea un hook reutilizable llamado "${name}" (estilo: ${style ?? 'Editorial'}, marca: ${brand ?? 'general'}) inspirado en esta referencia: ${referenceDesc}`,
+    });
+
+    const { items } = await store.listLibrary({ category: 'hook', source: 'ai' });
     return c.json(
       {
-        jobId,
-        status: 'queued',
-        input: { name, brand, style, referenceUrl },
+        turnId: result.turnId,
+        reply: result.reply,
+        latestHook: items[0] ?? null,
       },
-      202,
+      201,
     );
   });
 

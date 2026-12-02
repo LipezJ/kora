@@ -8,12 +8,16 @@ import {
   Check,
   Microphone as Mic,
   MusicNotes as Music,
+  Palette,
+  PencilSimple,
   Sparkle as Sparkles,
+  TextAa,
   Trash,
   UploadSimple,
   Waveform,
 } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
+import { ColorPicker } from '@/components/ui/color-picker';
 import { DrawerActionHeader } from '@/components/ui/drawer';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
@@ -71,6 +75,14 @@ const CAPTION_STYLES = [
   { id: 'pop_yellow', label: 'Pop Amarillo', preview: 'bg-[#fce588] text-[#0b0b0e] font-black' },
   { id: 'karaoke', label: 'Karaoke', preview: 'bg-[#7b4bff] text-white font-black' },
   { id: 'minimal', label: 'Minimal', preview: 'bg-secondary text-foreground font-semibold' },
+] as const;
+
+const TEXT_FONTS = [
+  { id: 'sans', label: 'Modern', previewClass: 'font-sans font-bold' },
+  { id: 'serif', label: 'Editorial', previewClass: 'font-serif italic font-semibold' },
+  { id: 'mono', label: 'Editor', previewClass: 'font-mono font-semibold' },
+  { id: 'rounded', label: 'Bubble', previewClass: 'font-sans font-black tracking-tight' },
+  { id: 'script', label: 'Signature', previewClass: 'font-serif italic' },
 ] as const;
 
 const FADE_OPTIONS = [0, 0.5, 1, 2] as const;
@@ -140,6 +152,13 @@ export function EditorDrawers({
 
   const [editingCaptionId, setEditingCaptionId] = useState<string | null>(null);
   const [editingCaptionText, setEditingCaptionText] = useState('');
+  const [captionTab, setCaptionTab] = useState<'text' | 'font' | 'color'>('text');
+  const [captionColor, setCaptionColor] = useState('#FFFFFF');
+  const [captionFont, setCaptionFont] = useState('sans');
+
+  const [hookTab, setHookTab] = useState<'text' | 'font' | 'color'>('text');
+  const [hookColor, setHookColor] = useState('#FCE588');
+  const [hookFont, setHookFont] = useState('sans');
 
   const [speedValue, setSpeedValue] = useState(1);
   const [framingZoom, setFramingZoom] = useState(1);
@@ -197,7 +216,11 @@ export function EditorDrawers({
         .catch(() => setLibraryItems([]));
     }
     if (sheet === 'voice') {
-      setVoiceVolumeDb(targetNarrativeClip?.volumeDb ?? 0);
+      const targetDb =
+        selectedClip?.kind === 'media'
+          ? (targetOverlayClip?.volumeDb ?? 0)
+          : (targetNarrativeClip?.volumeDb ?? 0);
+      setVoiceVolumeDb(targetDb);
     }
     if (sheet === 'speed') {
       setSpeedValue(targetNarrativeClip?.speed ?? 1);
@@ -220,12 +243,20 @@ export function EditorDrawers({
         .then((res) => setLibraryItems(res.items))
         .catch(() => setLibraryItems([]));
     }
-    if (sheet === 'hook' && targetGraphicClip) {
-      onHookTextChange(targetGraphicClip.text);
-      onHookLayerChange(targetGraphicClip.personLayer);
-      onHookStyleChange(targetGraphicClip.styleId);
+    if (sheet === 'hook') {
+      setHookTab('text');
+      if (targetGraphicClip) {
+        onHookTextChange(targetGraphicClip.text);
+        onHookLayerChange(targetGraphicClip.personLayer);
+        onHookStyleChange(targetGraphicClip.styleId);
+        setHookColor(targetGraphicClip.color ?? '#FCE588');
+        setHookFont(targetGraphicClip.fontFamily ?? 'sans');
+      }
     }
     if (sheet === 'captions') {
+      setCaptionTab('text');
+      setCaptionColor(timeline.captionTransform.color ?? '#FFFFFF');
+      setCaptionFont(timeline.captionTransform.fontFamily ?? 'sans');
       const cap =
         selectedClip?.kind === 'caption'
           ? timeline.captionClips.find((c) => c.id === selectedClip.id)
@@ -276,6 +307,8 @@ export function EditorDrawers({
           clipId: targetGraphicClip.id,
           text: clean,
           styleId: hookStyle,
+          color: hookColor,
+          fontFamily: hookFont,
         });
       } else {
         await onDispatchCommand({
@@ -283,6 +316,8 @@ export function EditorDrawers({
           text: clean,
           layer: hookLayer,
           styleId: hookStyle,
+          color: hookColor,
+          fontFamily: hookFont,
         });
       }
       onHookTextChange('');
@@ -318,20 +353,24 @@ export function EditorDrawers({
   };
 
   const handleSaveVoice = async () => {
-    if (!targetNarrativeClip) {
+    const targetClipId =
+      selectedClip?.kind === 'media'
+        ? targetOverlayClip?.id
+        : targetNarrativeClip?.id;
+    if (!targetClipId) {
       onClose();
       return;
     }
     try {
       await onDispatchCommand({
         type: 'set_audio_volume',
-        clipId: targetNarrativeClip.id,
+        clipId: targetClipId,
         volumeDb: voiceVolumeDb,
       });
       onClose();
-      toast.success('Nivel de voz actualizado');
+      toast.success('Volumen actualizado');
     } catch (err) {
-      toast.error('No se pudo ajustar la voz', err instanceof Error ? err.message : undefined);
+      toast.error('No se pudo ajustar el volumen', err instanceof Error ? err.message : undefined);
     }
   };
 
@@ -483,7 +522,7 @@ export function EditorDrawers({
         </SheetContent>
       </Sheet>
 
-      {/* Sheet: Hook / Texto */}
+      {/* Sheet: Hook / Texto (Edits-grade tabs: Texto · Fuente · Color) */}
       <Sheet open={sheet === 'hook'} onOpenChange={(o) => !o && onClose()}>
         <SheetContent side="bottom">
           <DrawerActionHeader
@@ -492,80 +531,148 @@ export function EditorDrawers({
             onConfirm={() => void handleSaveHook()}
           />
 
-          <div className="flex items-center gap-2 rounded-2xl border border-border bg-background px-3.5 py-2">
-            <input
-              value={hookText}
-              onChange={(e) => onHookTextChange(e.target.value)}
-              placeholder="Texto del hook..."
-              className="min-w-0 flex-1 bg-transparent text-[16px] font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (!hookText.trim()) return;
-                void onDispatchCommand({
-                  type: 'add_text_block',
-                  text: hookText.trim(),
-                  startSec: Number(clock.getCurrentSec().toFixed(2)),
-                  durationSec: 3,
-                  styleId: hookStyle,
-                }).then(() => {
-                  onHookTextChange('');
-                  onClose();
-                  toast.success('Texto añadido en el punto actual');
-                });
-              }}
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-[var(--ai-border)] bg-ai-surface px-3 text-xs font-semibold text-ai active:scale-[0.96] cursor-pointer"
-            >
-              <Sparkles className="size-3.5" weight="fill" />
-              Aquí
-            </button>
+          {/* Icon Tab Strip matching Edits */}
+          <div className="flex items-center justify-center gap-3">
+            {(
+              [
+                { id: 'text', label: 'Texto', icon: PencilSimple },
+                { id: 'font', label: 'Fuente', icon: TextAa },
+                { id: 'color', label: 'Color', icon: Palette },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = hookTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-label={tab.label}
+                  onClick={() => setHookTab(tab.id)}
+                  className={cn(
+                    'flex h-10 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.95] cursor-pointer',
+                    active
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-secondary/60 text-foreground/80',
+                  )}
+                >
+                  <Icon className="size-4" weight="bold" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          <SegmentedControl
-            value={hookLayer}
-            onValueChange={(next) => {
-              if (next) onHookLayerChange(next);
-            }}
-            className="w-full"
-          >
-            <SegmentedControlItem value="front">Delante de ti</SegmentedControlItem>
-            <SegmentedControlItem value="behind">Detrás de ti</SegmentedControlItem>
-          </SegmentedControl>
+          {hookTab === 'text' ? (
+            <>
+              <div className="flex items-center gap-2 rounded-2xl border border-border bg-background px-3.5 py-2">
+                <input
+                  value={hookText}
+                  onChange={(e) => onHookTextChange(e.target.value)}
+                  placeholder="Texto del hook..."
+                  className="min-w-0 flex-1 bg-transparent text-[16px] font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!hookText.trim()) return;
+                    void onDispatchCommand({
+                      type: 'add_text_block',
+                      text: hookText.trim(),
+                      startSec: Number(clock.getCurrentSec().toFixed(2)),
+                      durationSec: 3,
+                      styleId: hookStyle,
+                    }).then(() => {
+                      onHookTextChange('');
+                      onClose();
+                      toast.success('Texto añadido en el punto actual');
+                    });
+                  }}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-[var(--ai-border)] bg-ai-surface px-3 text-xs font-semibold text-ai active:scale-[0.96] cursor-pointer"
+                >
+                  <Sparkles className="size-3.5" weight="fill" />
+                  Aquí
+                </button>
+              </div>
 
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-muted-foreground">Estilo</span>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenLibrary();
+              <SegmentedControl
+                value={hookLayer}
+                onValueChange={(next) => {
+                  if (next) onHookLayerChange(next);
                 }}
-                className="text-xs font-semibold text-ai cursor-pointer"
+                className="w-full"
               >
-                Librería
-              </button>
-            </div>
-            <div className="no-scrollbar -mx-1.5 -my-1.5 flex gap-2 overflow-x-auto p-1.5">
-              {HOOK_STYLES.map((st) => {
-                const active = hookStyle === st.id;
+                <SegmentedControlItem value="front">Delante de ti</SegmentedControlItem>
+                <SegmentedControlItem value="behind">Detrás de ti</SegmentedControlItem>
+              </SegmentedControl>
+
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-muted-foreground">Estilo</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenLibrary();
+                    }}
+                    className="text-xs font-semibold text-ai cursor-pointer"
+                  >
+                    Librería
+                  </button>
+                </div>
+                <div className="no-scrollbar -mx-1.5 -my-1.5 flex gap-2 overflow-x-auto p-1.5">
+                  {HOOK_STYLES.map((st) => {
+                    const active = hookStyle === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => onHookStyleChange(st.id)}
+                        className={cn(
+                          'flex h-16 w-[76px] shrink-0 items-center justify-center rounded-2xl border bg-background transition-[transform,border-color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
+                          active ? 'border-foreground ring-1 ring-foreground' : 'border-border',
+                        )}
+                      >
+                        <span className={cn('text-sm', st.className)}>{st.sample}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          ) : null}
+
+          {hookTab === 'font' ? (
+            <div className="grid grid-cols-2 gap-2">
+              {TEXT_FONTS.map((f) => {
+                const active = hookFont === f.id;
                 return (
                   <button
-                    key={st.id}
+                    key={f.id}
                     type="button"
-                    onClick={() => onHookStyleChange(st.id)}
+                    onClick={() => setHookFont(f.id)}
                     className={cn(
-                      'flex h-16 w-[76px] shrink-0 items-center justify-center rounded-2xl border bg-background transition-[transform,border-color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
-                      active ? 'border-foreground ring-1 ring-foreground' : 'border-border',
+                      'flex h-12 items-center justify-center rounded-xl border bg-secondary/40 text-sm transition-[transform,border-color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer',
+                      active
+                        ? 'border-foreground bg-secondary text-foreground'
+                        : 'border-border text-foreground/85',
+                      f.previewClass,
                     )}
                   >
-                    <span className={cn('text-sm', st.className)}>{st.sample}</span>
+                    {f.label}
                   </button>
                 );
               })}
             </div>
-          </div>
+          ) : null}
+
+          {hookTab === 'color' ? (
+            <ColorPicker
+              value={hookColor}
+              onChange={(hex) => setHookColor(hex)}
+              showSwatches={true}
+              showHexInput={false}
+            />
+          ) : null}
         </SheetContent>
       </Sheet>
 
@@ -760,7 +867,7 @@ export function EditorDrawers({
         </SheetContent>
       </Sheet>
 
-      {/* Sheet: Subtítulos */}
+      {/* Sheet: Subtítulos (Edits-grade tabs: Texto · Fuente · Color) */}
       <Sheet open={sheet === 'captions'} onOpenChange={(o) => !o && onClose()}>
         <SheetContent side="bottom">
           <DrawerActionHeader
@@ -769,8 +876,36 @@ export function EditorDrawers({
             onConfirm={() => void handleSaveCaptionEdit()}
           />
 
-          <div className="flex items-center justify-between rounded-2xl bg-secondary/50 px-3.5 py-3">
-            <span className="text-sm font-medium">Mostrar subtítulos</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {(
+                [
+                  { id: 'text', label: 'Texto', icon: PencilSimple },
+                  { id: 'font', label: 'Fuente', icon: TextAa },
+                  { id: 'color', label: 'Color', icon: Palette },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = captionTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-label={tab.label}
+                    onClick={() => setCaptionTab(tab.id)}
+                    className={cn(
+                      'flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.95] cursor-pointer',
+                      active
+                        ? 'bg-primary text-primary-foreground'
+                        : 'bg-secondary/60 text-foreground/80',
+                    )}
+                  >
+                    <Icon className="size-3.5" weight="bold" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
             <Switch
               checked={captionsEnabled}
               onCheckedChange={(enabled) =>
@@ -779,80 +914,125 @@ export function EditorDrawers({
             />
           </div>
 
-          <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-muted-foreground">Estilo</span>
-            <div className="no-scrollbar -mx-1.5 -my-1.5 flex gap-2 overflow-x-auto p-1.5">
-              {CAPTION_STYLES.map((st) => {
-                const active = timeline.captionStyleId === st.id;
+          {captionTab === 'text' ? (
+            <>
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-medium text-muted-foreground">Estilo</span>
+                <div className="no-scrollbar -mx-1.5 -my-1.5 flex gap-2 overflow-x-auto p-1.5">
+                  {CAPTION_STYLES.map((st) => {
+                    const active = timeline.captionStyleId === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() =>
+                          void onDispatchCommand({ type: 'set_caption_style', styleId: st.id })
+                        }
+                        className={cn(
+                          'flex shrink-0 flex-col items-center gap-1.5 rounded-2xl border bg-background px-3 py-2.5 transition-[transform,border-color] active:scale-[0.96] cursor-pointer',
+                          active ? 'border-foreground ring-1 ring-foreground' : 'border-border',
+                        )}
+                      >
+                        <span className={cn('rounded-lg px-2 py-0.5 text-[11px]', st.preview)}>
+                          Hola
+                        </span>
+                        <span className="text-[11px] font-medium text-foreground">{st.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {timeline.captionClips.length > 0 ? (
+                <div className="flex flex-col gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">Frases en el timeline</span>
+                  <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto">
+                    {timeline.captionClips.map((cap) => {
+                      const isEditing = editingCaptionId === cap.id;
+                      return (
+                        <div
+                          key={cap.id}
+                          className={cn(
+                            'flex flex-col gap-1.5 rounded-xl border p-2.5',
+                            isEditing
+                              ? 'border-foreground bg-secondary/60'
+                              : 'border-border bg-background',
+                          )}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clock.seek(cap.startSec + 0.05);
+                              setEditingCaptionId(cap.id);
+                              setEditingCaptionText(cap.text);
+                            }}
+                            className="flex items-center justify-between gap-2 text-left cursor-pointer"
+                          >
+                            <span className="truncate text-xs font-semibold text-foreground">
+                              {cap.text}
+                            </span>
+                            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                              {formatTimecode(cap.startSec)}
+                            </span>
+                          </button>
+                          {isEditing ? (
+                            <input
+                              value={editingCaptionText}
+                              onChange={(e) => setEditingCaptionText(e.target.value)}
+                              className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-[16px] text-foreground focus:outline-none"
+                            />
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
+                  Regenera el borrador desde Tomas para generar subtítulos del guión.
+                </div>
+              )}
+            </>
+          ) : null}
+
+          {captionTab === 'font' ? (
+            <div className="grid grid-cols-2 gap-2">
+              {TEXT_FONTS.map((f) => {
+                const active = captionFont === f.id;
                 return (
                   <button
-                    key={st.id}
+                    key={f.id}
                     type="button"
-                    onClick={() =>
-                      void onDispatchCommand({ type: 'set_caption_style', styleId: st.id })
-                    }
+                    onClick={() => {
+                      setCaptionFont(f.id);
+                      void onDispatchCommand({ type: 'set_caption_style', fontFamily: f.id });
+                    }}
                     className={cn(
-                      'flex shrink-0 flex-col items-center gap-1.5 rounded-2xl border bg-background px-3 py-2.5 transition-[transform,border-color] active:scale-[0.96] cursor-pointer',
-                      active ? 'border-foreground ring-1 ring-foreground' : 'border-border',
+                      'flex h-12 items-center justify-center rounded-xl border bg-secondary/40 text-sm transition-[transform,border-color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer',
+                      active
+                        ? 'border-foreground bg-secondary text-foreground'
+                        : 'border-border text-foreground/85',
+                      f.previewClass,
                     )}
                   >
-                    <span className={cn('rounded-lg px-2 py-0.5 text-[11px]', st.preview)}>
-                      Hola
-                    </span>
-                    <span className="text-[11px] font-medium text-foreground">{st.label}</span>
+                    {f.label}
                   </button>
                 );
               })}
             </div>
-          </div>
+          ) : null}
 
-          {timeline.captionClips.length > 0 ? (
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-muted-foreground">Frases en el timeline</span>
-              <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto">
-                {timeline.captionClips.map((cap) => {
-                  const isEditing = editingCaptionId === cap.id;
-                  return (
-                    <div
-                      key={cap.id}
-                      className={cn(
-                        'flex flex-col gap-1.5 rounded-xl border p-2.5',
-                        isEditing ? 'border-foreground bg-secondary/60' : 'border-border bg-background',
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          clock.seek(cap.startSec + 0.05);
-                          setEditingCaptionId(cap.id);
-                          setEditingCaptionText(cap.text);
-                        }}
-                        className="flex items-center justify-between gap-2 text-left cursor-pointer"
-                      >
-                        <span className="truncate text-xs font-semibold text-foreground">
-                          {cap.text}
-                        </span>
-                        <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
-                          {formatTimecode(cap.startSec)}
-                        </span>
-                      </button>
-                      {isEditing ? (
-                        <input
-                          value={editingCaptionText}
-                          onChange={(e) => setEditingCaptionText(e.target.value)}
-                          className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-[16px] text-foreground focus:outline-none"
-                        />
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
-              Regenera el borrador desde Tomas para generar subtítulos del guión.
-            </div>
-          )}
+          {captionTab === 'color' ? (
+            <ColorPicker
+              value={captionColor}
+              onChange={(hex) => {
+                setCaptionColor(hex);
+                void onDispatchCommand({ type: 'set_caption_style', color: hex });
+              }}
+              showSwatches={true}
+              showHexInput={false}
+            />
+          ) : null}
         </SheetContent>
       </Sheet>
 

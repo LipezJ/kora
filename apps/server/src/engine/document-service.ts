@@ -715,11 +715,13 @@ export class DocumentService {
                   zoom: 1,
                   x: 0,
                   y: 0,
+                  rotation: 0,
                 };
                 props.framing = {
                   zoom: cmd.zoom ?? prev.zoom ?? 1,
                   x: cmd.x ?? prev.x ?? 0,
                   y: cmd.y ?? prev.y ?? 0,
+                  rotation: cmd.rotation ?? prev.rotation ?? 0,
                 };
                 card = {
                   id: nanoid(6),
@@ -893,6 +895,7 @@ export class DocumentService {
             // Bidirectional conversion between primary narrative video clip and broll overlay clip
             let movedClip = clip;
             if (clip.kind === 'narrative' && destTrack.role !== 'primaryNarrative') {
+              const prevProps = clip.properties as Record<string, unknown> | undefined;
               movedClip = {
                 id: clip.id,
                 kind: 'media',
@@ -902,6 +905,13 @@ export class DocumentService {
                 sourceInSec: clip.sourceInSec,
                 sourceOutSec: clip.sourceOutSec,
                 enabled: clip.enabled,
+                video: {
+                  treatment: 'full',
+                  audioMuted: Boolean(prevProps?.audioMuted),
+                  ...(typeof prevProps?.volumeDb === 'number'
+                    ? { volumeDb: prevProps.volumeDb }
+                    : {}),
+                },
               };
             } else if (clip.kind === 'media' && destTrack.role === 'primaryNarrative') {
               movedClip = {
@@ -913,7 +923,13 @@ export class DocumentService {
                 sourceInSec: clip.sourceInSec,
                 sourceOutSec: clip.sourceOutSec,
                 enabled: clip.enabled,
-                properties: { treatment: 'full' },
+                properties: {
+                  treatment: 'full',
+                  ...(clip.video?.audioMuted ? { audioMuted: true } : {}),
+                  ...(typeof clip.video?.volumeDb === 'number'
+                    ? { volumeDb: clip.video.volumeDb }
+                    : {}),
+                },
               };
             }
 
@@ -1003,6 +1019,8 @@ export class DocumentService {
               (existing.block as Record<string, unknown>).text = cmd.text;
               (existing.block as Record<string, unknown>).style = cmd.styleId;
               (existing.block as Record<string, unknown>).personLayer = cmd.layer;
+              if (cmd.color !== undefined) (existing.block as Record<string, unknown>).color = cmd.color;
+              if (cmd.fontFamily !== undefined) (existing.block as Record<string, unknown>).fontFamily = cmd.fontFamily;
             } else {
               const hookClip: GraphicTimelineClip = {
                 id: `hook_${nanoid(6)}`,
@@ -1015,6 +1033,8 @@ export class DocumentService {
                   text: cmd.text,
                   style: cmd.styleId,
                   personLayer: cmd.layer,
+                  ...(cmd.color ? { color: cmd.color } : {}),
+                  ...(cmd.fontFamily ? { fontFamily: cmd.fontFamily } : {}),
                 } as unknown as GraphicTimelineClip['block'],
               };
               graphics.clips.push(hookClip);
@@ -1057,6 +1077,12 @@ export class DocumentService {
                 if (cmd.text !== undefined) block.text = cmd.text;
                 if (cmd.styleId !== undefined) block.style = cmd.styleId;
                 if (cmd.fontSizePt !== undefined) block.fontSizePt = cmd.fontSizePt;
+                if (cmd.color !== undefined) block.color = cmd.color;
+                if (cmd.fontFamily !== undefined) block.fontFamily = cmd.fontFamily;
+                if (cmd.x !== undefined) block.x = cmd.x;
+                if (cmd.y !== undefined) block.y = cmd.y;
+                if (cmd.scale !== undefined) block.scale = cmd.scale;
+                if (cmd.rotation !== undefined) block.rotation = cmd.rotation;
                 card = {
                   id: nanoid(6),
                   icon: 'text',
@@ -1170,15 +1196,22 @@ export class DocumentService {
             break;
           }
           case 'set_caption_style': {
+            const prev = (doc.appearance.captionStyle ?? {}) as Record<string, unknown>;
             doc.appearance.captionStyle = {
-              ...(doc.appearance.captionStyle ?? {}),
-              preset: cmd.styleId,
+              ...prev,
+              ...(cmd.styleId !== undefined ? { preset: cmd.styleId } : {}),
+              ...(cmd.color !== undefined ? { color: cmd.color } : {}),
+              ...(cmd.fontFamily !== undefined ? { fontFamily: cmd.fontFamily } : {}),
+              ...(cmd.x !== undefined ? { x: cmd.x } : {}),
+              ...(cmd.y !== undefined ? { y: cmd.y } : {}),
+              ...(cmd.scale !== undefined ? { scale: cmd.scale } : {}),
+              ...(cmd.rotation !== undefined ? { rotation: cmd.rotation } : {}),
             } as unknown as EditorDocumentV2['appearance']['captionStyle'];
             card = {
               id: nanoid(6),
               icon: 'caption',
-              title: 'Estilo de subtítulos',
-              detail: cmd.styleId,
+              title: 'Subtítulos actualizados',
+              detail: cmd.styleId ?? 'Posición y estilo',
               jumpToSec: 0,
             };
             break;

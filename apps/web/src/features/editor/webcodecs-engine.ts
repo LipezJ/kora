@@ -20,6 +20,172 @@ export interface DraftHookPreview {
   text: string;
   styleId: string;
   layer: 'front' | 'behind';
+  color?: string;
+  fontFamily?: string;
+}
+
+export interface LiveCanvasTransform {
+  kind: 'narrative' | 'media' | 'graphic' | 'caption';
+  clipId: string;
+  /** For narrative/graphic/caption: x/y in -100..100 (% of canvas). For media: box x/y in 0..1 */
+  x?: number;
+  y?: number;
+  /** For narrative: zoom (0.4..3). For graphic/caption: scale (0.4..3) */
+  scale?: number;
+  /** For media overlay: normalized width & height in 0..1 */
+  w?: number;
+  h?: number;
+  /** Rotation in degrees (-180..180) */
+  rotation?: number;
+}
+
+export interface CanvasElementBound {
+  kind: 'narrative' | 'media' | 'graphic' | 'caption';
+  clipId: string;
+  trackId: string;
+  startSec: number;
+  endSec: number;
+  muted?: boolean;
+  /** Normalized 0..1 box center and dimensions in canvas coordinates */
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  rotation: number;
+  scale: number;
+}
+
+function resolveFontStack(fontFamily?: string, fallback?: string): string {
+  switch (fontFamily) {
+    case 'serif':
+    case 'Instrument Serif':
+    case 'Playfair Display':
+    case 'DM Serif Display':
+      return 'Georgia, "Instrument Serif", "Times New Roman", serif';
+    case 'mono':
+    case 'Editor':
+      return 'ui-monospace, SFMono-Regular, Menlo, Monaco, monospace';
+    case 'rounded':
+    case 'Bubble':
+      return 'ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, sans-serif';
+    case 'script':
+    case 'Signature':
+      return '"Snell Roundhand", "Brush Script MT", Georgia, cursive';
+    default:
+      return fallback ?? '-apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+  }
+}
+
+export function computeCanvasElementBounds(
+  frame: ActivePlaybackFrame,
+  live?: LiveCanvasTransform | null,
+): CanvasElementBound[] {
+  const bounds: CanvasElementBound[] = [];
+
+  // 1. Narrative video clip (bottom-most)
+  if (frame.narrative) {
+    const c = frame.narrative.clip;
+    const isLive = live?.kind === 'narrative' && live.clipId === c.id;
+    const zoom = isLive && live.scale !== undefined ? live.scale : (c.zoom ?? 1);
+    const ox = (isLive && live.x !== undefined ? live.x : (c.offsetX ?? 0)) / 100;
+    const oy = (isLive && live.y !== undefined ? live.y : (c.offsetY ?? 0)) / 100;
+    const rot = isLive && live.rotation !== undefined ? live.rotation : (c.rotation ?? 0);
+    bounds.push({
+      kind: 'narrative',
+      clipId: c.id,
+      trackId: c.trackId,
+      startSec: c.startSec,
+      endSec: c.endSec,
+      muted: c.muted,
+      cx: 0.5 + ox,
+      cy: 0.5 + oy,
+      w: zoom,
+      h: zoom,
+      rotation: rot,
+      scale: zoom,
+    });
+  }
+
+  // 2. Media overlay clip (PiP / B-roll)
+  if (frame.mediaOverlay) {
+    const c = frame.mediaOverlay.clip;
+    const isLive = live?.kind === 'media' && live.clipId === c.id;
+    const pip = c.pipLayout;
+    const x = isLive && live.x !== undefined ? live.x : (pip?.x ?? 0.62);
+    const y = isLive && live.y !== undefined ? live.y : (pip?.y ?? 0.62);
+    const w = isLive && live.w !== undefined ? live.w : (pip?.width ?? 0.32);
+    const h = isLive && live.h !== undefined ? live.h : (pip?.height ?? 0.28);
+    const rot = isLive && live.rotation !== undefined ? live.rotation : (pip?.rotation ?? 0);
+    bounds.push({
+      kind: 'media',
+      clipId: c.id,
+      trackId: c.trackId,
+      startSec: c.startSec,
+      endSec: c.endSec,
+      muted: c.muted,
+      cx: x + w / 2,
+      cy: y + h / 2,
+      w,
+      h,
+      rotation: rot,
+      scale: w / 0.32,
+    });
+  }
+
+  // 3. Graphic / Hook text blocks
+  frame.graphics.forEach((g, idx) => {
+    const isLive = live?.kind === 'graphic' && live.clipId === g.id;
+    const xPct = isLive && live.x !== undefined ? live.x : (g.x ?? 0);
+    const yPct = isLive && live.y !== undefined ? live.y : (g.y ?? 0);
+    const scale = isLive && live.scale !== undefined ? live.scale : (g.scale ?? 1);
+    const rot = isLive && live.rotation !== undefined ? live.rotation : (g.rotation ?? 0);
+    const baseCy = 0.18 + idx * 0.11;
+    const estLines = Math.max(1, Math.ceil(g.text.length / 18));
+    const boxW = Math.min(0.88, Math.max(0.36, (Math.min(g.text.length, 18) * 0.042 + 0.14) * scale));
+    const boxH = Math.min(0.45, (estLines * 0.06 + 0.04) * scale);
+    bounds.push({
+      kind: 'graphic',
+      clipId: g.id,
+      trackId: g.trackId,
+      startSec: g.startSec,
+      endSec: g.endSec,
+      cx: 0.5 + xPct / 100,
+      cy: baseCy + yPct / 100,
+      w: boxW,
+      h: boxH,
+      rotation: rot,
+      scale,
+    });
+  });
+
+  // 4. Caption block (top-most)
+  if (frame.caption && frame.caption.text.trim()) {
+    const c = frame.caption;
+    const ct = frame.captionTransform;
+    const isLive = live?.kind === 'caption' && live.clipId === c.id;
+    const xPct = isLive && live.x !== undefined ? live.x : (ct.x ?? 0);
+    const yPct = isLive && live.y !== undefined ? live.y : (ct.y ?? 0);
+    const scale = isLive && live.scale !== undefined ? live.scale : (ct.scale ?? 1);
+    const rot = isLive && live.rotation !== undefined ? live.rotation : (ct.rotation ?? 0);
+    const estLines = Math.max(1, Math.ceil(c.text.length / 26));
+    const boxW = Math.min(0.9, Math.max(0.42, (Math.min(c.text.length, 26) * 0.03 + 0.16) * scale));
+    const boxH = Math.min(0.32, (estLines * 0.045 + 0.045) * scale);
+    bounds.push({
+      kind: 'caption',
+      clipId: c.id,
+      trackId: c.trackId,
+      startSec: c.startSec,
+      endSec: c.endSec,
+      cx: 0.5 + xPct / 100,
+      cy: 0.87 + yPct / 100,
+      w: boxW,
+      h: boxH,
+      rotation: rot,
+      scale,
+    });
+  }
+
+  return bounds;
 }
 
 interface VideoAssetHandle {
@@ -173,6 +339,7 @@ export class WebCodecsPreviewEngine {
   private ctx: CanvasRenderingContext2D;
   private timeline: ParsedTimeline;
   private draftHook: DraftHookPreview | null = null;
+  private liveTransform: LiveCanvasTransform | null = null;
   private playing = false;
   private muted = false;
   private currentSec = 0;
@@ -185,6 +352,7 @@ export class WebCodecsPreviewEngine {
   private audioCtx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private narrativeAudio: AudioStreamState = createEmptyAudioStream();
+  private overlayAudio: AudioStreamState = createEmptyAudioStream();
   private trackAudio: AudioStreamState = createEmptyAudioStream();
 
   constructor(canvas: HTMLCanvasElement, initialTimeline: ParsedTimeline) {
@@ -226,12 +394,18 @@ export class WebCodecsPreviewEngine {
     this.resetVideoStream(this.mainStream);
     this.resetVideoStream(this.overlayStream);
     this.stopAudioStream(this.narrativeAudio);
+    this.stopAudioStream(this.overlayAudio);
     this.stopAudioStream(this.trackAudio);
     this.renderAt(this.currentSec);
   }
 
   public setDraftHook(draftHook: DraftHookPreview | null): void {
     this.draftHook = draftHook;
+    this.drawCurrentComposite();
+  }
+
+  public setLiveTransformOverride(override: LiveCanvasTransform | null): void {
+    this.liveTransform = override;
     this.drawCurrentComposite();
   }
 
@@ -262,6 +436,7 @@ export class WebCodecsPreviewEngine {
       this.cancelVideoGenerator(this.mainStream);
       this.cancelVideoGenerator(this.overlayStream);
       this.stopAudioStream(this.narrativeAudio);
+      this.stopAudioStream(this.overlayAudio);
       this.stopAudioStream(this.trackAudio);
       this.pauseAllFallbacks();
       // Snap cleanly to the exact paused frame
@@ -302,18 +477,31 @@ export class WebCodecsPreviewEngine {
       this.stopAudioStream(this.narrativeAudio);
     }
 
-    // 2. Update B-roll / PiP overlay video layer
+    // 2. Update B-roll / PiP overlay video + audio layer
     if (frame.mediaOverlay && frame.mediaOverlay.asset.kind === 'video' && frame.mediaOverlay.asset.url) {
+      const ovEnd = frame.mediaOverlay.clip.sourceOutSec > frame.mediaOverlay.clip.sourceInSec
+        ? frame.mediaOverlay.clip.sourceOutSec
+        : frame.mediaOverlay.clip.sourceInSec + frame.mediaOverlay.clip.durationSec;
       this.updateVideoStream(
         this.overlayStream,
         `${frame.mediaOverlay.clip.id}:${frame.mediaOverlay.asset.url}`,
         frame.mediaOverlay.asset.url,
         frame.mediaOverlay.sourceTimeSec,
-        frame.mediaOverlay.clip.sourceInSec + frame.mediaOverlay.clip.durationSec,
+        ovEnd,
+      );
+      this.updateAudioForClip(
+        this.overlayAudio,
+        `${frame.mediaOverlay.clip.id}:${frame.mediaOverlay.asset.url}`,
+        frame.mediaOverlay.asset.url,
+        frame.mediaOverlay.sourceTimeSec,
+        ovEnd,
+        frame.mediaOverlay.clip.muted,
+        frame.mediaOverlay.clip.volume,
       );
     } else {
       this.cancelVideoGenerator(this.overlayStream);
       this.overlayStream.clipKey = null;
+      this.stopAudioStream(this.overlayAudio);
     }
 
     // 3. Update background / voiceover audio track
@@ -342,6 +530,7 @@ export class WebCodecsPreviewEngine {
     this.resetVideoStream(this.mainStream);
     this.resetVideoStream(this.overlayStream);
     this.stopAudioStream(this.narrativeAudio);
+    this.stopAudioStream(this.overlayAudio);
     this.stopAudioStream(this.trackAudio);
 
     for (const handle of this.assets.values()) {
@@ -894,13 +1083,25 @@ export class WebCodecsPreviewEngine {
 
     // 1. Primary Narrative Layer
     if (frame.narrative && frame.narrative.asset.url) {
-      const zoom = (frame.narrative.clip.zoom ?? 1) * transitionZoom;
-      const offsetX = ((frame.narrative.clip.offsetX ?? 0) / 100) * W + transitionShiftX;
-      const offsetY = ((frame.narrative.clip.offsetY ?? 0) / 100) * H;
+      const liveNav =
+        this.liveTransform?.kind === 'narrative' &&
+        this.liveTransform.clipId === frame.narrative.clip.id
+          ? this.liveTransform
+          : null;
+      const baseZoom = liveNav?.scale ?? frame.narrative.clip.zoom ?? 1;
+      const zoom = baseZoom * transitionZoom;
+      const oxPct = liveNav?.x ?? frame.narrative.clip.offsetX ?? 0;
+      const oyPct = liveNav?.y ?? frame.narrative.clip.offsetY ?? 0;
+      const rotDeg = liveNav?.rotation ?? frame.narrative.clip.rotation ?? 0;
+      const offsetX = (oxPct / 100) * W + transitionShiftX;
+      const offsetY = (oyPct / 100) * H;
 
       ctx.save();
       ctx.globalAlpha = transitionOpacity;
       ctx.translate(W / 2 + offsetX, H / 2 + offsetY);
+      if (rotDeg !== 0) {
+        ctx.rotate((rotDeg * Math.PI) / 180);
+      }
       ctx.scale(zoom, zoom);
       ctx.translate(-W / 2, -H / 2);
 
@@ -941,14 +1142,25 @@ export class WebCodecsPreviewEngine {
 
     // 2. Composite Media Overlay Layer (B-roll / Split-screen / PiP bubble)
     if (frame.mediaOverlay && frame.mediaOverlay.asset.url) {
+      const liveOv =
+        this.liveTransform?.kind === 'media' &&
+        this.liveTransform.clipId === frame.mediaOverlay.clip.id
+          ? this.liveTransform
+          : null;
       const pip = frame.mediaOverlay.clip.pipLayout;
-      const ox = (pip?.x ?? 0.62) * W;
-      const oy = (pip?.y ?? 0.62) * H;
-      const ow = (pip?.width ?? 0.32) * W;
-      const oh = (pip?.height ?? 0.28) * H;
+      const ox = (liveOv?.x ?? pip?.x ?? 0.62) * W;
+      const oy = (liveOv?.y ?? pip?.y ?? 0.62) * H;
+      const ow = (liveOv?.w ?? pip?.width ?? 0.32) * W;
+      const oh = (liveOv?.h ?? pip?.height ?? 0.28) * H;
+      const ovRot = liveOv?.rotation ?? pip?.rotation ?? 0;
       const radius = (pip?.borderRadius ?? 16) * 1.5;
 
       ctx.save();
+      if (ovRot !== 0) {
+        ctx.translate(ox + ow / 2, oy + oh / 2);
+        ctx.rotate((ovRot * Math.PI) / 180);
+        ctx.translate(-(ox + ow / 2), -(oy + oh / 2));
+      }
       drawRoundedRectPath(ctx, ox, oy, ow, oh, radius);
       ctx.clip();
 
@@ -1012,19 +1224,67 @@ export class WebCodecsPreviewEngine {
     // 4. Hook / Graphic Overlays (including live draft hook)
     const activeGraphics =
       this.draftHook && this.draftHook.text.trim()
-        ? [{ id: '__draft__', text: this.draftHook.text, styleId: this.draftHook.styleId }]
+        ? [
+            {
+              id: '__draft__',
+              text: this.draftHook.text,
+              styleId: this.draftHook.styleId,
+              color: this.draftHook.color,
+              fontFamily: this.draftHook.fontFamily,
+              x: 0,
+              y: 0,
+              scale: 1,
+              rotation: 0,
+            },
+          ]
         : frame.graphics;
 
     if (activeGraphics.length > 0) {
-      let cursorY = 128;
-      for (const g of activeGraphics) {
-        cursorY = this.drawHookGraphic(ctx, g.text, g.styleId, W, cursorY) + 18;
-      }
+      activeGraphics.forEach((g, idx) => {
+        const liveG =
+          this.liveTransform?.kind === 'graphic' && this.liveTransform.clipId === g.id
+            ? this.liveTransform
+            : null;
+        const xPct = liveG?.x ?? g.x ?? 0;
+        const yPct = liveG?.y ?? g.y ?? 0;
+        const scale = liveG?.scale ?? g.scale ?? 1;
+        const rot = liveG?.rotation ?? g.rotation ?? 0;
+        const baseCy = (0.18 + idx * 0.11) * H;
+        this.drawHookGraphic(
+          ctx,
+          g.text,
+          g.styleId,
+          W,
+          W / 2 + (xPct / 100) * W,
+          baseCy + (yPct / 100) * H,
+          scale,
+          rot,
+          g.color,
+          g.fontFamily,
+        );
+      });
     }
 
     // 5. Managed Captions Overlay
     if (frame.caption && frame.caption.text.trim()) {
-      this.drawCaption(ctx, frame.caption.text, frame.captionStyleId, W, H);
+      const liveC =
+        this.liveTransform?.kind === 'caption' && this.liveTransform.clipId === frame.caption.id
+          ? this.liveTransform
+          : null;
+      const ct = frame.captionTransform;
+      this.drawCaption(
+        ctx,
+        frame.caption.text,
+        frame.captionStyleId,
+        W,
+        H,
+        liveC?.x ?? ct.x ?? 0,
+        liveC?.y ?? ct.y ?? 0,
+        liveC?.scale ?? ct.scale ?? 1,
+        liveC?.rotation ?? ct.rotation ?? 0,
+        ct.color,
+        ct.fontFamily,
+      );
     }
 
     ctx.restore();
@@ -1035,22 +1295,41 @@ export class WebCodecsPreviewEngine {
     rawText: string,
     styleId: string,
     W: number,
-    startY: number,
-  ): number {
+    centerX: number,
+    centerY: number,
+    scale: number,
+    rotationDeg: number,
+    customColor?: string,
+    customFontFamily?: string,
+  ): void {
     const text = styleId === 'caps' ? rawText.toUpperCase() : rawText;
     const maxWidth = W - 72;
     ctx.save();
+    ctx.translate(centerX, centerY);
+    if (rotationDeg !== 0) {
+      ctx.rotate((rotationDeg * Math.PI) / 180);
+    }
+    if (scale !== 1) {
+      ctx.scale(scale, scale);
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
+    const fontStack = resolveFontStack(
+      customFontFamily,
+      styleId === 'editorial'
+        ? 'Georgia, "Times New Roman", serif'
+        : '-apple-system, BlinkMacSystemFont, "Inter", sans-serif',
+    );
+
     if (styleId === 'editorial') {
-      ctx.font = 'italic 600 44px Georgia, "Times New Roman", serif';
+      ctx.font = `italic 600 44px ${fontStack}`;
     } else if (styleId === 'pop') {
-      ctx.font = '900 34px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+      ctx.font = `900 34px ${fontStack}`;
     } else if (styleId === 'caps') {
-      ctx.font = '800 36px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+      ctx.font = `800 36px ${fontStack}`;
     } else {
-      ctx.font = '900 44px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+      ctx.font = `900 44px ${fontStack}`;
     }
 
     const lines = wrapTextLines(ctx, text, maxWidth);
@@ -1061,9 +1340,8 @@ export class WebCodecsPreviewEngine {
       const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width), 80);
       const boxW = Math.min(maxWidth + 32, maxLineW + 44);
       const boxH = blockHeight + 24;
-      ctx.translate(W / 2, startY + boxH / 2);
       ctx.rotate((-2 * Math.PI) / 180);
-      ctx.fillStyle = '#ff7833';
+      ctx.fillStyle = customColor || '#ff7833';
       ctx.strokeStyle = '#fce588';
       ctx.lineWidth = 4;
       drawRoundedRectPath(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 24);
@@ -1076,7 +1354,7 @@ export class WebCodecsPreviewEngine {
         ctx.fillText(line, 0, y);
       });
       ctx.restore();
-      return startY + boxH;
+      return;
     }
 
     ctx.shadowColor = 'rgba(0,0,0,0.72)';
@@ -1084,19 +1362,18 @@ export class WebCodecsPreviewEngine {
     ctx.shadowOffsetY = 4;
 
     lines.forEach((line, idx) => {
-      const y = startY + lineHeight / 2 + idx * lineHeight;
+      const y = -blockHeight / 2 + lineHeight / 2 + idx * lineHeight;
       if (styleId === 'outline') {
-        ctx.strokeStyle = '#ffffff';
+        ctx.strokeStyle = customColor || '#ffffff';
         ctx.lineWidth = 3;
-        ctx.strokeText(line, W / 2, y);
+        ctx.strokeText(line, 0, y);
       } else {
-        ctx.fillStyle = styleId === 'bold' ? '#fce588' : '#ffffff';
-        ctx.fillText(line, W / 2, y);
+        ctx.fillStyle = customColor || (styleId === 'bold' ? '#fce588' : '#ffffff');
+        ctx.fillText(line, 0, y);
       }
     });
 
     ctx.restore();
-    return startY + blockHeight;
   }
 
   private drawCaption(
@@ -1105,15 +1382,22 @@ export class WebCodecsPreviewEngine {
     styleId: string,
     W: number,
     H: number,
+    xPct: number,
+    yPct: number,
+    scale: number,
+    rotationDeg: number,
+    customColor?: string,
+    customFontFamily?: string,
   ): void {
     const text = styleId === 'pop_yellow' || styleId === 'karaoke' ? rawText.toUpperCase() : rawText;
     ctx.save();
+    const fontStack = resolveFontStack(customFontFamily);
     ctx.font =
       styleId === 'minimal'
-        ? '600 24px -apple-system, BlinkMacSystemFont, "Inter", sans-serif'
+        ? `600 24px ${fontStack}`
         : styleId === 'pop_yellow' || styleId === 'karaoke'
-          ? '900 28px -apple-system, BlinkMacSystemFont, "Inter", sans-serif'
-          : '700 26px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+          ? `900 28px ${fontStack}`
+          : `700 26px ${fontStack}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
@@ -1130,44 +1414,52 @@ export class WebCodecsPreviewEngine {
     const padY = 14;
     const boxW = Math.min(W - 48, maxLineW + padX * 2);
     const boxH = lines.length * lineHeight + padY * 2;
-    const boxX = (W - boxW) / 2;
-    const boxY = H - 72 - boxH;
+    const cx = W / 2 + (xPct / 100) * W;
+    const cy = H * 0.87 + (yPct / 100) * H;
+
+    ctx.translate(cx, cy);
+    if (rotationDeg !== 0) {
+      ctx.rotate((rotationDeg * Math.PI) / 180);
+    }
+    if (scale !== 1) {
+      ctx.scale(scale, scale);
+    }
 
     if (styleId === 'minimal') {
       ctx.shadowColor = 'rgba(0,0,0,0.85)';
       ctx.shadowBlur = 12;
       ctx.shadowOffsetY = 2;
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = customColor || '#ffffff';
       lines.forEach((line, idx) => {
-        const y = boxY + padY + lineHeight / 2 + idx * lineHeight;
-        ctx.fillText(line, W / 2, y);
+        const y = -boxH / 2 + padY + lineHeight / 2 + idx * lineHeight;
+        ctx.fillText(line, 0, y);
       });
     } else if (styleId === 'pop_yellow') {
-      ctx.fillStyle = '#fce588';
-      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, 16);
+      ctx.fillStyle = customColor || '#fce588';
+      drawRoundedRectPath(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 16);
       ctx.fill();
       ctx.fillStyle = '#0b0b0e';
       lines.forEach((line, idx) => {
-        const y = boxY + padY + lineHeight / 2 + idx * lineHeight;
-        ctx.fillText(line, W / 2, y);
+        const y = -boxH / 2 + padY + lineHeight / 2 + idx * lineHeight;
+        ctx.fillText(line, 0, y);
       });
     } else if (styleId === 'karaoke') {
-      ctx.fillStyle = 'rgba(123, 75, 255, 0.92)';
-      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, 18);
+      ctx.fillStyle = customColor || 'rgba(123, 75, 255, 0.92)';
+      drawRoundedRectPath(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 18);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
       lines.forEach((line, idx) => {
-        const y = boxY + padY + lineHeight / 2 + idx * lineHeight;
-        ctx.fillText(line, W / 2, y);
+        const y = -boxH / 2 + padY + lineHeight / 2 + idx * lineHeight;
+        ctx.fillText(line, 0, y);
       });
     } else {
       ctx.fillStyle = 'rgba(0,0,0,0.72)';
-      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, 18);
+      drawRoundedRectPath(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 18);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = customColor || '#ffffff';
       lines.forEach((line, idx) => {
-        const y = boxY + padY + lineHeight / 2 + idx * lineHeight;
-        ctx.fillText(line, W / 2, y);
+        const y = -boxH / 2 + padY + lineHeight / 2 + idx * lineHeight;
+        ctx.fillText(line, 0, y);
       });
     }
 

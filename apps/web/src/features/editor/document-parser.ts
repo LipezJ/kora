@@ -19,6 +19,7 @@ export interface ParsedVideoClip {
   zoom: number;
   offsetX: number;
   offsetY: number;
+  rotation: number;
   personMatte: boolean;
   muted: boolean;
   volume: number;
@@ -43,9 +44,12 @@ export interface ParsedMediaOverlayClip {
     width?: number;
     height?: number;
     borderRadius?: number;
+    rotation?: number;
   };
   personMatte: boolean;
   muted: boolean;
+  volume: number;
+  volumeDb: number;
 }
 
 export interface ParsedGraphicClip {
@@ -58,6 +62,21 @@ export interface ParsedGraphicClip {
   styleId: string;
   personLayer: 'front' | 'behind';
   html?: string;
+  color?: string;
+  fontFamily?: string;
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+}
+
+export interface ParsedCaptionTransform {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  color?: string;
+  fontFamily?: string;
 }
 
 export interface ParsedCaptionClip {
@@ -113,6 +132,7 @@ export interface ParsedTimeline {
   fps: number;
   totalDurationSec: number;
   captionStyleId: string;
+  captionTransform: ParsedCaptionTransform;
   assets: Record<string, ParsedAsset>;
   tracks: ParsedTrackLane[];
   narrativeClips: ParsedVideoClip[];
@@ -140,6 +160,7 @@ export interface ParsedTimeline {
 export interface ActivePlaybackFrame {
   currentSec: number;
   captionStyleId: string;
+  captionTransform: ParsedCaptionTransform;
   narrative: { clip: ParsedVideoClip; asset: ParsedAsset; sourceTimeSec: number } | null;
   mediaOverlay: { clip: ParsedMediaOverlayClip; asset: ParsedAsset; sourceTimeSec: number } | null;
   graphics: ParsedGraphicClip[];
@@ -162,10 +183,17 @@ function asNumber(v: unknown, fallback: number): number {
 }
 
 export function parseStudioDocument(rawDoc: Record<string, unknown> | null): ParsedTimeline {
+  const defaultCaptionTransform: ParsedCaptionTransform = {
+    x: 0,
+    y: 0,
+    scale: 1,
+    rotation: 0,
+  };
   const empty: ParsedTimeline = {
     fps: 30,
     totalDurationSec: 0,
     captionStyleId: 'classic',
+    captionTransform: defaultCaptionTransform,
     assets: {},
     tracks: [],
     narrativeClips: [],
@@ -188,6 +216,14 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
     typeof captionStyle?.preset === 'string' && captionStyle.preset.trim()
       ? captionStyle.preset
       : 'classic';
+  const captionTransform: ParsedCaptionTransform = {
+    x: asNumber(captionStyle?.x, 0),
+    y: asNumber(captionStyle?.y, 0),
+    scale: Math.min(2.5, Math.max(0.5, asNumber(captionStyle?.scale, 1))),
+    rotation: asNumber(captionStyle?.rotation, 0),
+    color: typeof captionStyle?.color === 'string' ? captionStyle.color : undefined,
+    fontFamily: typeof captionStyle?.fontFamily === 'string' ? captionStyle.fontFamily : undefined,
+  };
 
   const fps = Math.max(1, asNumber(timeline?.fps, asNumber(canvas?.fps, 30)));
   const rawAssets = asRecord(rawDoc.assets) ?? {};
@@ -294,6 +330,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
           zoom: asNumber(framing?.zoom, 1),
           offsetX: asNumber(framing?.x, 0),
           offsetY: asNumber(framing?.y, 0),
+          rotation: asNumber(framing?.rotation, 0),
           personMatte: Boolean(props?.personMatte),
           muted: trackMuted || Boolean(props?.audioMuted),
           volume,
@@ -306,6 +343,9 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
         const video = asRecord(clip.video);
         const pip = asRecord(clip.pipLayout);
         const box = asRecord(clip.box);
+        const volumeDb = asNumber(video?.volumeDb, 0);
+        const volume =
+          typeof video?.volumeDb === 'number' ? dbToLinear(volumeDb) : 1;
         const resolvedPip = box
           ? {
               x: typeof box.x === 'number' ? box.x : undefined,
@@ -313,6 +353,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
               width: typeof box.w === 'number' ? box.w : undefined,
               height: typeof box.h === 'number' ? box.h : undefined,
               borderRadius: typeof pip?.borderRadius === 'number' ? pip.borderRadius : 16,
+              rotation: typeof box.rotation === 'number' ? box.rotation : 0,
             }
           : pip
             ? {
@@ -321,6 +362,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
                 width: typeof pip.width === 'number' ? pip.width : undefined,
                 height: typeof pip.height === 'number' ? pip.height : undefined,
                 borderRadius: typeof pip.borderRadius === 'number' ? pip.borderRadius : undefined,
+                rotation: typeof pip.rotation === 'number' ? pip.rotation : 0,
               }
             : undefined;
         mediaOverlayClips.push({
@@ -334,7 +376,9 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
           sourceOutSec: asNumber(clip.sourceOutSec, durationSec),
           pipLayout: resolvedPip,
           personMatte: Boolean(video?.personMatte),
-          muted: trackMuted || video?.audioMuted !== false,
+          muted: trackMuted || video?.audioMuted === true,
+          volume,
+          volumeDb,
         });
       } else if (kind === 'graphic' && !trackHidden) {
         const block = asRecord(clip.block);
@@ -351,6 +395,12 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
             styleId: String(block?.style ?? 'bold'),
             personLayer: block?.personLayer === 'behind' ? 'behind' : 'front',
             html,
+            color: typeof block?.color === 'string' ? block.color : undefined,
+            fontFamily: typeof block?.fontFamily === 'string' ? block.fontFamily : undefined,
+            x: asNumber(block?.x, 0),
+            y: asNumber(block?.y, 0),
+            scale: Math.min(3, Math.max(0.4, asNumber(block?.scale, 1))),
+            rotation: asNumber(block?.rotation, 0),
           });
         }
       } else if (kind === 'caption' && !trackHidden) {
@@ -437,6 +487,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
     fps,
     totalDurationSec: Number(maxEndSec.toFixed(2)),
     captionStyleId,
+    captionTransform,
     assets,
     tracks,
     narrativeClips,
@@ -514,6 +565,7 @@ export function evaluatePlaybackFrame(
   return {
     currentSec: t,
     captionStyleId: timeline.captionStyleId,
+    captionTransform: timeline.captionTransform,
     narrative,
     mediaOverlay,
     graphics,

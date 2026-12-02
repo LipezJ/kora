@@ -72,9 +72,10 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('set_clip_framing'),
     clipId: z.string().min(1),
-    zoom: z.number().min(0.5).max(3).optional(),
+    zoom: z.number().min(0.4).max(3).optional(),
     x: z.number().min(-100).max(100).optional(),
     y: z.number().min(-100).max(100).optional(),
+    rotation: z.number().min(-180).max(180).optional(),
   }),
   z.object({
     type: z.literal('set_clip_mute'),
@@ -157,6 +158,12 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
     text: z.string().optional(),
     styleId: z.string().optional(),
     fontSizePt: z.number().positive().optional(),
+    color: z.string().optional(),
+    fontFamily: z.string().optional(),
+    x: z.number().min(-100).max(100).optional(),
+    y: z.number().min(-100).max(100).optional(),
+    scale: z.number().min(0.4).max(3).optional(),
+    rotation: z.number().min(-180).max(180).optional(),
   }),
   z.object({
     type: z.literal('set_hook_config'),
@@ -164,6 +171,8 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
     text: z.string().min(1),
     layer: HookLayerSchema,
     styleId: z.string().min(1),
+    color: z.string().optional(),
+    fontFamily: z.string().optional(),
     libraryHookId: z.string().optional(),
   }),
   z.object({
@@ -172,7 +181,13 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('set_caption_style'),
-    styleId: z.string().min(1),
+    styleId: z.string().min(1).optional(),
+    color: z.string().optional(),
+    fontFamily: z.string().optional(),
+    x: z.number().min(-100).max(100).optional(),
+    y: z.number().min(-100).max(100).optional(),
+    scale: z.number().min(0.5).max(2.5).optional(),
+    rotation: z.number().min(-180).max(180).optional(),
   }),
   z.object({
     type: z.literal('edit_caption_word'),
@@ -200,6 +215,7 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
       y: z.number(),
       w: z.number().positive(),
       h: z.number().positive(),
+      rotation: z.number().min(-180).max(180).optional(),
     }),
   }),
 ]);

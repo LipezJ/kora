@@ -181,6 +181,13 @@ export function EditorView({
     } else if (selectedClip.kind === 'media') {
       actions.push(
         { id: 'split', label: 'Dividir', icon: Scissors, onClick: handleSplitSelected },
+        { id: 'voice', label: 'Volumen', icon: Volume2, onClick: () => setSheet('voice') },
+        {
+          id: 'mute',
+          label: selectedClip.muted ? 'Activar' : 'Silenciar',
+          icon: selectedClip.muted ? Volume2 : SpeakerSlash,
+          onClick: handleToggleClipMute,
+        },
         { id: 'overlay', label: 'Posición', icon: SquareStack, onClick: () => setSheet('overlay') },
         { id: 'duplicate', label: 'Duplicar', icon: CopySimple, onClick: handleDuplicateSelected },
         {
@@ -293,11 +300,15 @@ export function EditorView({
         </div>
       </header>
 
-      {/* WebCodecs + Canvas 9:16 Preview Player */}
+      {/* WebCodecs + Canvas 9:16 Interactive Preview Player */}
       <PreviewPlayer
         timeline={timeline}
         clock={clock}
         hasClips={hasClips}
+        selectedClip={selectedClip}
+        onSelectClip={setSelectedClip}
+        onOpenClipEdit={(kind) => setSheet(kind === 'graphic' ? 'hook' : 'captions')}
+        onDispatchCommand={dispatchCommand}
         engineRef={engineRef}
         draftHook={
           sheet === 'hook' && hookText.trim()

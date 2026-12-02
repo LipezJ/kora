@@ -13,6 +13,7 @@ import {
 } from '@phosphor-icons/react';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { ColorPicker } from '@/components/ui/color-picker';
 import { DrawerActionHeader } from '@/components/ui/drawer';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
@@ -31,50 +32,6 @@ const FONT_CATALOG = [
   { name: 'DM Serif Display', meta: 'Serif · 2 estilos', roleDefault: 'Títulos', previewClass: 'font-serif' },
   { name: 'Bricolage Grotesque', meta: 'Sans · 7 estilos', roleDefault: 'Texto', previewClass: 'font-sans font-semibold' },
 ];
-
-function hsvToHex(h: number, s: number, v: number): string {
-  const sn = s / 100;
-  const vn = v / 100;
-  const c = vn * sn;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = vn - c;
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  if (h < 60) [r, g, b] = [c, x, 0];
-  else if (h < 120) [r, g, b] = [x, c, 0];
-  else if (h < 180) [r, g, b] = [0, c, x];
-  else if (h < 240) [r, g, b] = [0, x, c];
-  else if (h < 300) [r, g, b] = [x, 0, c];
-  else [r, g, b] = [c, 0, x];
-  const toHex = (n: number) =>
-    Math.round((n + m) * 255)
-      .toString(16)
-      .padStart(2, '0')
-      .toUpperCase();
-  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
-}
-
-function hexToHsv(hex: string): { h: number; s: number; v: number } {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) return { h: 34, s: 73, v: 90 };
-  const r = parseInt(clean.slice(0, 2), 16) / 255;
-  const g = parseInt(clean.slice(2, 4), 16) / 255;
-  const b = parseInt(clean.slice(4, 6), 16) / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const d = max - min;
-  let h = 0;
-  if (d !== 0) {
-    if (max === r) h = 60 * (((g - b) / d) % 6);
-    else if (max === g) h = 60 * ((b - r) / d + 2);
-    else h = 60 * ((r - g) / d + 4);
-  }
-  if (h < 0) h += 360;
-  const s = max === 0 ? 0 : (d / max) * 100;
-  const v = max * 100;
-  return { h: Math.round(h), s: Math.round(s), v: Math.round(v) };
-}
 
 export interface BrandFormViewProps {
   initialBrand?: Brand;
@@ -102,10 +59,7 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
   // Color Picker Sheet (Page 31)
   const [colorSheetOpen, setColorSheetOpen] = useState(false);
   const [editingColorIdx, setEditingColorIdx] = useState<number | null>(null);
-  const [hue, setHue] = useState(34);
-  const [sat, setSat] = useState(73);
-  const [val, setVal] = useState(90);
-  const [hexInput, setHexInput] = useState('E59A3C');
+  const [pickedColor, setPickedColor] = useState('#E59A3C');
 
   // Fonts Sheet (Page 32)
   const [fontSheetOpen, setFontSheetOpen] = useState(false);
@@ -120,28 +74,15 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const assetInputRef = useRef<HTMLInputElement | null>(null);
 
-  const currentHex = `#${hexInput.replace(/[^0-9a-fA-F]/g, '').slice(0, 6).padEnd(6, '0')}`;
-
   const openColorSheet = (idx: number | null) => {
     setEditingColorIdx(idx);
     const seed = idx !== null && colors[idx] ? colors[idx] : '#E59A3C';
-    const hsv = hexToHsv(seed);
-    setHue(hsv.h);
-    setSat(hsv.s);
-    setVal(hsv.v);
-    setHexInput(seed.replace('#', '').toUpperCase());
+    setPickedColor(seed.toUpperCase());
     setColorSheetOpen(true);
   };
 
-  const updateFromHsv = (nh: number, ns: number, nv: number) => {
-    setHue(nh);
-    setSat(ns);
-    setVal(nv);
-    setHexInput(hsvToHex(nh, ns, nv).replace('#', ''));
-  };
-
   const handleConfirmColor = () => {
-    const normalized = `#${hexInput.replace(/[^0-9a-fA-F]/g, '').slice(0, 6).toUpperCase()}`;
+    const normalized = pickedColor.toUpperCase();
     if (normalized.length !== 7) return;
     if (editingColorIdx !== null) {
       setColors((prev) => prev.map((c, i) => (i === editingColorIdx ? normalized : c)));
@@ -572,83 +513,12 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
             onConfirm={handleConfirmColor}
           />
 
-          <div className="flex items-center gap-3">
-            <div
-              className="h-14 w-14 shrink-0 rounded-2xl border border-border"
-              style={{ backgroundColor: currentHex }}
-            />
-            <div className="flex flex-1 flex-col rounded-2xl border border-border bg-background px-3.5 py-2">
-              <span className="text-[10px] text-muted-foreground">Hex</span>
-              <div className="flex items-center gap-1 font-mono text-base font-bold">
-                <span className="text-muted-foreground">#</span>
-                <input
-                  value={hexInput}
-                  onChange={(e) => {
-                    const clean = e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 6).toUpperCase();
-                    setHexInput(clean);
-                    if (clean.length === 6) {
-                      const next = hexToHsv(`#${clean}`);
-                      setHue(next.h);
-                      setSat(next.s);
-                      setVal(next.v);
-                    }
-                  }}
-                  className="w-full bg-transparent uppercase focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-3">
-            <label className="flex flex-col gap-1.5">
-              <div className="flex justify-between text-xs text-muted-foreground">
-                <span>Tono</span>
-                <span className="tabular-nums">{hue}°</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={360}
-                value={hue}
-                onChange={(e) => updateFromHsv(Number(e.target.value), sat, val)}
-                className="h-2 w-full appearance-none rounded-full cursor-pointer"
-                style={{
-                  background:
-                    'linear-gradient(to right, #ff3b30, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff2d55, #ff3b30)',
-                }}
-              />
-            </label>
-
-            <label className="flex flex-col gap-1.5">
-              <div className="flex justify-between text-xs text-muted-foreground">
-                <span>Saturación</span>
-                <span className="tabular-nums">{sat} %</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={sat}
-                onChange={(e) => updateFromHsv(hue, Number(e.target.value), val)}
-                className="h-2 w-full appearance-none rounded-full bg-secondary accent-primary cursor-pointer"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1.5">
-              <div className="flex justify-between text-xs text-muted-foreground">
-                <span>Brillo</span>
-                <span className="tabular-nums">{val} %</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={val}
-                onChange={(e) => updateFromHsv(hue, sat, Number(e.target.value))}
-                className="h-2 w-full appearance-none rounded-full bg-secondary accent-primary cursor-pointer"
-              />
-            </label>
-          </div>
+          <ColorPicker
+            value={pickedColor}
+            onChange={setPickedColor}
+            showSwatches={false}
+            showHexInput={true}
+          />
 
           {editingColorIdx !== null ? (
             <button

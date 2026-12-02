@@ -274,19 +274,24 @@ export function EditorView({
         </div>
       </footer>
 
-      {/* Sheet: Copiloto (Page 5) */}
+      {/* Sheet: Copiloto (6 · Editor + Copiloto IA — centered title + collapse chevron, NO X/Check) */}
       <Sheet open={sheet === 'copilot'} onOpenChange={(o) => !o && setSheet(null)}>
         <SheetContent side="bottom">
-          <DrawerActionHeader
-            title={
-              <>
-                <Sparkles className="size-4 text-ai" />
-                Copiloto
-              </>
-            }
-            onCancel={() => setSheet(null)}
-            onConfirm={() => setSheet(null)}
-          />
+          <div className="mb-4 grid grid-cols-[2.25rem_1fr_2.25rem] items-center">
+            <span className="w-9" aria-hidden="true" />
+            <div className="flex items-center justify-center gap-1.5 text-[16px] font-semibold tracking-tight text-foreground">
+              <Sparkles className="size-4 text-ai" weight="fill" />
+              <span>Copiloto</span>
+            </div>
+            <button
+              type="button"
+              aria-label="Cerrar Copiloto"
+              onClick={() => setSheet(null)}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground/85 transition-transform duration-150 ease-[var(--ease-out)] hover:bg-secondary active:scale-[0.92] cursor-pointer"
+            >
+              <ChevronDown className="size-5" />
+            </button>
+          </div>
 
           <form
             onSubmit={(e) => {
@@ -294,19 +299,19 @@ export function EditorView({
               if (!copilotInput.trim()) return;
               setCopilotInput('');
             }}
-            className="flex h-12 items-center gap-2 rounded-full border border-white/10 bg-background px-3"
+            className="flex h-12 items-center gap-2 rounded-full border border-border bg-background pl-3.5 pr-1.5"
           >
-            <Plus className="size-4 text-muted-foreground" />
+            <Plus className="size-4 shrink-0 text-muted-foreground" />
             <input
               value={copilotInput}
               onChange={(e) => setCopilotInput(e.target.value)}
-              placeholder="Pide un ajuste..."
-              className="w-full bg-transparent text-foreground placeholder:text-muted-foreground focus:outline-none"
+              placeholder="Pide otro ajuste..."
+              className="w-full bg-transparent text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             <button
               type="button"
               aria-label="Dictar por voz"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-[#0b0b0e] cursor-pointer"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
             >
               <Mic className="size-4" />
             </button>

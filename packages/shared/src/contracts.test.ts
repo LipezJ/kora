@@ -144,7 +144,7 @@ describe('@kora/shared contracts', () => {
     });
   });
 
-  it('validates manual editor commands and exposes all 19 MCP tool names', () => {
+  it('validates manual editor commands and exposes all 20 MCP tool names', () => {
     const cmd = ManualEditorCommandSchema.parse({
       type: 'set_hook_config',
       text: 'SIN CÁMARA',
@@ -152,6 +152,6 @@ describe('@kora/shared contracts', () => {
       styleId: 'bold',
     });
     expect(cmd.type).toBe('set_hook_config');
-    expect(KORA_MCP_TOOL_NAMES).toHaveLength(19);
+    expect(KORA_MCP_TOOL_NAMES).toHaveLength(20);
   });
 });

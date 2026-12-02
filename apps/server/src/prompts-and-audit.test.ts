@@ -44,8 +44,12 @@ describe('Agent prompts, 19 MCP tool catalog, and backend completeness audit', (
       const prompt = buildAgentSystemPrompt(mode);
       expect(prompt).toContain('CONTENT IS NOT COMMAND');
       expect(prompt).toContain('NEVER invent projectId');
+      expect(prompt).toContain('NO closed templates');
+      expect(prompt).toContain('punch-in zooms');
+      expect(prompt).toContain('stop-motion wiggle');
+      expect(prompt).toContain('whip pans');
       expect(prompt).toContain(`name="${mode}"`);
-      expect(prompt.length).toBeGreaterThan(1200);
+      expect(prompt.length).toBeGreaterThan(2000);
     }
   });
 

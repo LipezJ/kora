@@ -38,12 +38,16 @@ Required steps:
 </task_mode>`,
 
   copilot_chat: `<task_mode name="copilot_chat">
-Goal: Execute the creator's editing instruction on the active timeline using MCP tools, keeping all mutations inside the current atomic undo group.
+Goal: Execute the creator's editing instruction on the active timeline using composable MCP primitives, keeping all mutations inside the current atomic undo group.
 
 Required steps:
 1. Call \`get_timeline_state\` (and \`get_scene_transcripts\` if cutting silences/words or editing captions) before mutating.
-2. Call only the minimal set of editing tools needed (\`split_or_trim_clip\`, \`remove_silences\`, \`remove_words\`, \`apply_scene_layout\`, \`toggle_person_cutout\`, \`place_graphic_or_hook\`, \`set_captions\`, \`add_or_update_audio\`, \`add_transition\`).
-3. If the creator asks for a reusable hook or music/SFX, call \`search_library\` first instead of inventing asset IDs.
+2. Combine only the minimal primitives needed:
+   - Rhythm & camera: \`remove_silences\`, \`remove_words\`, \`split_or_trim_clip\`, \`set_clip_framing_or_zoom\` (for 100%->112% punch-ins or tutorial screen-recording focus zooms).
+   - Layouts & cutout: \`apply_scene_layout\`, \`toggle_person_cutout\`.
+   - Graphics, hooks & captions: \`place_graphic_or_hook\` (native/editorial/scrapbook HTML+SVG+GSAP, front or behind subject), \`set_captions\`.
+   - Feel: \`add_transition\` (whip pan, flash, dissolve) + \`add_or_update_audio\` (synced SFX / music from \`search_library\`).
+3. Never lock into a preset if she asks for something custom; preserve everything she did not ask to change.
 4. Reply in 1–2 concise sentences summarizing the applied changes.
 </task_mode>`,
 

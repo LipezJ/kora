@@ -114,6 +114,18 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
       sourceOutSec: z.number().positive().optional().describe('New source out-point in seconds.'),
     },
   },
+  set_clip_framing_or_zoom: {
+    name: 'set_clip_framing_or_zoom',
+    description:
+      'Apply a punch-in zoom (e.g. scale 1.12 on an emphasis cut) or dynamic screen-recording focus zoom/pan (scale + normalized focusX/focusY in [0,1]) to a specific clipId. Use for UGC pacing and tutorial focus.',
+    inputShape: {
+      projectId: z.string().optional(),
+      clipId: z.string().min(1).describe('Exact clipId from get_timeline_state.'),
+      scale: z.number().min(1).max(3).describe('Zoom factor, e.g. 1.12 for subtle talking-head punch-in or 1.6 for tutorial UI focus.'),
+      focusX: z.number().min(0).max(1).optional().describe('Horizontal focus point (0=left, 0.5=center, 1=right).'),
+      focusY: z.number().min(0).max(1).optional().describe('Vertical focus point (0=top, 0.5=center, 1=bottom).'),
+    },
+  },
   apply_scene_layout: {
     name: 'apply_scene_layout',
     description:

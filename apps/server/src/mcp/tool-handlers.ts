@@ -229,6 +229,53 @@ export class KoraMcpToolExecutor {
         return { ok: true, data: { canUndo: res.canUndo }, card: res.card };
       }
 
+      case 'set_clip_framing_or_zoom': {
+        const clipId = String(args.clipId ?? '');
+        const scale = Math.max(1, Math.min(3, Number(args.scale ?? 1.12)));
+        const focusX = typeof args.focusX === 'number' ? Math.max(0, Math.min(1, args.focusX)) : 0.5;
+        const focusY = typeof args.focusY === 'number' ? Math.max(0, Math.min(1, args.focusY)) : 0.5;
+        let jumpToSec = 0;
+        await this.docs.commitMutation(
+          projectId,
+          `zoom:${scale}`,
+          'agent',
+          (doc) => {
+            const fps = doc.canvas.fps || 30;
+            for (const track of doc.timeline.tracks) {
+              const clip = track.clips.find((c) => c.id === clipId);
+              if (!clip) continue;
+              jumpToSec = Number((clip.startFrame / fps).toFixed(2));
+              if (clip.kind === 'narrative') {
+                clip.properties.zoom = {
+                  scale,
+                  anchorX: focusX,
+                  anchorY: focusY,
+                } as unknown as typeof clip.properties.zoom;
+              } else if (clip.kind === 'media') {
+                clip.anchorX = focusX;
+                clip.anchorY = focusY;
+                clip.video = {
+                  ...(clip.video ?? { treatment: 'full' }),
+                  zoom: { scale, anchorX: focusX, anchorY: focusY } as unknown as NonNullable<
+                    typeof clip.video
+                  >['zoom'],
+                };
+              }
+            }
+          },
+          undoGroupId,
+        );
+        const card: CopilotChangeCard = {
+          id: nanoid(6),
+          icon: 'layout',
+          title: 'Zoom aplicado',
+          detail: `${Math.round(scale * 100)}%`,
+          jumpToSec,
+        };
+        this.emitCard(ctx, card);
+        return { ok: true, data: { clipId, scale, focusX, focusY }, card };
+      }
+
       case 'apply_scene_layout': {
         const clipId = String(args.clipId ?? '');
         const layout = SceneLayoutIdSchema.parse(args.layout);

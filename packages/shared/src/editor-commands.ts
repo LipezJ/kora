@@ -238,6 +238,7 @@ export const KORA_MCP_TOOL_NAMES = [
   'remove_silences',
   'remove_words',
   'split_or_trim_clip',
+  'set_clip_framing_or_zoom',
   'apply_scene_layout',
   'toggle_person_cutout',
   'set_captions',

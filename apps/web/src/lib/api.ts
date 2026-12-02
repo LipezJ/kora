@@ -2,8 +2,12 @@ import type {
   AttachmentRole,
   Brand,
   BrandSummary,
+  ConvertIdeaToProjectInput,
+  CreateIdeaInput,
   ExportJob,
   ExportResolution,
+  Idea,
+  IdeaKind,
   LibraryItem,
   LibraryQuery,
   ManualEditorCommand,
@@ -13,6 +17,7 @@ import type {
   ProjectSummary,
   Scene,
   SceneTake,
+  UpdateIdeaInput,
 } from '@kora/shared';
 import {
   ApiError,
@@ -508,6 +513,73 @@ export class KoraApiClient {
 
   getBrandAssetUrl(filename: string): string {
     return `${this.baseUrl}/api/brands/assets/${encodeURIComponent(filename)}`;
+  }
+
+  // ---------- Ideas ----------
+
+  listIdeas(params?: {
+    kind?: IdeaKind;
+    brandId?: string;
+    q?: string;
+  }): Promise<{ ideas: Idea[] }> {
+    const qs = buildQuery({ kind: params?.kind, brandId: params?.brandId, q: params?.q });
+    return this.request(`/api/ideas${qs}`);
+  }
+
+  createIdea(input: CreateIdeaInput): Promise<{ idea: Idea }> {
+    return this.jsonRequest('/api/ideas', 'POST', input);
+  }
+
+  uploadIdeaReference(
+    file: File,
+    opts?: { title?: string; brandId?: string; notes?: string },
+  ): Promise<{ idea: Idea }> {
+    const form = new FormData();
+    form.set('file', file);
+    if (opts?.title) form.set('title', opts.title);
+    if (opts?.brandId) form.set('brandId', opts.brandId);
+    if (opts?.notes) form.set('notes', opts.notes);
+    return this.request('/api/ideas/upload', { method: 'POST', body: form });
+  }
+
+  updateIdea(ideaId: string, patch: UpdateIdeaInput): Promise<{ idea: Idea }> {
+    return this.jsonRequest(`/api/ideas/${encodeURIComponent(ideaId)}`, 'PATCH', patch);
+  }
+
+  deleteIdea(ideaId: string): Promise<{ ok: boolean }> {
+    return this.request(`/api/ideas/${encodeURIComponent(ideaId)}`, { method: 'DELETE' });
+  }
+
+  convertIdeaToProject(
+    ideaId: string,
+    input?: ConvertIdeaToProjectInput,
+  ): Promise<{ project: ProjectSummary; scenes?: Scene[]; startStep: 1 | 2 }> {
+    return this.jsonRequest(
+      `/api/ideas/${encodeURIComponent(ideaId)}/to-project`,
+      'POST',
+      input ?? {},
+    );
+  }
+
+  applyIdeaToProject(
+    projectId: string,
+    ideaId: string,
+  ): Promise<{
+    kind: IdeaKind;
+    brief?: ProjectBrief;
+    scenes?: Scene[];
+    canUndoScript?: boolean;
+    attachment?: ProjectAttachment;
+  }> {
+    return this.jsonRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/apply-idea/${encodeURIComponent(ideaId)}`,
+      'POST',
+      {},
+    );
+  }
+
+  getIdeaAssetUrl(filename: string): string {
+    return `${this.baseUrl}/api/ideas/assets/${encodeURIComponent(filename)}`;
   }
 }
 

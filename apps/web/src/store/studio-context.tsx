@@ -1,10 +1,15 @@
 import type {
   AttachmentRole,
   Brand,
+  ConvertIdeaToProjectInput,
+  CreateIdeaInput,
+  Idea,
+  IdeaKind,
   ManualEditorCommand,
   ProjectBrief,
   ProjectStatus,
   Scene,
+  UpdateIdeaInput,
 } from '@kora/shared';
 import * as React from 'react';
 import { koraApi, type KoraApiClient } from '@/lib/api';
@@ -40,6 +45,19 @@ export interface StudioContextValue {
     opts?: { role?: AttachmentRole; label?: string },
   ) => Promise<Brand>;
   deleteBrandAsset: (brandId: string, assetId: string) => Promise<void>;
+  refreshIdeas: (params?: { kind?: IdeaKind; brandId?: string; q?: string }) => Promise<void>;
+  createIdea: (input: CreateIdeaInput) => Promise<Idea>;
+  uploadIdeaReference: (
+    file: File,
+    opts?: { title?: string; brandId?: string; notes?: string },
+  ) => Promise<Idea>;
+  updateIdea: (ideaId: string, patch: UpdateIdeaInput) => Promise<Idea>;
+  deleteIdea: (ideaId: string) => Promise<void>;
+  convertIdeaToProject: (
+    ideaId: string,
+    input?: ConvertIdeaToProjectInput,
+  ) => Promise<{ projectId: string; title: string; startStep: 1 | 2 }>;
+  applyIdeaToProject: (ideaId: string, projectIdOverride?: string) => Promise<void>;
   updateBrief: (patch: Partial<ProjectBrief>, projectIdOverride?: string) => Promise<void>;
   uploadAttachment: (
     file: File,
@@ -224,6 +242,90 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       await refreshBrands();
     },
     [api, refreshBrands],
+  );
+
+  const refreshIdeas = React.useCallback(
+    async (params?: { kind?: IdeaKind; brandId?: string; q?: string }) => {
+      dispatch({ type: 'ideas/loading' });
+      try {
+        const res = await api.listIdeas(params);
+        dispatch({ type: 'ideas/loaded', ideas: res.ideas });
+      } catch (err) {
+        dispatch({
+          type: 'error/set',
+          message: err instanceof Error ? err.message : 'No se pudieron cargar las ideas',
+        });
+      }
+    },
+    [api],
+  );
+
+  const createIdea = React.useCallback(
+    async (input: CreateIdeaInput) => {
+      const res = await api.createIdea(input);
+      dispatch({ type: 'ideas/upserted', idea: res.idea });
+      return res.idea;
+    },
+    [api],
+  );
+
+  const uploadIdeaReference = React.useCallback(
+    async (file: File, opts?: { title?: string; brandId?: string; notes?: string }) => {
+      const res = await api.uploadIdeaReference(file, opts);
+      dispatch({ type: 'ideas/upserted', idea: res.idea });
+      return res.idea;
+    },
+    [api],
+  );
+
+  const updateIdea = React.useCallback(
+    async (ideaId: string, patch: UpdateIdeaInput) => {
+      const res = await api.updateIdea(ideaId, patch);
+      dispatch({ type: 'ideas/upserted', idea: res.idea });
+      return res.idea;
+    },
+    [api],
+  );
+
+  const deleteIdea = React.useCallback(
+    async (ideaId: string) => {
+      await api.deleteIdea(ideaId);
+      dispatch({ type: 'ideas/removed', ideaId });
+    },
+    [api],
+  );
+
+  const convertIdeaToProject = React.useCallback(
+    async (ideaId: string, input?: ConvertIdeaToProjectInput) => {
+      const res = await api.convertIdeaToProject(ideaId, input);
+      dispatch({ type: 'projects/added', summary: res.project });
+      await openProject(res.project.id);
+      return {
+        projectId: res.project.id,
+        title: res.project.title,
+        startStep: res.startStep,
+      };
+    },
+    [api, openProject],
+  );
+
+  const applyIdeaToProject = React.useCallback(
+    async (ideaId: string, projectIdOverride?: string) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return;
+      const res = await api.applyIdeaToProject(targetId, ideaId);
+      if (res.brief) {
+        dispatch({ type: 'brief/updated', brief: res.brief });
+      }
+      if (res.scenes) {
+        dispatch({
+          type: 'scenes/updated',
+          scenes: res.scenes,
+          canUndoScript: res.canUndoScript,
+        });
+      }
+    },
+    [api, state.activeProjectId],
   );
 
   const updateBrief = React.useCallback(
@@ -502,6 +604,13 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       uploadBrandLogo,
       uploadBrandAsset,
       deleteBrandAsset,
+      refreshIdeas,
+      createIdea,
+      uploadIdeaReference,
+      updateIdea,
+      deleteIdea,
+      convertIdeaToProject,
+      applyIdeaToProject,
       updateBrief,
       uploadAttachment,
       addLinkAttachment,
@@ -539,6 +648,13 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       uploadBrandLogo,
       uploadBrandAsset,
       deleteBrandAsset,
+      refreshIdeas,
+      createIdea,
+      uploadIdeaReference,
+      updateIdea,
+      deleteIdea,
+      convertIdeaToProject,
+      applyIdeaToProject,
       updateBrief,
       uploadAttachment,
       addLinkAttachment,

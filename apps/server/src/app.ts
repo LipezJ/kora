@@ -13,6 +13,7 @@ import {
 } from './providers/cutout-provider';
 import { createBrandRoutes } from './routes/brands';
 import { createEditorRoutes } from './routes/editor';
+import { createIdeaRoutes } from './routes/ideas';
 import { createLibraryRoutes } from './routes/library';
 import { createMediaJobsRoutes } from './routes/media-jobs';
 import { createProjectRoutes } from './routes/projects';
@@ -61,6 +62,7 @@ export async function createApp(opts: CreateAppOptions): Promise<KoraServerInsta
 
   app.get('/api/health', (c) => c.json({ ok: true, service: 'kora-server' }));
   app.route('/', createBrandRoutes(store));
+  app.route('/', createIdeaRoutes({ store, ws }));
   app.route('/', createProjectRoutes({ store, asr, ws }));
   app.route('/', createEditorRoutes({ store, docs, agent, asr, ws }));
   app.route('/', createMediaJobsRoutes({ store, docs, cutout, ws }));

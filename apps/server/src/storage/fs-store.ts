@@ -4,12 +4,15 @@ import { nanoid } from 'nanoid';
 import {
   BrandSchema,
   BrandSummarySchema,
+  IdeaSchema,
   LibraryItemSchema,
   ProjectBriefSchema,
   ProjectSummarySchema,
   SceneSchema,
   type Brand,
   type BrandSummary,
+  type Idea,
+  type IdeaKind,
   type LibraryItem,
   type LibraryQuery,
   type ProjectAttachment,
@@ -129,6 +132,18 @@ export class LocalFsStore {
     return join(this.brandsDir, 'assets');
   }
 
+  private get ideasDir(): string {
+    return join(this.rootDir, 'ideas');
+  }
+
+  private get ideasIndexPath(): string {
+    return join(this.ideasDir, 'index.json');
+  }
+
+  get ideasAssetsDir(): string {
+    return join(this.ideasDir, 'assets');
+  }
+
   projectDir(projectId: string): string {
     return join(this.rootDir, 'projects', projectId);
   }
@@ -166,6 +181,7 @@ export class LocalFsStore {
     await ensureDir(join(this.rootDir, 'projects'));
     await ensureDir(this.libraryAssetsDir);
     await ensureDir(this.brandsAssetsDir);
+    await ensureDir(this.ideasAssetsDir);
   }
 
   // ---------- Projects ----------
@@ -618,6 +634,83 @@ export class LocalFsStore {
     const next = brand.assets.filter((a) => a.id !== assetId);
     if (next.length === brand.assets.length) return false;
     await this.updateBrand(brandId, { assets: next });
+    return true;
+  }
+
+  // ---------- Ideas ----------
+
+  async listIdeas(filter?: {
+    kind?: IdeaKind;
+    brandId?: string;
+    q?: string;
+  }): Promise<Idea[]> {
+    const all = (await readJsonOrNull<Idea[]>(this.ideasIndexPath)) ?? [];
+    const needle = filter?.q?.trim().toLowerCase();
+    return all
+      .filter((item) => {
+        if (filter?.kind && item.kind !== filter.kind) return false;
+        if (filter?.brandId && item.brandId !== filter.brandId) return false;
+        if (needle) {
+          const hay = [
+            item.title,
+            item.text,
+            item.notes,
+            item.url ?? '',
+            ...item.scenes.map((s) => `${s.title} ${s.spokenText} ${s.recordingHint}`),
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(needle)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async getIdea(ideaId: string): Promise<Idea | null> {
+    const all = (await readJsonOrNull<Idea[]>(this.ideasIndexPath)) ?? [];
+    return all.find((i) => i.id === ideaId) ?? null;
+  }
+
+  async createIdea(
+    input: Partial<Omit<Idea, 'createdAt' | 'updatedAt'>> & { kind: IdeaKind; title: string },
+  ): Promise<Idea> {
+    const now = new Date().toISOString();
+    const idea = IdeaSchema.parse({
+      ...input,
+      id: input.id ?? `idea_${nanoid(8)}`,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const all = (await readJsonOrNull<Idea[]>(this.ideasIndexPath)) ?? [];
+    all.unshift(idea);
+    await writeJsonAtomic(this.ideasIndexPath, all);
+    return idea;
+  }
+
+  async updateIdea(
+    ideaId: string,
+    patch: Partial<Omit<Idea, 'id' | 'createdAt' | 'updatedAt'>>,
+  ): Promise<Idea | null> {
+    const all = (await readJsonOrNull<Idea[]>(this.ideasIndexPath)) ?? [];
+    const idx = all.findIndex((i) => i.id === ideaId);
+    if (idx === -1) return null;
+    const updated = IdeaSchema.parse({
+      ...all[idx],
+      ...patch,
+      id: ideaId,
+      updatedAt: new Date().toISOString(),
+    });
+    all[idx] = updated;
+    await writeJsonAtomic(this.ideasIndexPath, all);
+    return updated;
+  }
+
+  async deleteIdea(ideaId: string): Promise<boolean> {
+    const all = (await readJsonOrNull<Idea[]>(this.ideasIndexPath)) ?? [];
+    const next = all.filter((i) => i.id !== ideaId);
+    if (next.length === all.length) return false;
+    await writeJsonAtomic(this.ideasIndexPath, next);
     return true;
   }
 }

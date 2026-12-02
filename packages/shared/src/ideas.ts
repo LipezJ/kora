@@ -1,0 +1,60 @@
+import { z } from 'zod';
+
+export const IdeaKindSchema = z.enum(['brief', 'script', 'reference']);
+export type IdeaKind = z.infer<typeof IdeaKindSchema>;
+
+export const IdeaSceneDraftSchema = z.object({
+  title: z.string().min(1),
+  spokenText: z.string().default(''),
+  recordingHint: z.string().default(''),
+  targetDurationSec: z.number().positive().default(5),
+  requiresRecording: z.boolean().default(true),
+});
+export type IdeaSceneDraft = z.infer<typeof IdeaSceneDraftSchema>;
+
+export const IdeaSchema = z.object({
+  id: z.string().min(1),
+  kind: IdeaKindSchema,
+  title: z.string().min(1),
+  brandId: z.string().min(1).optional(),
+  noteColor: z.string().optional(),
+  // Brief / quick note fields
+  text: z.string().default(''),
+  targetDurationSec: z.number().positive().optional(),
+  formatTags: z.array(z.string()).default([]),
+  // Reusable script scenes
+  scenes: z.array(IdeaSceneDraftSchema).default([]),
+  // Reference fields (link, PDF, image, or video)
+  url: z.string().optional(),
+  filePath: z.string().optional(),
+  thumbnailPath: z.string().optional(),
+  mimeType: z.string().optional(),
+  extractedText: z.string().optional(),
+  notes: z.string().default(''),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type Idea = z.infer<typeof IdeaSchema>;
+
+export const CreateIdeaInputSchema = z.object({
+  kind: IdeaKindSchema,
+  title: z.string().min(1),
+  brandId: z.string().min(1).optional(),
+  noteColor: z.string().optional(),
+  text: z.string().optional(),
+  targetDurationSec: z.number().positive().optional(),
+  formatTags: z.array(z.string()).optional(),
+  scenes: z.array(IdeaSceneDraftSchema).optional(),
+  url: z.string().optional(),
+  notes: z.string().optional(),
+});
+export type CreateIdeaInput = z.infer<typeof CreateIdeaInputSchema>;
+
+export const UpdateIdeaInputSchema = CreateIdeaInputSchema.partial();
+export type UpdateIdeaInput = z.infer<typeof UpdateIdeaInputSchema>;
+
+export const ConvertIdeaToProjectInputSchema = z.object({
+  title: z.string().min(1).optional(),
+  brandId: z.string().min(1).optional(),
+});
+export type ConvertIdeaToProjectInput = z.infer<typeof ConvertIdeaToProjectInputSchema>;

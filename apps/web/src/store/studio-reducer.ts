@@ -1,6 +1,7 @@
 import type {
   BrandSummary,
   CopilotChangeCard,
+  Idea,
   ProjectBrief,
   ProjectSummary,
   Scene,
@@ -24,6 +25,8 @@ export interface StudioState {
   projectsLoading: boolean;
   brands: BrandSummary[];
   brandsLoading: boolean;
+  ideas: Idea[];
+  ideasLoading: boolean;
   activeProjectId: string | null;
   activeProjectLoading: boolean;
   summary: ProjectSummary | null;
@@ -45,6 +48,8 @@ export const initialStudioState: StudioState = {
   projectsLoading: false,
   brands: [],
   brandsLoading: false,
+  ideas: [],
+  ideasLoading: false,
   activeProjectId: null,
   activeProjectLoading: false,
   summary: null,
@@ -69,6 +74,10 @@ export type StudioAction =
   | { type: 'brands/loading' }
   | { type: 'brands/loaded'; brands: BrandSummary[] }
   | { type: 'brands/removed'; brandId: string }
+  | { type: 'ideas/loading' }
+  | { type: 'ideas/loaded'; ideas: Idea[] }
+  | { type: 'ideas/upserted'; idea: Idea }
+  | { type: 'ideas/removed'; ideaId: string }
   | { type: 'project/loading'; projectId: string }
   | { type: 'project/loaded'; detail: ProjectDetailResponse }
   | { type: 'project/cleared' }
@@ -123,6 +132,23 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
     case 'brands/removed':
       return { ...state, brands: state.brands.filter((b) => b.id !== action.brandId) };
 
+    case 'ideas/loading':
+      return { ...state, ideasLoading: true };
+
+    case 'ideas/loaded':
+      return { ...state, ideas: action.ideas, ideasLoading: false };
+
+    case 'ideas/upserted': {
+      const rest = state.ideas.filter((i) => i.id !== action.idea.id);
+      return { ...state, ideas: [action.idea, ...rest] };
+    }
+
+    case 'ideas/removed':
+      return {
+        ...state,
+        ideas: state.ideas.filter((i) => i.id !== action.ideaId),
+      };
+
     case 'project/loading':
       return {
         ...state,
@@ -152,6 +178,8 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
       return {
         ...initialStudioState,
         projects: state.projects,
+        brands: state.brands,
+        ideas: state.ideas,
       };
 
     case 'brief/updated':

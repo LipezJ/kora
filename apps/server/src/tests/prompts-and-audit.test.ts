@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EditorDocumentV2 } from '@pireel/studio-engine/editor-document/types';
 import { KORA_MCP_TOOL_NAMES } from '@kora/shared';
-import { InProcessMcpAgentAdapter } from './agent/codex-adapter';
-import { createApp, type KoraServerInstance } from './app';
-import { DocumentService } from './engine/document-service';
-import { KORA_MCP_TOOL_CATALOG } from './mcp/tool-catalog';
-import { KoraMcpToolExecutor } from './mcp/tool-handlers';
-import { buildAgentSystemPrompt, type AgentPromptMode } from './prompts/modes';
-import { LocalFsStore } from './storage/fs-store';
-import { ProjectWsHub } from './ws/hub';
+import { InProcessMcpAgentAdapter } from '../agent/codex-adapter';
+import { createApp, type KoraServerInstance } from '../app';
+import { DocumentService } from '../engine/document-service';
+import { KORA_MCP_TOOL_CATALOG } from '../mcp/tool-catalog';
+import { KoraMcpToolExecutor } from '../mcp/tool-handlers';
+import { buildAgentSystemPrompt, type AgentPromptMode } from '../prompts/modes';
+import { LocalFsStore } from '../storage/fs-store';
+import { ProjectWsHub } from '../ws/hub';
 
 describe('Agent prompts, 19 MCP tool catalog, and backend completeness audit', () => {
   let tmpDir: string;

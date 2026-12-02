@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { KoraApiClient } from './api';
-import { ApiError } from './api-types';
-import { ProjectWsClient, type WsConnectionStatus } from './ws';
+import { KoraApiClient } from '../lib/api';
+import { ApiError } from '../lib/api-types';
+import { ProjectWsClient, type WsConnectionStatus } from '../lib/ws';
 import { initialStudioState, studioReducer } from '../store/studio-reducer';
 
 describe('Fase 1: KoraApiClient', () => {

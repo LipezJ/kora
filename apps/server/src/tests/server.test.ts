@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { WsEvent } from '@kora/shared';
-import { createApp, type KoraServerInstance } from './app';
-import type { AsrProvider } from './providers/asr-groq';
+import { createApp, type KoraServerInstance } from '../app';
+import type { AsrProvider } from '../providers/asr-groq';
 
 const mockAsr: AsrProvider = {
   async transcribe() {

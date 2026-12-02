@@ -4,13 +4,13 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EditorDocumentV2 } from '@pireel/studio-engine/editor-document/types';
 import type { WsEvent } from '@kora/shared';
-import { InProcessMcpAgentAdapter } from './agent/codex-adapter';
-import { createApp, type KoraServerInstance } from './app';
-import { DocumentService } from './engine/document-service';
-import { KoraMcpToolExecutor } from './mcp/tool-handlers';
-import type { AsrProvider } from './providers/asr-groq';
-import { LocalFsStore } from './storage/fs-store';
-import { ProjectWsHub } from './ws/hub';
+import { InProcessMcpAgentAdapter } from '../agent/codex-adapter';
+import { createApp, type KoraServerInstance } from '../app';
+import { DocumentService } from '../engine/document-service';
+import { KoraMcpToolExecutor } from '../mcp/tool-handlers';
+import type { AsrProvider } from '../providers/asr-groq';
+import { LocalFsStore } from '../storage/fs-store';
+import { ProjectWsHub } from '../ws/hub';
 
 const mockAsr: AsrProvider = {
   async transcribe() {

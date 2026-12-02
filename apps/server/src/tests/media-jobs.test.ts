@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createApp, type KoraServerInstance } from './app';
-import type { AsrProvider } from './providers/asr-groq';
-import type { CutoutProvider } from './providers/cutout-provider';
-import { resolveFfmpegBin } from './providers/ffmpeg-bin';
+import { createApp, type KoraServerInstance } from '../app';
+import type { AsrProvider } from '../providers/asr-groq';
+import type { CutoutProvider } from '../providers/cutout-provider';
+import { resolveFfmpegBin } from '../providers/ffmpeg-bin';
 
 const execFileAsync = promisify(execFile);
 

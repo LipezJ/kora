@@ -10,7 +10,7 @@ import {
   extractLibraryFacets,
   filterLibraryItems,
   getSceneReadiness,
-} from './index';
+} from '../index';
 
 describe('@kora/shared contracts', () => {
   it('validates a Higgsfield-style app brief with delivered clips and PDF guideline', () => {

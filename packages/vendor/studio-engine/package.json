@@ -1,0 +1,31 @@
+{
+  "name": "@pireel/studio-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Video document model, native edit commands, media geometry, captions and rendering. No product workflow or generation service.",
+  "type": "module",
+  "exports": {
+    "./video-edit": "./src/video-edit/index.ts",
+    "./*": "./src/*.ts",
+    "./prompts": "./src/prompts/index.ts"
+  },
+  "sideEffects": [
+    "**/templates.ts",
+    "**/templates.js",
+    "**/look.ts",
+    "**/editor-product-commands.ts",
+    "**/editor-product-commands.js"
+  ],
+  "license": "AGPL-3.0-only",
+  "dependencies": {
+    "@pireel/studio-kit": "workspace:*",
+    "acorn": "8.16.0",
+    "css-tree": "3.2.1",
+    "diff": "8.0.4",
+    "fast-json-patch": "^3.1.1",
+    "jsondiffpatch": "^0.7.6"
+  },
+  "devDependencies": {
+    "@types/css-tree": "^3.2.0"
+  }
+}

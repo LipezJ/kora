@@ -9,12 +9,12 @@ export const SheetTrigger = BaseDialog.Trigger;
 export const SheetClose = BaseDialog.Close;
 
 const sheetVariants = cva(
-  'fixed z-50 flex flex-col gap-4 border-border bg-[#16161b] text-card-foreground shadow-2xl transition-transform duration-[280ms] ease-[var(--ease-drawer)]',
+  'fixed z-50 flex flex-col gap-4 border-border bg-card text-card-foreground shadow-2xl transition-transform duration-[280ms] ease-[var(--ease-drawer)]',
   {
     variants: {
       side: {
         bottom:
-          'inset-x-0 bottom-0 mx-auto max-h-[82dvh] w-full sm:max-w-xl overflow-y-auto overscroll-contain rounded-t-[26px] border-t border-white/10 px-4 sm:px-6 pt-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] data-[starting-style]:translate-y-full data-[ending-style]:translate-y-full',
+          'inset-x-0 bottom-0 mx-auto max-h-[82dvh] w-full sm:max-w-xl overflow-y-auto overscroll-contain rounded-t-[26px] border-t border-border px-4 sm:px-6 pt-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] data-[starting-style]:translate-y-full data-[ending-style]:translate-y-full',
         right:
           'inset-y-0 right-0 h-full w-[min(24rem,92vw)] border-l p-5 data-[starting-style]:translate-x-full data-[ending-style]:translate-x-full',
         left:

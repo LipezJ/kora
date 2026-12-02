@@ -1,4 +1,5 @@
 import { Plus } from 'lucide-react';
+import { KoraSettingsButton } from '@/components/layout/kora-settings-button';
 import { BrandsEmptyIcon } from '@/components/ui/empty-state-icons';
 
 export interface BrandsViewProps {
@@ -11,12 +12,7 @@ export function BrandsView({ onAddBrand }: BrandsViewProps) {
       {/* Header (Pages 18 & 24) */}
       <header className="flex h-11 items-center justify-between">
         <h1 className="text-[28px] font-bold leading-none tracking-tight">Marcas</h1>
-        <div
-          aria-hidden
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#c98ca7] text-xs font-bold text-[#141013]"
-        >
-          V
-        </div>
+        <KoraSettingsButton />
       </header>
 
       {/* Empty State (Page 24 exact) */}
@@ -33,7 +29,7 @@ export function BrandsView({ onAddBrand }: BrandsViewProps) {
         <button
           type="button"
           onClick={onAddBrand}
-          className="mt-6 inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-white px-6 text-[14px] font-semibold text-[#0b0b0e] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
+          className="mt-6 inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-primary px-6 text-[14px] font-semibold text-primary-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
         >
           <Plus className="size-4" />
           Añadir marca

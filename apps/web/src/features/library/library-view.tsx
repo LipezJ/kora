@@ -140,8 +140,8 @@ export function LibraryView() {
                   className={cn(
                     'flex h-14 w-14 items-center justify-center rounded-2xl border bg-card transition-colors duration-150 ease-[var(--ease-out)]',
                     active
-                      ? 'border-white text-white'
-                      : 'border-white/[0.06] text-muted-foreground',
+                      ? 'border-foreground text-foreground'
+                      : 'border-border text-muted-foreground',
                   )}
                 >
                   <Icon className="size-5.5" />
@@ -149,7 +149,7 @@ export function LibraryView() {
                 <span
                   className={cn(
                     'text-xs font-medium',
-                    active ? 'text-white' : 'text-muted-foreground',
+                    active ? 'text-foreground' : 'text-muted-foreground',
                   )}
                 >
                   {cat.label}
@@ -173,8 +173,8 @@ export function LibraryView() {
                 className={cn(
                   'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
                   active
-                    ? 'bg-white text-[#0b0b0e]'
-                    : 'border border-white/[0.06] bg-card text-foreground/85',
+                    ? 'bg-primary text-primary-foreground'
+                    : 'border border-border bg-card text-foreground/85',
                 )}
               >
                 {f}

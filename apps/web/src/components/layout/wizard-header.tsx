@@ -69,7 +69,7 @@ export function WizardHeader({
             key={idx}
             className={cn(
               'h-[2.5px] rounded-full transition-colors duration-200 ease-[var(--ease-out)]',
-              idx <= step ? 'bg-white' : 'bg-white/14',
+              idx <= step ? 'bg-primary' : 'bg-border',
             )}
           />
         ))}

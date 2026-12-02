@@ -26,7 +26,7 @@ export function BottomTabBar({ active, onSelect }: BottomTabBarProps) {
   return (
     <nav
       aria-label="Navegación principal"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.06] bg-background/95 backdrop-blur-lg pb-[env(safe-area-inset-bottom,0px)]"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur-lg pb-[env(safe-area-inset-bottom,0px)]"
     >
       <div className="mx-auto grid h-14 w-full max-w-md grid-cols-5">
         {ITEMS.map((item) => {
@@ -41,7 +41,7 @@ export function BottomTabBar({ active, onSelect }: BottomTabBarProps) {
               onClick={() => onSelect(item.id)}
               className={cn(
                 'flex items-center justify-center transition-[transform,color] duration-150 ease-[var(--ease-out)] active:scale-[0.9] cursor-pointer',
-                isActive ? 'text-white' : 'text-[#6e6e78]',
+                isActive ? 'text-foreground' : 'text-muted-foreground',
               )}
             >
               <Icon

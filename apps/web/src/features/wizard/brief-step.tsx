@@ -263,7 +263,7 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
         </SegmentedControl>
 
         {/* Brief Card */}
-        <section className="flex flex-col gap-2 rounded-[20px] border border-white/[0.06] bg-card p-4">
+        <section className="flex flex-col gap-2 rounded-[20px] border border-border bg-card p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-muted-foreground">Brief</span>
             <button
@@ -410,8 +410,8 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
                   className={cn(
                     'h-9 rounded-full px-4 text-[13px] font-semibold transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
                     active
-                      ? 'bg-white text-[#0b0b0e]'
-                      : 'border border-white/[0.07] bg-card text-foreground/85',
+                      ? 'bg-primary text-primary-foreground'
+                      : 'border border-border bg-card text-foreground/85',
                   )}
                 >
                   {chip}

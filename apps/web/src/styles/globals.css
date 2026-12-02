@@ -1,32 +1,31 @@
 @import "tailwindcss";
 
-:root,
-.dark {
-  --background: #0b0b0e;
-  --foreground: #f5f5f7;
-  --card: #16161b;
-  --card-foreground: #f5f5f7;
-  --popover: #1a1a21;
-  --popover-foreground: #f5f5f7;
-  --primary: #ffffff;
-  --primary-foreground: #0b0b0e;
-  --secondary: #222229;
-  --secondary-foreground: #f5f5f7;
-  --muted: #1b1b22;
-  --muted-foreground: #8e8e98;
-  --accent: #272730;
-  --accent-foreground: #ffffff;
-  --destructive: #ef4444;
+:root {
+  --background: #f6f6f8;
+  --foreground: #111114;
+  --card: #ffffff;
+  --card-foreground: #111114;
+  --popover: #ffffff;
+  --popover-foreground: #111114;
+  --primary: #111114;
+  --primary-foreground: #ffffff;
+  --secondary: #ececf0;
+  --secondary-foreground: #111114;
+  --muted: #ececf0;
+  --muted-foreground: #6b6b76;
+  --accent: #e3e3e9;
+  --accent-foreground: #111114;
+  --destructive: #dc2626;
   --destructive-foreground: #ffffff;
-  --border: rgba(255, 255, 255, 0.08);
-  --input: rgba(255, 255, 255, 0.1);
-  --ring: #9d8cff;
+  --border: rgba(17, 17, 20, 0.09);
+  --input: rgba(17, 17, 20, 0.12);
+  --ring: #6d4aff;
   --radius: 1rem;
 
-  /* Kora domain tokens (App UGC · UI móvil.pdf) */
-  --ai: #9d8cff;
-  --ai-surface: #1d1930;
-  --ai-border: rgba(157, 140, 255, 0.22);
+  /* Kora domain tokens — light mode */
+  --ai: #6d4aff;
+  --ai-surface: #f1eeff;
+  --ai-border: rgba(109, 74, 255, 0.2);
 
   --note-yellow: #fce588;
   --note-yellow-ink: #2b230b;
@@ -47,6 +46,33 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.dark {
+  --background: #0b0b0e;
+  --foreground: #f5f5f7;
+  --card: #16161b;
+  --card-foreground: #f5f5f7;
+  --popover: #1a1a21;
+  --popover-foreground: #f5f5f7;
+  --primary: #ffffff;
+  --primary-foreground: #0b0b0e;
+  --secondary: #222229;
+  --secondary-foreground: #f5f5f7;
+  --muted: #1b1b22;
+  --muted-foreground: #8e8e98;
+  --accent: #272730;
+  --accent-foreground: #ffffff;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  --border: rgba(255, 255, 255, 0.08);
+  --input: rgba(255, 255, 255, 0.1);
+  --ring: #9d8cff;
+
+  /* Kora domain tokens — dark mode (App UGC · UI móvil.pdf) */
+  --ai: #9d8cff;
+  --ai-surface: #1d1930;
+  --ai-border: rgba(157, 140, 255, 0.22);
 }
 
 @theme inline {

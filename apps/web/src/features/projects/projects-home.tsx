@@ -1,5 +1,6 @@
 import { ArrowUpDown, Check, Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { KoraSettingsButton } from '@/components/layout/kora-settings-button';
 import { ProjectsEmptyIcon } from '@/components/ui/empty-state-icons';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
@@ -95,12 +96,7 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
             >
               <ArrowUpDown className="size-4.5" />
             </button>
-            <div
-              aria-hidden
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#c98ca7] text-xs font-bold text-[#141013]"
-            >
-              V
-            </div>
+            <KoraSettingsButton />
           </div>
         </header>
       )}
@@ -124,8 +120,8 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
                 className={cn(
                   'h-9 rounded-full px-4 text-[13px] font-semibold transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
                   active
-                    ? 'bg-white text-[#0b0b0e]'
-                    : 'bg-card text-foreground/85 border border-white/[0.06]',
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-card text-foreground/85 border border-border',
                 )}
               >
                 {item.label}
@@ -150,7 +146,7 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
           <button
             type="button"
             onClick={onNewProject}
-            className="mt-6 inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-white px-6 text-[14px] font-semibold text-[#0b0b0e] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
+            className="mt-6 inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-primary px-6 text-[14px] font-semibold text-primary-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
           >
             <Plus className="size-4" />
             Nuevo proyecto
@@ -202,7 +198,7 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
             type="button"
             aria-label="Nuevo proyecto"
             onClick={onNewProject}
-            className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-[#0b0b0e] shadow-xl transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
+            className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-xl transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
           >
             <Plus className="size-6" strokeWidth={2.2} />
           </button>

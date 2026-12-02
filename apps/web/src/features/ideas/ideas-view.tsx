@@ -1,5 +1,6 @@
 import { FileText, Link2, Plus, StickyNote } from 'lucide-react';
 import { useState } from 'react';
+import { KoraSettingsButton } from '@/components/layout/kora-settings-button';
 import { IdeasEmptyIcon } from '@/components/ui/empty-state-icons';
 import { cn } from '@/lib/utils';
 
@@ -17,12 +18,7 @@ export function IdeasView({ onNewProject }: IdeasViewProps) {
       {/* Header (Pages 13 & 20) */}
       <header className="flex h-11 items-center justify-between">
         <h1 className="text-[28px] font-bold leading-none tracking-tight">Ideas</h1>
-        <div
-          aria-hidden
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#c98ca7] text-xs font-bold text-[#141013]"
-        >
-          V
-        </div>
+        <KoraSettingsButton />
       </header>
 
       {/* 3 Category Square Buttons: Briefs / Guiones / Referencias */}
@@ -46,7 +42,7 @@ export function IdeasView({ onNewProject }: IdeasViewProps) {
               <span
                 className={cn(
                   'flex h-14 w-14 items-center justify-center rounded-2xl border bg-card transition-colors duration-150 ease-[var(--ease-out)]',
-                  active ? 'border-white text-white' : 'border-white/[0.06] text-muted-foreground',
+                  active ? 'border-foreground text-foreground' : 'border-border text-muted-foreground',
                 )}
               >
                 <Icon className="size-5.5" />
@@ -54,7 +50,7 @@ export function IdeasView({ onNewProject }: IdeasViewProps) {
               <span
                 className={cn(
                   'text-xs font-medium',
-                  active ? 'text-white' : 'text-muted-foreground',
+                  active ? 'text-foreground' : 'text-muted-foreground',
                 )}
               >
                 {item.label}
@@ -78,7 +74,7 @@ export function IdeasView({ onNewProject }: IdeasViewProps) {
         <button
           type="button"
           onClick={onNewProject}
-          className="mt-6 inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-white px-6 text-[14px] font-semibold text-[#0b0b0e] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
+          className="mt-6 inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-primary px-6 text-[14px] font-semibold text-primary-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
         >
           <Plus className="size-4" />
           Nueva idea

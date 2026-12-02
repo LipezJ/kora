@@ -14,6 +14,7 @@ import {
   SCENE_LAYOUT_SPECS,
   type CopilotChangeCard,
   type ManualEditorCommand,
+  type Scene,
   type SceneLayoutId,
 } from '@kora/shared';
 import type { LocalFsStore } from '../storage/fs-store';
@@ -50,6 +51,78 @@ function ensureTrack(
     doc.timeline.tracks.push(track);
   }
   return track;
+}
+
+/**
+ * Single source of truth for building caption clips for a scene.
+ * Priority 1: Real word-level timestamps from Whisper ASR (`selectedTake.words`).
+ * Priority 2: Character-weighted pacing across the clip's real `sceneDurationSec`.
+ */
+function buildSceneCaptionClips(
+  scene: Scene,
+  selectedTake: Scene['takes'][number] | undefined,
+  sceneStartFrame: number,
+  sceneDurationSec: number,
+  fps: number,
+): CaptionTimelineClip[] {
+  if (!scene.captionsEnabled) return [];
+  const chunkSize = 4;
+  const out: CaptionTimelineClip[] = [];
+
+  if (selectedTake?.words && selectedTake.words.length > 0) {
+    for (let i = 0; i < selectedTake.words.length; i += chunkSize) {
+      const chunk = selectedTake.words.slice(i, i + chunkSize);
+      const startSec = chunk[0]!.startSec;
+      const endSec = Math.max(startSec + 0.2, chunk[chunk.length - 1]!.endSec);
+      out.push({
+        id: `cap_${scene.id}_${i}`,
+        kind: 'caption',
+        startFrame: sceneStartFrame + secToFrames(startSec, fps),
+        durationFrames: Math.max(1, secToFrames(endSec - startSec, fps)),
+        enabled: true,
+        managed: true,
+        anchor: { type: 'timeline' },
+        block: {
+          text: chunk.map((w) => w.word).join(' '),
+        } as unknown as CaptionTimelineClip['block'],
+      });
+    }
+    return out;
+  }
+
+  const cleanSpoken = scene.spokenText.trim();
+  if (!cleanSpoken) return [];
+
+  const tokens = cleanSpoken.split(/\s+/);
+  const chunks: string[] = [];
+  for (let i = 0; i < tokens.length; i += chunkSize) {
+    chunks.push(tokens.slice(i, i + chunkSize).join(' '));
+  }
+
+  // Weight each chunk by character length (+ small pause weight) so longer phrases get proportionally more time
+  const weights = chunks.map((text) => Math.max(4, text.length + 2));
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+  let cursorSec = 0;
+
+  chunks.forEach((text, idx) => {
+    const durSec = Math.max(0.25, (weights[idx]! / totalWeight) * sceneDurationSec);
+    const startSec = cursorSec;
+    cursorSec += durSec;
+    out.push({
+      id: `cap_${scene.id}_${idx}`,
+      kind: 'caption',
+      startFrame: sceneStartFrame + secToFrames(startSec, fps),
+      durationFrames: Math.max(1, secToFrames(durSec, fps)),
+      enabled: true,
+      managed: true,
+      anchor: { type: 'timeline' },
+      block: {
+        text,
+      } as unknown as CaptionTimelineClip['block'],
+    });
+  });
+
+  return out;
 }
 
 export interface TimelineSummary {
@@ -355,53 +428,15 @@ export class DocumentService {
             sceneClipIds.push(hookClipId);
           }
 
-          // Captions from selected take word timestamps, or evenly paced fallback from scene.spokenText
-          if (scene.captionsEnabled) {
-            const chunkSize = 4;
-            if (selectedTake?.words && selectedTake.words.length > 0) {
-              for (let i = 0; i < selectedTake.words.length; i += chunkSize) {
-                const chunk = selectedTake.words.slice(i, i + chunkSize);
-                const startSec = chunk[0]!.startSec;
-                const endSec = Math.max(startSec + 0.2, chunk[chunk.length - 1]!.endSec);
-                const capClip: CaptionTimelineClip = {
-                  id: `cap_${scene.id}_${i}`,
-                  kind: 'caption',
-                  startFrame: sceneStartFrame + secToFrames(startSec, fps),
-                  durationFrames: secToFrames(endSec - startSec, fps),
-                  enabled: true,
-                  managed: true,
-                  anchor: { type: 'timeline' },
-                  block: {
-                    text: chunk.map((w) => w.word).join(' '),
-                  } as unknown as CaptionTimelineClip['block'],
-                };
-                captionsTrack.clips.push(capClip);
-              }
-            } else if (scene.spokenText.trim().length > 0) {
-              const tokens = scene.spokenText.trim().split(/\s+/);
-              const chunks: string[] = [];
-              for (let i = 0; i < tokens.length; i += chunkSize) {
-                chunks.push(tokens.slice(i, i + chunkSize).join(' '));
-              }
-              const slotDurationSec = sceneDurationSec / Math.max(1, chunks.length);
-              chunks.forEach((text, idx) => {
-                const startSec = idx * slotDurationSec;
-                const capClip: CaptionTimelineClip = {
-                  id: `cap_${scene.id}_${idx}`,
-                  kind: 'caption',
-                  startFrame: sceneStartFrame + secToFrames(startSec, fps),
-                  durationFrames: Math.max(1, secToFrames(slotDurationSec, fps)),
-                  enabled: true,
-                  managed: true,
-                  anchor: { type: 'timeline' },
-                  block: {
-                    text,
-                  } as unknown as CaptionTimelineClip['block'],
-                };
-                captionsTrack.clips.push(capClip);
-              });
-            }
-          }
+          // Captions using single source of truth (Whisper words or real-duration weighted pacing)
+          const sceneCaps = buildSceneCaptionClips(
+            scene,
+            selectedTake,
+            sceneStartFrame,
+            sceneDurationSec,
+            fps,
+          );
+          captionsTrack.clips.push(...sceneCaps);
 
           doc.semantics.scenes.push({
             id: scene.id,
@@ -1276,6 +1311,23 @@ export class DocumentService {
         c.startFrame = cursor;
         cursor += c.durationFrames;
       }
+
+      // Re-align managed captions across all scenes so caption timings stay 100% synced to real clip boundaries & Whisper words
+      const captionsTrack = ensureTrack(doc, 'managedCaptions', 'caption', 'Subtítulos', 30);
+      const manualCaptions = captionsTrack.clips.filter((c) => !c.id.startsWith('cap_'));
+      const syncedCaptions: CaptionTimelineClip[] = [];
+      for (const s of meta.scenes) {
+        const sClip = navTrack.clips.find(
+          (c): c is NarrativeTimelineClip => c.id === `clip_${s.id}_main` && c.kind === 'narrative',
+        );
+        if (!sClip) continue;
+        const sTake = s.takes.find((t) => t.selected) ?? s.takes[0];
+        const sDurSec = framesToSec(sClip.durationFrames, fps);
+        syncedCaptions.push(
+          ...buildSceneCaptionClips(s, sTake, sClip.startFrame, sDurSec, fps),
+        );
+      }
+      captionsTrack.clips = [...manualCaptions, ...syncedCaptions];
     });
   }
 

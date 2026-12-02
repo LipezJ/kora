@@ -345,6 +345,15 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
           transcriptText: result.text,
           words: result.words,
         });
+        if (docs) {
+          const synced = await docs.syncSceneSelectedTake(projectId, sceneId);
+          if (synced) {
+            ws.emit(projectId, {
+              event: 'document:updated',
+              payload: { ...synced, source: 'manual' },
+            });
+          }
+        }
         ws.emit(projectId, {
           event: 'job:progress',
           payload: {

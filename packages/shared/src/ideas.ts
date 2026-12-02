@@ -25,7 +25,8 @@ export const IdeaSchema = z.object({
   formatTags: z.array(z.string()).default([]),
   referenceIds: z.array(z.string()).default([]),
   attachments: z.array(ProjectAttachmentSchema).default([]),
-  // Reusable script scenes (recycles Guión form)
+  // Reusable script scenes (recycles Guión form, optionally linked to a Brief idea)
+  briefId: z.string().min(1).optional(),
   scenes: z.array(IdeaSceneDraftSchema).default([]),
   // Reference set fields (conjunto de referencias: múltiples links, PDFs, imágenes o videos)
   items: z.array(ProjectAttachmentSchema).default([]),
@@ -51,6 +52,7 @@ export const CreateIdeaInputSchema = z.object({
   formatTags: z.array(z.string()).optional(),
   referenceIds: z.array(z.string()).optional(),
   attachments: z.array(ProjectAttachmentSchema).optional(),
+  briefId: z.string().min(1).optional(),
   scenes: z.array(IdeaSceneDraftSchema).optional(),
   items: z.array(ProjectAttachmentSchema).optional(),
   url: z.string().optional(),

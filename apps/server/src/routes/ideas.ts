@@ -375,20 +375,23 @@ export function createIdeaRoutes(deps: { store: LocalFsStore; ws: ProjectWsHub }
     if (!idea) return c.json({ error: 'Idea not found' }, 404);
     const body = ConvertIdeaToProjectInputSchema.parse(await c.req.json().catch(() => ({})));
 
-    const brandId = body.brandId ?? idea.brandId;
+    const linkedBrief =
+      idea.kind === 'script' && idea.briefId ? await store.getIdea(idea.briefId) : null;
+    const brandId = body.brandId ?? idea.brandId ?? linkedBrief?.brandId;
     const title = body.title?.trim() || idea.title;
+
+    const briefSource = idea.kind === 'brief' ? idea : linkedBrief;
 
     const created = await store.createProject({
       title,
       brandId,
-      brief:
-        idea.kind === 'brief'
-          ? {
-              text: idea.text,
-              targetDurationSec: idea.targetDurationSec ?? 30,
-              formatTags: idea.formatTags,
-            }
-          : undefined,
+      brief: briefSource
+        ? {
+            text: briefSource.text,
+            targetDurationSec: briefSource.targetDurationSec ?? 30,
+            formatTags: briefSource.formatTags,
+          }
+        : undefined,
     });
 
     if (idea.kind === 'script') {
@@ -399,8 +402,17 @@ export function createIdeaRoutes(deps: { store: LocalFsStore; ws: ProjectWsHub }
           scenes,
           `Guión desde idea: ${idea.title}`,
         );
-        const totalDur = scenes.reduce((acc, s) => acc + s.targetDurationSec, 0);
-        await store.updateBrief(created.id, { targetDurationSec: Math.max(5, totalDur) });
+        if (!linkedBrief?.targetDurationSec) {
+          const totalDur = scenes.reduce((acc, s) => acc + s.targetDurationSec, 0);
+          await store.updateBrief(created.id, { targetDurationSec: Math.max(5, totalDur) });
+        }
+      }
+      if (linkedBrief) {
+        const linkedAttachments = await resolveAttachmentsForIdea(store, linkedBrief);
+        for (const att of linkedAttachments) {
+          const copied = await copyAttachmentIntoProject(store, created.id, att);
+          await store.addAttachment(created.id, copied);
+        }
       }
       const meta = await store.getProjectMeta(created.id);
       const updated = await store

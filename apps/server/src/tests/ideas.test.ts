@@ -157,6 +157,50 @@ describe('Ideas CRUD & bidirectional Project integration', () => {
     expect(scriptDetail.brief.text).toBe('');
     expect(scriptDetail.scenes.map((s) => s.title)).toEqual(['Hook', 'Demo']);
 
+    // 6b. Script idea linked to a Brief idea -> starts at step 2 AND auto-fills Brief + Reference Sets
+    const linkedScriptRes = await app.request('/api/ideas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'script',
+        title: 'Guión ligado a Glow C',
+        briefId: briefIdea.id,
+        scenes: [
+          {
+            title: 'Hook',
+            spokenText: '3 errores con vitamina C',
+            recordingHint: 'Plano cerrado.',
+            targetDurationSec: 4,
+          },
+        ],
+      }),
+    });
+    expect(linkedScriptRes.status).toBe(201);
+    const { idea: linkedScript } = (await linkedScriptRes.json()) as { idea: { id: string } };
+
+    const linkedProjRes = await app.request(`/api/ideas/${linkedScript.id}/to-project`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(linkedProjRes.status).toBe(201);
+    const linkedProjData = (await linkedProjRes.json()) as {
+      project: { id: string };
+      startStep: number;
+    };
+    expect(linkedProjData.startStep).toBe(2);
+
+    const linkedDetail = (await (
+      await app.request(`/api/projects/${linkedProjData.project.id}`)
+    ).json()) as {
+      brief: { text: string; targetDurationSec: number; attachments: Array<{ label: string }> };
+      scenes: Array<{ title: string }>;
+    };
+    expect(linkedDetail.brief.text).toContain('LUME15');
+    expect(linkedDetail.brief.targetDurationSec).toBe(45);
+    expect(linkedDetail.brief.attachments).toHaveLength(2);
+    expect(linkedDetail.scenes.map((s) => s.title)).toEqual(['Hook']);
+
     // 7. Reverse bridge: apply reference idea onto existing project
     const applyRefRes = await app.request(
       `/api/projects/${scriptProjData.project.id}/apply-idea/${refIdea.id}`,

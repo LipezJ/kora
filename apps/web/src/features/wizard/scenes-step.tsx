@@ -126,7 +126,6 @@ export function ScenesStep({
       <WizardHeader
         title={state.summary?.title ?? projectTitle}
         step={3}
-        mode="tabs"
         leftAction="close"
         onLeftAction={onClose}
         onSelectStep={onSelectStep}
@@ -317,63 +316,85 @@ export function ScenesStep({
             </section>
           </main>
 
-          {/* Bottom Action Dock (Page 06 & 12 exact) */}
+          {/* Bottom Action Dock (Pages 06 & 07 exact) */}
           <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/95 backdrop-blur-lg pb-[max(0.9rem,env(safe-area-inset-bottom,0px))] pt-3">
             <div className="flex w-full flex-col gap-2.5 px-4 sm:px-6">
-              {/* Primary White CTA: ● Grabar otra toma / ● Grabar esta escena */}
-              <button
-                type="button"
-                disabled={uploading || building}
-                onClick={() => setRecorderOpen(true)}
-                className="inline-flex h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl bg-primary text-[15.5px] font-semibold text-primary-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
-              >
-                <span className="h-3.5 w-3.5 rounded-full bg-[#ff2d55]" />
-                <span>
-                  {activeScene.takes.length > 0 ? 'Grabar otra toma' : 'Grabar esta escena'}
-                </span>
-              </button>
+              {(() => {
+                const isLastScene = activeIndex >= scenes.length - 1;
+                const hasTakes = activeScene.takes.length > 0;
+                const useDarkRecord = isLastScene && hasTakes;
 
-              {/* Secondary Row: < | ✦ Generar borrador | > */}
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  aria-label="Escena anterior"
-                  disabled={activeIndex === 0}
-                  onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
-                  className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-border bg-card text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] disabled:opacity-35 cursor-pointer"
-                >
-                  <CaretLeft className="size-5" />
-                </button>
+                return (
+                  <>
+                    {/* Top Full-Width Record CTA */}
+                    <button
+                      type="button"
+                      disabled={uploading || building}
+                      onClick={() => setRecorderOpen(true)}
+                      className={cn(
+                        'inline-flex h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl text-[15.5px] font-semibold transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-50 cursor-pointer',
+                        useDarkRecord
+                          ? 'border border-border bg-card text-foreground'
+                          : 'bg-primary text-primary-foreground',
+                      )}
+                    >
+                      <span className="h-3.5 w-3.5 rounded-full bg-[#ff2d55]" />
+                      <span>{hasTakes ? 'Grabar otra toma' : 'Grabar esta escena'}</span>
+                    </button>
 
-                <button
-                  type="button"
-                  disabled={building || uploading}
-                  onClick={() => void handleBuild()}
-                  className={cn(
-                    'inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl border text-[14.5px] font-semibold transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-50 cursor-pointer',
-                    hasAnyTake
-                      ? 'border-[var(--ai-border)] bg-ai-surface text-foreground'
-                      : 'border-border bg-card text-foreground/85',
-                  )}
-                >
-                  {building ? (
-                    <Loader2 className="size-4 animate-spin text-ai" />
-                  ) : (
-                    <Sparkles className="size-4 text-ai" weight="fill" />
-                  )}
-                  <span>{building ? 'Armando borrador…' : 'Generar borrador'}</span>
-                </button>
+                    {/* Bottom Navigation / Draft Row */}
+                    {isLastScene ? (
+                      <div className="flex items-center gap-2.5">
+                        {scenes.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
+                            className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-border bg-card px-4 text-[14px] font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+                          >
+                            <CaretLeft className="size-4" />
+                            <span>Escena {activeIndex}</span>
+                          </button>
+                        ) : null}
 
-                <button
-                  type="button"
-                  aria-label="Siguiente escena"
-                  disabled={activeIndex >= scenes.length - 1}
-                  onClick={() => setActiveIndex((i) => Math.min(scenes.length - 1, i + 1))}
-                  className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-border bg-card text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] disabled:opacity-35 cursor-pointer"
-                >
-                  <CaretRight className="size-5" />
-                </button>
-              </div>
+                        <button
+                          type="button"
+                          disabled={building || uploading}
+                          onClick={() => void handleBuild()}
+                          className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface text-[14.5px] font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                        >
+                          {building ? (
+                            <Loader2 className="size-4 animate-spin text-ai" />
+                          ) : (
+                            <Sparkles className="size-4 text-ai" weight="fill" />
+                          )}
+                          <span>{building ? 'Armando borrador…' : 'Generar borrador'}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          disabled={activeIndex === 0}
+                          onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
+                          className="inline-flex h-12 items-center justify-center gap-1.5 rounded-2xl border border-border bg-card text-[14px] font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] disabled:opacity-35 cursor-pointer"
+                        >
+                          <CaretLeft className="size-4" />
+                          <span>{activeIndex === 0 ? 'Escena 1' : `Escena ${activeIndex}`}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setActiveIndex((i) => Math.min(scenes.length - 1, i + 1))}
+                          className="inline-flex h-12 items-center justify-center gap-1.5 rounded-2xl border border-border bg-card text-[14px] font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+                        >
+                          <span>Escena {activeIndex + 2}</span>
+                          <CaretRight className="size-4" />
+                        </button>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>
 

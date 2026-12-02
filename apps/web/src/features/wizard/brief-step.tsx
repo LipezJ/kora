@@ -239,14 +239,17 @@ export function BriefStep({
       <WizardHeader
         title={state.summary?.title ?? 'Nuevo proyecto'}
         step={1}
-        mode={hasScript ? 'tabs' : 'new'}
         leftAction="close"
         onLeftAction={onClose}
         onSelectStep={onSelectStep}
         completedSteps={{
-          1: Boolean(text.trim() || attachments.length > 0),
+          1: hasScript,
           2: hasScript,
           3: hasAnyTake,
+        }}
+        disabledSteps={{
+          2: !hasScript,
+          3: !hasScript,
         }}
       />
 
@@ -259,15 +262,10 @@ export function BriefStep({
         onChange={(e) => void handleFilesSelected(e.target.files)}
       />
 
-      <main className="flex w-full flex-1 flex-col gap-5 px-4 pb-8 pt-2 sm:px-6">
-        <div>
-          <h2 className="text-[26px] font-bold leading-tight tracking-tight">
-            ¿Qué vamos a grabar?
-          </h2>
-          <p className="mt-1 text-[14px] leading-snug text-muted-foreground">
-            Pega el brief y ajusta lo básico.
-          </p>
-        </div>
+      <main className="flex w-full flex-1 flex-col gap-5 px-4 pb-8 pt-4 sm:px-6">
+        <h2 className="text-[26px] font-bold leading-tight tracking-tight">
+          ¿Qué vamos a grabar?
+        </h2>
 
         {/* Brand Selector Card (Pages 25 & 26 exact) */}
         <section className="flex flex-col gap-3 rounded-[20px] border border-border bg-card p-3.5">

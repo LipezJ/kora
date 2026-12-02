@@ -135,7 +135,7 @@ export function EditorView({
           <span className="text-xs font-semibold text-foreground/85">2K</span>
           <button
             type="button"
-            className="h-8 rounded-full border border-white/12 bg-secondary px-3.5 text-xs font-semibold text-white transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+            className="h-8 rounded-full border border-border bg-secondary px-3.5 text-xs font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
           >
             Exportar
           </button>
@@ -144,7 +144,7 @@ export function EditorView({
 
       {/* Centered 9:16 Preview Canvas (flat solid surface, zero fake gradients) */}
       <div className="flex min-h-0 w-full flex-1 items-center justify-center px-6 py-2">
-        <div className="relative flex aspect-[9/16] h-full max-h-[46dvh] items-center justify-center overflow-hidden rounded-[22px] border border-white/[0.08] bg-[#16161b]">
+        <div className="relative flex aspect-[9/16] h-full max-h-[46dvh] items-center justify-center overflow-hidden rounded-[22px] border border-border bg-card">
           {hookText ? (
             <span className="px-4 text-center text-2xl font-black leading-tight text-[#fce588]">
               {hookText}
@@ -160,17 +160,17 @@ export function EditorView({
         <button
           type="button"
           aria-label="Reproducir"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
         >
           <Play className="size-4.5 fill-current" />
         </button>
 
         <div className="flex items-center gap-4 text-xs tabular-nums">
           <div className="flex flex-col items-center leading-tight">
-            <span className="font-semibold text-white">00:00</span>
+            <span className="font-semibold text-foreground">00:00</span>
             <span className="text-[10px] text-muted-foreground">00:00</span>
           </div>
-          <span className="h-4 w-px bg-white/12" />
+          <span className="h-4 w-px bg-border" />
           <span className="text-muted-foreground">1s</span>
         </div>
 
@@ -195,10 +195,10 @@ export function EditorView({
       </div>
 
       {/* Multi-Track Timeline Shell (Pages 4 & 10) */}
-      <section className="relative w-full shrink-0 border-y border-white/[0.06] bg-[#101014] py-2">
+      <section className="relative w-full shrink-0 border-y border-border bg-card py-2">
         <div
           aria-hidden
-          className="pointer-events-none absolute bottom-0 left-1/2 top-0 z-20 w-[2px] -translate-x-1/2 bg-white"
+          className="pointer-events-none absolute bottom-0 left-1/2 top-0 z-20 w-[2px] -translate-x-1/2 bg-foreground"
         />
 
         <div className="flex flex-col gap-1.5">
@@ -232,7 +232,7 @@ export function EditorView({
               <button
                 type="button"
                 aria-label="Añadir clip"
-                className="ml-2 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-[#0b0b0e] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
+                className="ml-2 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
               >
                 <Plus className="size-4" />
               </button>

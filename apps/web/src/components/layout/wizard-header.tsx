@@ -8,11 +8,11 @@ export interface WizardHeaderProps {
   title: string;
   subtitle?: string;
   step: WizardStage;
-  mode?: 'new' | 'tabs';
   leftAction?: 'close' | 'back';
   onLeftAction: () => void;
   onSelectStep?: (step: WizardStage) => void;
   completedSteps?: Partial<Record<WizardStage, boolean>>;
+  disabledSteps?: Partial<Record<WizardStage, boolean>>;
   rightSlot?: React.ReactNode;
   showRefresh?: boolean;
   onRefresh?: () => void;
@@ -28,11 +28,11 @@ export function WizardHeader({
   title,
   subtitle,
   step,
-  mode = 'new',
   leftAction = 'close',
   onLeftAction,
   onSelectStep,
   completedSteps,
+  disabledSteps,
   rightSlot,
   showRefresh,
   onRefresh,
@@ -74,56 +74,45 @@ export function WizardHeader({
             >
               <ArrowClockwise className="size-5" weight="bold" />
             </button>
-          ) : mode === 'new' ? (
-            <span className="text-xs font-medium text-muted-foreground">{step}/3</span>
           ) : (
             <span className="w-9" aria-hidden="true" />
           )}
         </div>
       </div>
 
-      {mode === 'tabs' ? (
-        <nav
-          aria-label="Pasos del proyecto"
-          className="grid w-full grid-cols-3 border-b border-border px-4 sm:px-6"
-        >
-          {STAGE_TABS.map((tab) => {
-            const active = tab.step === step;
-            const done = Boolean(completedSteps?.[tab.step]);
-            return (
-              <button
-                key={tab.step}
-                type="button"
-                onClick={() => onSelectStep?.(tab.step)}
-                className={cn(
-                  'relative flex h-10 items-center justify-center gap-1.5 text-[14px] transition-colors duration-150 ease-[var(--ease-out)] cursor-pointer',
-                  active
-                    ? 'font-semibold text-foreground'
-                    : 'font-medium text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {done ? <Check className="size-3.5 text-[#22c55e]" weight="bold" /> : null}
-                <span>{tab.label}</span>
-                {active ? (
-                  <span className="absolute inset-x-6 bottom-0 h-[2px] rounded-full bg-foreground" />
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
-      ) : (
-        <div className="grid w-full grid-cols-3 gap-1.5 px-4 pb-2.5 sm:px-6">
-          {[1, 2, 3].map((idx) => (
-            <div
-              key={idx}
+      {/* Unified Brief | Guión | Tomas navigation tabs (Pages 01, 04, 06, 07) */}
+      <nav
+        aria-label="Pasos del proyecto"
+        className="grid w-full grid-cols-3 border-b border-border px-4 sm:px-6"
+      >
+        {STAGE_TABS.map((tab) => {
+          const active = tab.step === step;
+          const done = Boolean(completedSteps?.[tab.step]);
+          const disabled = Boolean(disabledSteps?.[tab.step]) && !active;
+          return (
+            <button
+              key={tab.step}
+              type="button"
+              disabled={disabled}
+              onClick={() => !disabled && onSelectStep?.(tab.step)}
               className={cn(
-                'h-[2.5px] rounded-full transition-colors duration-200 ease-[var(--ease-out)]',
-                idx <= step ? 'bg-primary' : 'bg-border',
+                'relative flex h-10 items-center justify-center gap-1.5 text-[14px] transition-colors duration-150 ease-[var(--ease-out)]',
+                active
+                  ? 'font-semibold text-foreground cursor-pointer'
+                  : disabled
+                    ? 'font-medium text-muted-foreground/50 cursor-default'
+                    : 'font-medium text-muted-foreground hover:text-foreground cursor-pointer',
               )}
-            />
-          ))}
-        </div>
-      )}
+            >
+              {done ? <Check className="size-3.5 text-[#22c55e]" weight="bold" /> : null}
+              <span>{tab.label}</span>
+              {active ? (
+                <span className="absolute inset-x-6 bottom-0 h-[2px] rounded-full bg-foreground" />
+              ) : null}
+            </button>
+          );
+        })}
+      </nav>
     </header>
   );
 }

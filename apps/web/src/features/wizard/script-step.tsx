@@ -168,7 +168,6 @@ export function ScriptStep({
       <WizardHeader
         title={state.summary?.title ?? projectTitle}
         step={2}
-        mode="tabs"
         leftAction="close"
         onLeftAction={onClose}
         onSelectStep={onSelectStep}

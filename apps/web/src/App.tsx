@@ -1,89 +1,263 @@
-import type { Brand, BrandSummary } from '@kora/shared';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import {
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom';
 import { BottomTabBar, type RootTab } from '@/components/layout/bottom-tab-bar';
-import { BrandDetailView } from '@/features/brands/brand-detail';
-import { BrandFormView } from '@/features/brands/brand-form';
-import { BrandsView } from '@/features/brands/brands-view';
-import { EditorView } from '@/features/editor/editor-view';
 import { NewProjectSheet } from '@/features/ideas/idea-pickers';
-import { IdeasView } from '@/features/ideas/ideas-view';
-import { LibraryView } from '@/features/library/library-view';
-import { ProjectsHome } from '@/features/projects/projects-home';
-import { RecordView } from '@/features/record/record-view';
-import { BriefStep } from '@/features/wizard/brief-step';
-import { ScenesStep } from '@/features/wizard/scenes-step';
-import { ScriptStep } from '@/features/wizard/script-step';
 import { useStudio } from '@/store/studio-context';
 
-type Screen =
-  | { kind: 'tab'; tab: RootTab }
-  | {
-      kind: 'wizard';
-      step: 1 | 2 | 3;
-      title: string;
-      projectId?: string;
-      initialBrandId?: string;
-      fromEditor?: boolean;
-    }
-  | { kind: 'brand-form'; brand?: Brand; returnTo?: 'brands' | 'wizard' }
-  | { kind: 'brand-detail'; brandId: string }
-  | { kind: 'editor'; title: string; projectId?: string };
+// Route-level code splitting so each view (especially Editor + mediabunny) loads on demand
+const ProjectsHome = lazy(() =>
+  import('@/features/projects/projects-home').then((m) => ({ default: m.ProjectsHome })),
+);
+const IdeasView = lazy(() =>
+  import('@/features/ideas/ideas-view').then((m) => ({ default: m.IdeasView })),
+);
+const RecordView = lazy(() =>
+  import('@/features/record/record-view').then((m) => ({ default: m.RecordView })),
+);
+const LibraryView = lazy(() =>
+  import('@/features/library/library-view').then((m) => ({ default: m.LibraryView })),
+);
+const BrandsView = lazy(() =>
+  import('@/features/brands/brands-view').then((m) => ({ default: m.BrandsView })),
+);
+const BrandDetailView = lazy(() =>
+  import('@/features/brands/brand-detail').then((m) => ({ default: m.BrandDetailView })),
+);
+const BrandFormView = lazy(() =>
+  import('@/features/brands/brand-form').then((m) => ({ default: m.BrandFormView })),
+);
+const BriefStep = lazy(() =>
+  import('@/features/wizard/brief-step').then((m) => ({ default: m.BriefStep })),
+);
+const ScriptStep = lazy(() =>
+  import('@/features/wizard/script-step').then((m) => ({ default: m.ScriptStep })),
+);
+const ScenesStep = lazy(() =>
+  import('@/features/wizard/scenes-step').then((m) => ({ default: m.ScenesStep })),
+);
+const EditorView = lazy(() =>
+  import('@/features/editor/editor-view').then((m) => ({ default: m.EditorView })),
+);
 
-const STEP_TO_SLUG: Record<1 | 2 | 3, string> = { 1: 'brief', 2: 'script', 3: 'scenes' };
-const SLUG_TO_STEP: Record<string, 1 | 2 | 3> = { brief: 1, script: 2, scenes: 3 };
-const ROOT_TABS = new Set<RootTab>(['projects', 'ideas', 'record', 'library', 'brands']);
+const STEP_TO_PATH: Record<1 | 2 | 3, string> = { 1: 'brief', 2: 'script', 3: 'scenes' };
 
-function parseInitialScreenFromHash(): Screen {
-  const raw = window.location.hash.replace(/^#\/?/, '');
-  const parts = raw.split('/').filter(Boolean);
-
-  if (parts[0] === 'project' && parts[1]) {
-    const projectId = decodeURIComponent(parts[1]);
-    const section = parts[2] ?? 'editor';
-    if (section === 'editor') {
-      return { kind: 'editor', title: 'Proyecto', projectId };
-    }
-    const step = SLUG_TO_STEP[section];
-    if (step) {
-      return { kind: 'wizard', step, title: 'Proyecto', projectId };
-    }
-  }
-
-  if (parts[0] === 'brand' && parts[1]) {
-    return { kind: 'brand-detail', brandId: decodeURIComponent(parts[1]) };
-  }
-
-  if (parts[0] && ROOT_TABS.has(parts[0] as RootTab)) {
-    return { kind: 'tab', tab: parts[0] as RootTab };
-  }
-
-  return { kind: 'tab', tab: 'projects' };
+function RouteFallback() {
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-background text-xs text-muted-foreground">
+      Cargando...
+    </div>
+  );
 }
 
-function screenToHash(screen: Screen, activeProjectId: string | null): string {
-  if (screen.kind === 'tab') {
-    return `#/${screen.tab}`;
+/** Shared hook that keeps a project route synced with StudioContext on direct URL loads / reloads. */
+function useRouteProject(projectId: string | undefined) {
+  const { state, openProject } = useStudio();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!projectId || state.activeProjectId === projectId) return;
+    void openProject(projectId).catch(() => {
+      navigate('/projects', { replace: true });
+    });
+  }, [projectId, state.activeProjectId, openProject, navigate]);
+
+  return {
+    projectId: projectId ?? state.activeProjectId ?? undefined,
+    title: state.summary?.title ?? 'Proyecto',
+    hasExistingDraft:
+      state.summary?.status === 'editing' || state.summary?.status === 'exported',
+  };
+}
+
+function RootTabsLayout({
+  onOpenNewProject,
+}: {
+  onOpenNewProject: () => void;
+}) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const seg = location.pathname.split('/')[1] as RootTab | undefined;
+  const activeTab: RootTab =
+    seg === 'ideas' || seg === 'record' || seg === 'library' || seg === 'brands'
+      ? seg
+      : 'projects';
+
+  return (
+    <div className="min-h-dvh bg-background text-foreground">
+      <Suspense fallback={<RouteFallback />}>
+        <Outlet context={{ onOpenNewProject }} />
+      </Suspense>
+      <BottomTabBar active={activeTab} onSelect={(tab) => navigate(`/${tab}`)} />
+    </div>
+  );
+}
+
+function NewProjectRoute() {
+  const { state, closeProject } = useStudio();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialBrandId = searchParams.get('brandId') ?? undefined;
+
+  useEffect(() => {
+    closeProject();
+  }, [closeProject]);
+
+  return (
+    <BriefStep
+      initialBrandId={initialBrandId}
+      onClose={() => navigate('/projects')}
+      onCreateNewBrand={() => navigate('/brands/new?returnTo=wizard')}
+      onScriptReady={() => {
+        const pid = state.activeProjectId;
+        navigate(pid ? `/projects/${encodeURIComponent(pid)}/script` : '/projects');
+      }}
+      onSelectStep={(step) => {
+        const pid = state.activeProjectId;
+        if (pid) navigate(`/projects/${encodeURIComponent(pid)}/${STEP_TO_PATH[step]}`);
+      }}
+    />
+  );
+}
+
+function ProjectWizardRoute({ step }: { step: 1 | 2 | 3 }) {
+  const { projectId } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { state } = useStudio();
+  const fromEditorState = Boolean((location.state as { fromEditor?: boolean } | null)?.fromEditor);
+  const { projectId: resolvedId, title, hasExistingDraft } = useRouteProject(projectId);
+
+  const returnToEditor =
+    resolvedId && (fromEditorState || hasExistingDraft)
+      ? () => navigate(`/projects/${encodeURIComponent(resolvedId)}/editor`)
+      : undefined;
+
+  const goToStep = (nextStep: 1 | 2 | 3) => {
+    const pid = resolvedId ?? state.activeProjectId;
+    if (!pid) return;
+    navigate(`/projects/${encodeURIComponent(pid)}/${STEP_TO_PATH[nextStep]}`, {
+      state: fromEditorState ? { fromEditor: true } : undefined,
+    });
+  };
+
+  if (step === 1) {
+    return (
+      <BriefStep
+        onClose={() => navigate('/projects')}
+        onCreateNewBrand={() => navigate('/brands/new?returnTo=wizard')}
+        onScriptReady={() => goToStep(2)}
+        onSelectStep={goToStep}
+        onReturnToEditor={returnToEditor}
+      />
+    );
   }
-  if (screen.kind === 'brand-detail') {
-    return `#/brand/${encodeURIComponent(screen.brandId)}`;
+  if (step === 2) {
+    return (
+      <ScriptStep
+        projectTitle={title}
+        onClose={() => navigate('/projects')}
+        onSelectStep={goToStep}
+        onNextScenes={() => goToStep(3)}
+        onReturnToEditor={returnToEditor}
+      />
+    );
   }
-  if (screen.kind === 'editor') {
-    const pid = screen.projectId ?? activeProjectId;
-    return pid ? `#/project/${encodeURIComponent(pid)}/editor` : '#/projects';
+  return (
+    <ScenesStep
+      projectTitle={title}
+      onClose={() => navigate('/projects')}
+      onSelectStep={goToStep}
+      onReturnToEditor={returnToEditor}
+      onBuildDraft={() => {
+        const pid = resolvedId ?? state.activeProjectId;
+        navigate(pid ? `/projects/${encodeURIComponent(pid)}/editor` : '/projects');
+      }}
+    />
+  );
+}
+
+function ProjectEditorRoute() {
+  const { projectId } = useParams();
+  const navigate = useNavigate();
+  const { projectId: resolvedId, title } = useRouteProject(projectId);
+
+  return (
+    <EditorView
+      projectTitle={title}
+      onClose={() => navigate('/projects')}
+      onOpenLibrary={() => navigate('/library')}
+      onNavigateWizardStep={(step) => {
+        if (!resolvedId) return;
+        navigate(`/projects/${encodeURIComponent(resolvedId)}/${STEP_TO_PATH[step]}`, {
+          state: { fromEditor: true },
+        });
+      }}
+    />
+  );
+}
+
+function BrandDetailRoute({ onOpenProject }: { onOpenProject: (id: string) => void }) {
+  const { brandId } = useParams();
+  const navigate = useNavigate();
+  const { state } = useStudio();
+  const liveBrand = state.brands.find((b) => b.id === brandId);
+
+  if (!liveBrand) {
+    return (
+      <BrandsView
+        onAddBrand={() => navigate('/brands/new')}
+        onOpenBrand={(b) => navigate(`/brands/${encodeURIComponent(b.id)}`)}
+        onEditBrand={(b) => navigate(`/brands/${encodeURIComponent(b.id)}/edit`)}
+      />
+    );
   }
-  if (screen.kind === 'wizard') {
-    const pid = screen.projectId ?? activeProjectId;
-    return pid
-      ? `#/project/${encodeURIComponent(pid)}/${STEP_TO_SLUG[screen.step]}`
-      : `#/new/${STEP_TO_SLUG[screen.step]}`;
-  }
-  return '#/brands';
+
+  return (
+    <BrandDetailView
+      brand={liveBrand}
+      onBack={() => navigate('/brands')}
+      onEdit={() => navigate(`/brands/${encodeURIComponent(liveBrand.id)}/edit`)}
+      onNewProjectWithBrand={(id) => navigate(`/projects/new?brandId=${encodeURIComponent(id)}`)}
+      onOpenProject={onOpenProject}
+    />
+  );
+}
+
+function BrandFormRoute() {
+  const { brandId } = useParams();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { state } = useStudio();
+  const returnTo = searchParams.get('returnTo');
+  const existingBrand = brandId ? state.brands.find((b) => b.id === brandId) : undefined;
+
+  return (
+    <BrandFormView
+      initialBrand={existingBrand}
+      onClose={() => navigate(returnTo === 'wizard' ? '/projects/new' : '/brands')}
+      onSaved={(saved) =>
+        navigate(
+          returnTo === 'wizard'
+            ? `/projects/new?brandId=${encodeURIComponent(saved.id)}`
+            : `/brands/${encodeURIComponent(saved.id)}`,
+        )
+      }
+    />
+  );
 }
 
 export function App() {
-  const { state, openProject, closeProject, refreshIdeas, refreshBrands, convertIdeaToProject } =
-    useStudio();
-  const [screen, setScreen] = useState<Screen>(() => parseInitialScreenFromHash());
+  const { state, openProject, refreshIdeas, refreshBrands, convertIdeaToProject } = useStudio();
+  const navigate = useNavigate();
   const [newProjectSheetOpen, setNewProjectSheetOpen] = useState(false);
 
   useEffect(() => {
@@ -91,228 +265,93 @@ export function App() {
     void refreshBrands();
   }, [refreshIdeas, refreshBrands]);
 
-  // Restore active project on reload when landing directly on #/project/:id/...
-  useEffect(() => {
-    const targetProjectId =
-      screen.kind === 'editor' || screen.kind === 'wizard' ? screen.projectId : undefined;
-    if (targetProjectId && state.activeProjectId !== targetProjectId) {
-      void openProject(targetProjectId).catch(() => {
-        setScreen({ kind: 'tab', tab: 'projects' });
-      });
-    }
-  }, [screen, state.activeProjectId, openProject]);
-
-  // Sync current screen to URL hash so reloads keep exact screen and project
-  useEffect(() => {
-    const nextHash = screenToHash(screen, state.activeProjectId);
-    if (window.location.hash !== nextHash) {
-      window.history.replaceState(null, '', nextHash);
-    }
-  }, [screen, state.activeProjectId]);
-
-  const openNewProjectWizard = (brandId?: string) => {
-    closeProject();
-    setScreen({ kind: 'wizard', step: 1, title: 'Nuevo proyecto', initialBrandId: brandId });
-  };
-
-  const handleRootTab = (tab: RootTab) => {
-    setScreen({ kind: 'tab', tab });
-  };
-
   const handleOpenExistingProject = async (id: string) => {
     const proj = state.projects.find((p) => p.id === id);
     await openProject(id);
-    const title = proj?.title ?? 'Proyecto';
+    const enc = encodeURIComponent(id);
     if (proj?.status === 'brief') {
-      setScreen({ kind: 'wizard', step: 1, title, projectId: id });
+      navigate(`/projects/${enc}/brief`);
     } else if (proj?.status === 'script') {
-      setScreen({ kind: 'wizard', step: 2, title, projectId: id });
+      navigate(`/projects/${enc}/script`);
     } else if (proj?.status === 'scenes') {
-      setScreen({ kind: 'wizard', step: 3, title, projectId: id });
+      navigate(`/projects/${enc}/scenes`);
     } else {
-      setScreen({ kind: 'editor', title, projectId: id });
+      navigate(`/projects/${enc}/editor`);
     }
   };
 
-  if (screen.kind === 'brand-form') {
-    return (
-      <BrandFormView
-        initialBrand={screen.brand}
-        onClose={() =>
-          setScreen(
-            screen.returnTo === 'wizard'
-              ? { kind: 'wizard', step: 1, title: 'Nuevo proyecto' }
-              : { kind: 'tab', tab: 'brands' },
-          )
-        }
-        onSaved={(saved) =>
-          setScreen(
-            screen.returnTo === 'wizard'
-              ? { kind: 'wizard', step: 1, title: 'Nuevo proyecto', initialBrandId: saved.id }
-              : { kind: 'brand-detail', brandId: saved.id },
-          )
-        }
-      />
-    );
-  }
-
-  if (screen.kind === 'brand-detail') {
-    const liveBrand: BrandSummary | undefined = state.brands.find((b) => b.id === screen.brandId);
-    if (!liveBrand) {
-      return (
-        <BrandsView
-          onAddBrand={() => setScreen({ kind: 'brand-form', returnTo: 'brands' })}
-          onOpenBrand={(b) => setScreen({ kind: 'brand-detail', brandId: b.id })}
-          onEditBrand={(b) => setScreen({ kind: 'brand-form', brand: b, returnTo: 'brands' })}
-        />
-      );
-    }
-    return (
-      <BrandDetailView
-        brand={liveBrand}
-        onBack={() => setScreen({ kind: 'tab', tab: 'brands' })}
-        onEdit={() => setScreen({ kind: 'brand-form', brand: liveBrand, returnTo: 'brands' })}
-        onNewProjectWithBrand={(brandId) => openNewProjectWizard(brandId)}
-        onOpenProject={(id) => void handleOpenExistingProject(id)}
-      />
-    );
-  }
-
-  if (screen.kind === 'wizard') {
-    const projectId = screen.projectId ?? state.activeProjectId ?? undefined;
-    const hasExistingDraft =
-      Boolean(screen.fromEditor) ||
-      state.summary?.status === 'editing' ||
-      state.summary?.status === 'exported';
-
-    const returnToEditor = hasExistingDraft
-      ? () =>
-          setScreen({
-            kind: 'editor',
-            title: state.summary?.title ?? screen.title,
-            projectId,
-          })
-      : undefined;
-
-    const goToStep = (step: 1 | 2 | 3) =>
-      setScreen({
-        kind: 'wizard',
-        step,
-        title: state.summary?.title ?? screen.title,
-        projectId,
-        fromEditor: screen.fromEditor,
-      });
-
-    if (screen.step === 1) {
-      return (
-        <BriefStep
-          initialBrandId={screen.initialBrandId}
-          onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
-          onCreateNewBrand={() => setScreen({ kind: 'brand-form', returnTo: 'wizard' })}
-          onScriptReady={(title) =>
-            setScreen({
-              kind: 'wizard',
-              step: 2,
-              title,
-              projectId: state.activeProjectId ?? projectId,
-            })
-          }
-          onSelectStep={goToStep}
-          onReturnToEditor={returnToEditor}
-        />
-      );
-    }
-    if (screen.step === 2) {
-      return (
-        <ScriptStep
-          projectTitle={screen.title}
-          onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
-          onSelectStep={goToStep}
-          onNextScenes={() => goToStep(3)}
-          onReturnToEditor={returnToEditor}
-        />
-      );
-    }
-    return (
-      <ScenesStep
-        projectTitle={screen.title}
-        onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
-        onSelectStep={goToStep}
-        onReturnToEditor={returnToEditor}
-        onBuildDraft={() =>
-          setScreen({
-            kind: 'editor',
-            title: state.summary?.title ?? screen.title,
-            projectId: state.activeProjectId ?? projectId,
-          })
-        }
-      />
-    );
-  }
-
-  if (screen.kind === 'editor') {
-    const projectId = screen.projectId ?? state.activeProjectId ?? undefined;
-    return (
-      <EditorView
-        projectTitle={screen.title}
-        onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
-        onOpenLibrary={() => setScreen({ kind: 'tab', tab: 'library' })}
-        onNavigateWizardStep={(step) =>
-          setScreen({
-            kind: 'wizard',
-            step,
-            title: state.summary?.title ?? screen.title,
-            projectId,
-            fromEditor: true,
-          })
-        }
-      />
-    );
-  }
-
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      {screen.tab === 'projects' ? (
-        <ProjectsHome
-          onNewProject={() => setNewProjectSheetOpen(true)}
-          onOpenProject={(id) => void handleOpenExistingProject(id)}
-        />
-      ) : screen.tab === 'ideas' ? (
-        <IdeasView
-          onProjectCreatedFromIdea={(projectId, title, startStep) =>
-            setScreen({ kind: 'wizard', step: startStep, title, projectId })
-          }
-        />
-      ) : screen.tab === 'record' ? (
-        <RecordView />
-      ) : screen.tab === 'library' ? (
-        <LibraryView />
-      ) : (
-        <BrandsView
-          onAddBrand={() => setScreen({ kind: 'brand-form', returnTo: 'brands' })}
-          onOpenBrand={(b) => setScreen({ kind: 'brand-detail', brandId: b.id })}
-          onEditBrand={(b) => setScreen({ kind: 'brand-form', brand: b, returnTo: 'brands' })}
-        />
-      )}
+    <Suspense fallback={<RouteFallback />}>
+      <Routes>
+        <Route element={<RootTabsLayout onOpenNewProject={() => setNewProjectSheetOpen(true)} />}>
+          <Route
+            path="/projects"
+            element={
+              <ProjectsHome
+                onNewProject={() => setNewProjectSheetOpen(true)}
+                onOpenProject={(id) => void handleOpenExistingProject(id)}
+              />
+            }
+          />
+          <Route
+            path="/ideas"
+            element={
+              <IdeasView
+                onProjectCreatedFromIdea={(projectId, _title, startStep) =>
+                  navigate(
+                    `/projects/${encodeURIComponent(projectId)}/${STEP_TO_PATH[startStep]}`,
+                  )
+                }
+              />
+            }
+          />
+          <Route path="/record" element={<RecordView />} />
+          <Route path="/library" element={<LibraryView />} />
+          <Route
+            path="/brands"
+            element={
+              <BrandsView
+                onAddBrand={() => navigate('/brands/new')}
+                onOpenBrand={(b) => navigate(`/brands/${encodeURIComponent(b.id)}`)}
+                onEditBrand={(b) => navigate(`/brands/${encodeURIComponent(b.id)}/edit`)}
+              />
+            }
+          />
+        </Route>
 
-      {/* 3-Way Nuevo Proyecto Sheet (Pages 49, 50, 52 exact) */}
+        <Route path="/brands/new" element={<BrandFormRoute />} />
+        <Route
+          path="/brands/:brandId"
+          element={<BrandDetailRoute onOpenProject={(id) => void handleOpenExistingProject(id)} />}
+        />
+        <Route path="/brands/:brandId/edit" element={<BrandFormRoute />} />
+
+        <Route path="/projects/new" element={<NewProjectRoute />} />
+        <Route path="/projects/:projectId/brief" element={<ProjectWizardRoute step={1} />} />
+        <Route path="/projects/:projectId/script" element={<ProjectWizardRoute step={2} />} />
+        <Route path="/projects/:projectId/scenes" element={<ProjectWizardRoute step={3} />} />
+        <Route path="/projects/:projectId/editor" element={<ProjectEditorRoute />} />
+
+        <Route path="/" element={<Navigate to="/projects" replace />} />
+        <Route path="*" element={<Navigate to="/projects" replace />} />
+      </Routes>
+
+      {/* 3-Way Nuevo Proyecto Sheet */}
       <NewProjectSheet
         open={newProjectSheetOpen}
         onOpenChange={setNewProjectSheetOpen}
         ideas={state.ideas}
         brands={state.brands}
-        onStartFromScratch={() => openNewProjectWizard()}
+        onStartFromScratch={() => navigate('/projects/new')}
         onUseBriefIdea={async (idea) => {
           const res = await convertIdeaToProject(idea.id);
-          setScreen({ kind: 'wizard', step: 1, title: res.title, projectId: res.projectId });
+          navigate(`/projects/${encodeURIComponent(res.projectId)}/brief`);
         }}
         onUseScriptIdea={async (idea) => {
           const res = await convertIdeaToProject(idea.id);
-          setScreen({ kind: 'wizard', step: 2, title: res.title, projectId: res.projectId });
+          navigate(`/projects/${encodeURIComponent(res.projectId)}/script`);
         }}
       />
-
-      <BottomTabBar active={screen.tab} onSelect={handleRootTab} />
-    </div>
+    </Suspense>
   );
 }

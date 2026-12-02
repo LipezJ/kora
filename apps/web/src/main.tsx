@@ -1,6 +1,7 @@
 import { IconContext } from '@phosphor-icons/react';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { BrowserRouter } from 'react-router-dom';
 import { initKoraTheme } from '@/components/layout/kora-settings-button';
 import { KoraToaster } from '@/components/ui/toaster';
 import { App } from './App';
@@ -16,12 +17,14 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <StrictMode>
-    <IconContext.Provider value={{ weight: 'bold' }}>
-      <KoraToaster>
-        <StudioProvider>
-          <App />
-        </StudioProvider>
-      </KoraToaster>
-    </IconContext.Provider>
+    <BrowserRouter>
+      <IconContext.Provider value={{ weight: 'bold' }}>
+        <KoraToaster>
+          <StudioProvider>
+            <App />
+          </StudioProvider>
+        </KoraToaster>
+      </IconContext.Provider>
+    </BrowserRouter>
   </StrictMode>,
 );

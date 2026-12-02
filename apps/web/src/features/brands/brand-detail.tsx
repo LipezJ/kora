@@ -1,14 +1,18 @@
-import type { BrandSummary } from '@kora/shared';
+import type { BrandSummary, ProjectAttachment } from '@kora/shared';
 import {
   CaretLeft as ChevronLeft,
   Check,
   Copy,
   FileText,
   LinkSimple as Link2,
+  PencilSimple,
   Plus,
+  PlusSquare,
+  Trash,
 } from '@phosphor-icons/react';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { ClipPreviewOverlay } from '@/components/ui/clip-preview-overlay';
 import { toast } from '@/components/ui/toaster';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
@@ -41,9 +45,10 @@ export function BrandDetailView({
   onNewProjectWithBrand,
   onOpenProject,
 }: BrandDetailViewProps) {
-  const { api, state, uploadBrandAsset } = useStudio();
+  const { api, state, uploadBrandAsset, deleteBrandAsset } = useStudio();
   const [clipsScreen, setClipsScreen] = useState(false);
   const [clipFilter, setClipFilter] = useState<'all' | 'video' | 'image' | 'docs'>('all');
+  const [previewAsset, setPreviewAsset] = useState<ProjectAttachment | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const brandProjects = state.projects.filter(
@@ -154,9 +159,15 @@ export function BrandDetailView({
               const thumb = mediaBasename(item.thumbnailPath);
               const thumbUrl = thumb ? api.getBrandAssetUrl(thumb) : null;
               return (
-                <div
+                <button
                   key={item.id}
-                  className="relative flex aspect-[9/14] flex-col items-center justify-center overflow-hidden rounded-2xl border border-border bg-card p-3 text-center"
+                  type="button"
+                  onClick={() => {
+                    if (item.kind === 'video' || item.kind === 'image') {
+                      setPreviewAsset(item);
+                    }
+                  }}
+                  className="relative flex aspect-[9/14] flex-col items-center justify-center overflow-hidden rounded-2xl border border-border bg-card p-3 text-center transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
                 >
                   {thumbUrl ? (
                     <img
@@ -186,11 +197,63 @@ export function BrandDetailView({
                       Foto
                     </span>
                   ) : null}
-                </div>
+                </button>
               );
             })}
           </div>
         </main>
+
+        {/* Single-Tap Clip Preview Overlay (Page 40 exact) */}
+        <ClipPreviewOverlay
+          open={previewAsset !== null}
+          mode="viewer"
+          mediaKind={previewAsset?.kind === 'image' ? 'image' : 'video'}
+          src={
+            previewAsset && mediaBasename(previewAsset.filePath)
+              ? api.getBrandAssetUrl(mediaBasename(previewAsset.filePath)!)
+              : null
+          }
+          poster={
+            previewAsset && mediaBasename(previewAsset.thumbnailPath)
+              ? api.getBrandAssetUrl(mediaBasename(previewAsset.thumbnailPath)!)
+              : null
+          }
+          badge={
+            previewAsset
+              ? `${brand.name} · ${previewAsset.kind === 'image' ? 'Foto' : 'Video'}`
+              : ''
+          }
+          durationSec={previewAsset?.durationSec}
+          onClose={() => setPreviewAsset(null)}
+          actions={
+            previewAsset
+              ? [
+                  {
+                    id: 'use',
+                    label: 'Usar en proyecto',
+                    icon: <PlusSquare className="size-4.5" />,
+                    onSelect: () => onNewProjectWithBrand(brand.id),
+                  },
+                  {
+                    id: 'rename',
+                    label: 'Renombrar',
+                    icon: <PencilSimple className="size-4.5" />,
+                    onSelect: () => onEdit(),
+                  },
+                  {
+                    id: 'delete',
+                    label: 'Eliminar',
+                    icon: <Trash className="size-4.5" />,
+                    destructive: true,
+                    onSelect: () => {
+                      void deleteBrandAsset(brand.id, previewAsset.id);
+                      toast.info('Clip eliminado');
+                    },
+                  },
+                ]
+              : []
+          }
+        />
       </div>
     );
   }

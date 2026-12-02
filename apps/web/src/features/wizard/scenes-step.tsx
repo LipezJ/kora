@@ -1,17 +1,20 @@
-import type { BrandSummary, Scene } from '@kora/shared';
+import type { BrandSummary, Scene, SceneTake } from '@kora/shared';
 import {
   CaretLeft,
   CaretRight,
+  Check,
   CircleNotch as Loader2,
   Image as ImageIcon,
   Sparkle as Sparkles,
   Tag,
+  Trash,
   VideoCamera,
 } from '@phosphor-icons/react';
 import { FileInput, FileInputTrigger } from '@ui-sdk/react/file-input';
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { WizardHeader, type WizardStage } from '@/components/layout/wizard-header';
+import { ClipPreviewOverlay } from '@/components/ui/clip-preview-overlay';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { toast } from '@/components/ui/toaster';
 import { cn } from '@/lib/utils';
@@ -44,12 +47,52 @@ export function ScenesStep({
   onSelectStep,
   onBuildDraft,
 }: ScenesStepProps) {
-  const { state, api, uploadTake, selectTake, buildDraft } = useStudio();
+  const { state, api, uploadTake, selectTake, deleteTake, buildDraft } = useStudio();
   const [activeIndex, setActiveIndex] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [building, setBuilding] = useState(false);
   const [recorderOpen, setRecorderOpen] = useState(false);
   const [brandClipsOpen, setBrandClipsOpen] = useState(false);
+  const [peekTake, setPeekTake] = useState<{ take: SceneTake; index: number } | null>(null);
+
+  const holdTimerRef = useRef<number | null>(null);
+  const holdStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressFiredRef = useRef(false);
+
+  const clearTakeHold = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    holdStartRef.current = null;
+  };
+
+  const startTakeHold = (take: SceneTake, index: number, e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    longPressFiredRef.current = false;
+    holdStartRef.current = { x: e.clientX, y: e.clientY };
+    clearTakeHold();
+    holdTimerRef.current = window.setTimeout(() => {
+      longPressFiredRef.current = true;
+      if ('vibrate' in navigator) {
+        try {
+          navigator.vibrate(10);
+        } catch {
+          // ignore
+        }
+      }
+      setPeekTake({ take, index });
+    }, 420);
+  };
+
+  const moveTakeHold = (e: React.PointerEvent) => {
+    if (!holdStartRef.current) return;
+    if (Math.hypot(e.clientX - holdStartRef.current.x, e.clientY - holdStartRef.current.y) > 8) {
+      clearTakeHold();
+    }
+  };
+
+  useEffect(() => () => clearTakeHold(), []);
 
   const scenes = state.scenes;
 
@@ -241,6 +284,10 @@ export function ScenesStep({
                       null
                     }
                     onValueChange={(val) => {
+                      if (longPressFiredRef.current) {
+                        longPressFiredRef.current = false;
+                        return;
+                      }
                       if (val) void selectTake(activeScene.id, val);
                     }}
                     className="flex shrink-0 items-stretch gap-2.5"
@@ -258,8 +305,18 @@ export function ScenesStep({
                           key={take.id}
                           value={take.id}
                           label={`Toma ${idx + 1}`}
+                          onPointerDown={(e) => startTakeHold(take, idx, e)}
+                          onPointerMove={moveTakeHold}
+                          onPointerUp={clearTakeHold}
+                          onPointerCancel={clearTakeHold}
+                          onPointerLeave={clearTakeHold}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            clearTakeHold();
+                            setPeekTake({ take, index: idx });
+                          }}
                           className={cn(
-                            'relative h-[136px] w-[84px] shrink-0 overflow-hidden rounded-2xl bg-card outline-none transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
+                            'relative h-[136px] w-[84px] shrink-0 overflow-hidden rounded-2xl bg-card select-none outline-none transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
                             isSelected
                               ? 'ring-2 ring-foreground ring-offset-2 ring-offset-background'
                               : 'border border-border opacity-75',
@@ -397,6 +454,51 @@ export function ScenesStep({
               })()}
             </div>
           </div>
+
+          {/* Peek Preview Overlay on Long-Press (Page 08 exact) */}
+          <ClipPreviewOverlay
+            open={peekTake !== null}
+            mode="peek"
+            src={
+              peekTake && projectId && mediaBasename(peekTake.take.filePath)
+                ? api.getMediaUrl(projectId, mediaBasename(peekTake.take.filePath)!)
+                : null
+            }
+            poster={
+              peekTake && projectId && mediaBasename(peekTake.take.thumbnailPath)
+                ? api.getMediaUrl(projectId, mediaBasename(peekTake.take.thumbnailPath)!)
+                : null
+            }
+            badge={
+              peekTake
+                ? `Toma ${peekTake.index + 1} · ${formatSec(peekTake.take.durationSec)}`
+                : ''
+            }
+            durationSec={peekTake?.take.durationSec}
+            onClose={() => setPeekTake(null)}
+            actions={
+              peekTake
+                ? [
+                    {
+                      id: 'use',
+                      label: 'Usar esta toma',
+                      icon: <Check className="size-4.5" />,
+                      onSelect: () => void selectTake(activeScene.id, peekTake.take.id),
+                    },
+                    {
+                      id: 'delete',
+                      label: 'Eliminar',
+                      icon: <Trash className="size-4.5" />,
+                      destructive: true,
+                      onSelect: () => {
+                        void deleteTake(activeScene.id, peekTake.take.id);
+                        toast.info('Toma eliminada');
+                      },
+                    },
+                  ]
+                : []
+            }
+          />
 
           {/* Teleprompter Camera Overlay (Page 07 exact) */}
           <TeleprompterRecorder

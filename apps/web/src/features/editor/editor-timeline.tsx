@@ -368,9 +368,9 @@ export function EditorTimeline({
       }
     }
 
-    // 2. If dragged outside its own lane vertically (above or below compatible lanes), create a new lane cleanly
+    // 2. Only create a new lane when dragged deliberately (>28px) outside any compatible existing lane
     const ownRect = laneRowRefs.current.get(clip.trackId)?.getBoundingClientRect();
-    if (ownRect && (clientY < ownRect.top - 10 || clientY > ownRect.bottom + 10)) {
+    if (ownRect && (clientY < ownRect.top - 28 || clientY > ownRect.bottom + 28)) {
       return clip.kind === 'narrative' || clip.kind === 'media'
         ? '__new_overlay__'
         : '__new_track__';

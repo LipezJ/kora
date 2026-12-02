@@ -16,6 +16,8 @@ export interface WizardHeaderProps {
   rightSlot?: React.ReactNode;
   showRefresh?: boolean;
   onRefresh?: () => void;
+  /** When returning from an existing editor draft, hide the 3-step creation tabs and show a clean "Volver al editor" header. */
+  returnToEditor?: () => void;
 }
 
 const STAGE_TABS: Array<{ step: WizardStage; label: string }> = [
@@ -36,7 +38,35 @@ export function WizardHeader({
   rightSlot,
   showRefresh,
   onRefresh,
+  returnToEditor,
 }: WizardHeaderProps) {
+  const sectionLabel = STAGE_TABS.find((t) => t.step === step)?.label ?? title;
+
+  if (returnToEditor) {
+    return (
+      <header className="sticky top-0 z-30 border-b border-border bg-background/92 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
+        <div className="mx-auto flex h-13 w-full max-w-3xl items-center justify-between gap-2 px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={returnToEditor}
+            className="inline-flex h-9 items-center gap-1 rounded-full pr-2.5 pl-1.5 text-[14px] font-semibold text-foreground transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-secondary active:scale-[0.95] cursor-pointer"
+          >
+            <CaretLeft className="size-4.5" weight="bold" />
+            <span>Volver al editor</span>
+          </button>
+
+          <h1 className="truncate text-[15px] font-semibold leading-tight tracking-tight text-foreground">
+            {sectionLabel}
+          </h1>
+
+          <div className="flex h-9 min-w-[72px] items-center justify-end">
+            {rightSlot ?? <span aria-hidden="true" />}
+          </div>
+        </div>
+      </header>
+    );
+  }
+
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-background/92 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
       <div className="mx-auto flex h-13 w-full max-w-3xl items-center justify-between gap-2 px-4 sm:px-6">

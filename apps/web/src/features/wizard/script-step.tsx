@@ -29,6 +29,7 @@ export interface ScriptStepProps {
   onClose: () => void;
   onSelectStep: (step: WizardStage) => void;
   onNextScenes: () => void;
+  onReturnToEditor?: () => void;
 }
 
 export function ScriptStep({
@@ -36,6 +37,7 @@ export function ScriptStep({
   onClose,
   onSelectStep,
   onNextScenes,
+  onReturnToEditor,
 }: ScriptStepProps) {
   const { state, generateScript, adjustScript, undoScript, createScene, updateScene } = useStudio();
   const [adjustPrompt, setAdjustPrompt] = useState('');
@@ -128,6 +130,7 @@ export function ScriptStep({
         leftAction="close"
         onLeftAction={onClose}
         onSelectStep={onSelectStep}
+        returnToEditor={onReturnToEditor}
         completedSteps={{
           1: true,
           2: state.scenes.length > 0,

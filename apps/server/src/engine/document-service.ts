@@ -502,18 +502,31 @@ export class DocumentService {
           }
           case 'trim_clip': {
             for (const track of doc.timeline.tracks) {
-              const clip = track.clips.find((c) => c.id === cmd.clipId);
-              if (clip && (clip.kind === 'narrative' || clip.kind === 'media')) {
+              const idx = track.clips.findIndex((c) => c.id === cmd.clipId);
+              if (idx === -1) continue;
+              const clip = track.clips[idx]!;
+              if (clip.kind === 'narrative' || clip.kind === 'media') {
                 const prevDur = framesToSec(clip.durationFrames, fps);
+                const prevDurationFrames = clip.durationFrames;
                 if (cmd.sourceInSec !== undefined) clip.sourceInSec = cmd.sourceInSec;
                 if (cmd.sourceOutSec !== undefined) clip.sourceOutSec = cmd.sourceOutSec;
                 const nextDur = Math.max(0.2, clip.sourceOutSec - clip.sourceInSec);
                 clip.durationFrames = secToFrames(nextDur, fps);
+                // Magnetic ripple on primaryNarrative so clips always stay snapped back-to-back
+                if (track.role === 'primaryNarrative') {
+                  const frameDelta = clip.durationFrames - prevDurationFrames;
+                  for (let i = idx + 1; i < track.clips.length; i++) {
+                    track.clips[i]!.startFrame = Math.max(
+                      0,
+                      track.clips[i]!.startFrame + frameDelta,
+                    );
+                  }
+                }
                 card = {
                   id: nanoid(6),
                   icon: 'cut',
                   title: 'Clip recortado',
-                  detail: `${prevDur} s → ${nextDur.toFixed(1)} s`,
+                  detail: `${prevDur} s a ${nextDur.toFixed(1)} s`,
                   jumpToSec: framesToSec(clip.startFrame, fps),
                 };
               }
@@ -577,10 +590,107 @@ export class DocumentService {
             break;
           }
           case 'move_clip': {
+            let sourceTrack: (typeof doc.timeline.tracks)[number] | undefined;
+            let sourceIdx = -1;
             for (const track of doc.timeline.tracks) {
-              const clip = track.clips.find((c) => c.id === cmd.clipId);
-              if (clip) {
-                clip.startFrame = secToFrames(cmd.startSec, fps);
+              const idx = track.clips.findIndex((c) => c.id === cmd.clipId);
+              if (idx !== -1) {
+                sourceTrack = track;
+                sourceIdx = idx;
+                break;
+              }
+            }
+            if (!sourceTrack || sourceIdx === -1) break;
+
+            const clip = sourceTrack.clips[sourceIdx]!;
+            const targetStartFrame = Math.max(0, secToFrames(cmd.startSec, fps));
+
+            // Determine destination track (same track, explicit existing track, or create a new track)
+            let destTrack = sourceTrack;
+            if (cmd.trackId === '__new_track__' || cmd.trackId === '__new_overlay__') {
+              const isOverlayConversion =
+                cmd.trackId === '__new_overlay__' || sourceTrack.role === 'primaryNarrative';
+              const newRole = isOverlayConversion ? 'broll' : sourceTrack.role;
+              const newType = isOverlayConversion ? 'visual' : sourceTrack.type;
+              const sameRoleCount = doc.timeline.tracks.filter((t) => t.role === newRole).length;
+              const newTrack: EditorTrack = {
+                id: `trk_${newRole}_${nanoid(4)}`,
+                name: `${sourceTrack.name} ${sameRoleCount + 1}`,
+                role: newRole,
+                type: newType,
+                stackOrder: (sourceTrack.stackOrder ?? 10) + 1,
+                muted: false,
+                hidden: false,
+                locked: false,
+                syncLocked: true,
+                clips: [],
+              };
+              doc.timeline.tracks.push(newTrack);
+              destTrack = newTrack;
+            } else if (cmd.trackId && cmd.trackId !== sourceTrack.id) {
+              const found = doc.timeline.tracks.find((t) => t.id === cmd.trackId);
+              if (found) destTrack = found;
+            }
+
+            // Remove from source track
+            sourceTrack.clips.splice(sourceIdx, 1);
+
+            // If leaving primaryNarrative, ripple remaining primaryNarrative clips tightly
+            if (sourceTrack.role === 'primaryNarrative' && destTrack !== sourceTrack) {
+              let cursor = 0;
+              for (const c of sourceTrack.clips) {
+                c.startFrame = cursor;
+                cursor += c.durationFrames;
+              }
+            }
+
+            // If converting narrative clip to broll overlay
+            let movedClip = clip;
+            if (clip.kind === 'narrative' && destTrack.role !== 'primaryNarrative') {
+              movedClip = {
+                id: clip.id,
+                kind: 'media',
+                assetId: clip.assetId,
+                startFrame: targetStartFrame,
+                durationFrames: clip.durationFrames,
+                sourceInSec: clip.sourceInSec,
+                sourceOutSec: clip.sourceOutSec,
+                enabled: clip.enabled,
+              };
+            }
+
+            if (destTrack.role === 'primaryNarrative') {
+              // Reorder cleanly inside primaryNarrative and snap all clips back-to-back (zero overlap)
+              movedClip.startFrame = targetStartFrame;
+              destTrack.clips.push(movedClip);
+              destTrack.clips.sort((a, b) => a.startFrame - b.startFrame);
+              let cursor = 0;
+              for (const c of destTrack.clips) {
+                c.startFrame = cursor;
+                cursor += c.durationFrames;
+              }
+            } else {
+              // Non-overlapping placement on the destination track
+              const others = [...destTrack.clips].sort((a, b) => a.startFrame - b.startFrame);
+              let candidate = targetStartFrame;
+              const dur = movedClip.durationFrames;
+              for (const other of others) {
+                const otherEnd = other.startFrame + other.durationFrames;
+                if (candidate < otherEnd && candidate + dur > other.startFrame) {
+                  // Push right after the colliding clip
+                  candidate = otherEnd;
+                }
+              }
+              movedClip.startFrame = candidate;
+              destTrack.clips.push(movedClip);
+              destTrack.clips.sort((a, b) => a.startFrame - b.startFrame);
+            }
+
+            // Clean up empty extra tracks (keep at least 1 track per core role)
+            if (sourceTrack !== destTrack && sourceTrack.clips.length === 0) {
+              const sameRole = doc.timeline.tracks.filter((t) => t.role === sourceTrack.role);
+              if (sameRole.length > 1) {
+                doc.timeline.tracks = doc.timeline.tracks.filter((t) => t.id !== sourceTrack.id);
               }
             }
             break;

@@ -21,6 +21,7 @@ export interface BriefStepProps {
   onCreateNewBrand: () => void;
   onScriptReady: (projectTitle: string) => void;
   onSelectStep?: (step: 1 | 2 | 3) => void;
+  onReturnToEditor?: () => void;
 }
 
 export function BriefStep({
@@ -29,6 +30,7 @@ export function BriefStep({
   onCreateNewBrand,
   onScriptReady,
   onSelectStep,
+  onReturnToEditor,
 }: BriefStepProps) {
   const {
     state,
@@ -177,6 +179,7 @@ export function BriefStep({
         leftAction="close"
         onLeftAction={onClose}
         onSelectStep={onSelectStep}
+        returnToEditor={onReturnToEditor}
         completedSteps={{
           1: hasScript,
           2: hasScript,

@@ -29,6 +29,7 @@ export interface ScenesStepProps {
   onClose: () => void;
   onSelectStep: (step: WizardStage) => void;
   onBuildDraft: () => void;
+  onReturnToEditor?: () => void;
 }
 
 export function ScenesStep({
@@ -36,6 +37,7 @@ export function ScenesStep({
   onClose,
   onSelectStep,
   onBuildDraft,
+  onReturnToEditor,
 }: ScenesStepProps) {
   const { state, api, uploadTake, selectTake, deleteTake, buildDraft } = useStudio();
   const [activeIndex, setActiveIndex] = useState(0);
@@ -126,6 +128,7 @@ export function ScenesStep({
         leftAction="close"
         onLeftAction={onClose}
         onSelectStep={onSelectStep}
+        returnToEditor={onReturnToEditor}
         completedSteps={{
           1: true,
           2: scenes.length > 0,
@@ -343,7 +346,46 @@ export function ScenesStep({
                     </button>
 
                     {/* Bottom Navigation / Draft Row */}
-                    {isLastScene ? (
+                    {onReturnToEditor ? (
+                      <div className="flex flex-col gap-2">
+                        {scenes.length > 1 ? (
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <button
+                              type="button"
+                              disabled={activeIndex === 0}
+                              onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
+                              className="inline-flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-border bg-card text-[13px] font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] disabled:opacity-35 cursor-pointer"
+                            >
+                              <CaretLeft className="size-4" />
+                              <span>{activeIndex === 0 ? 'Escena 1' : `Escena ${activeIndex}`}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isLastScene}
+                              onClick={() => setActiveIndex((i) => Math.min(scenes.length - 1, i + 1))}
+                              className="inline-flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-border bg-card text-[13px] font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] disabled:opacity-35 cursor-pointer"
+                            >
+                              <span>{isLastScene ? `Escena ${scenes.length}` : `Escena ${activeIndex + 2}`}</span>
+                              <CaretRight className="size-4" />
+                            </button>
+                          </div>
+                        ) : null}
+
+                        <button
+                          type="button"
+                          disabled={building || uploading}
+                          onClick={() => void handleBuild()}
+                          className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface text-[14.5px] font-semibold text-ai transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                        >
+                          {building ? (
+                            <Loader2 className="size-4 animate-spin text-ai" />
+                          ) : (
+                            <Sparkles className="size-4 text-ai" weight="fill" />
+                          )}
+                          <span>{building ? 'Regenerando borrador...' : 'Regenerar borrador'}</span>
+                        </button>
+                      </div>
+                    ) : isLastScene ? (
                       <div className="flex items-center gap-2.5">
                         {scenes.length > 1 ? (
                           <button
@@ -360,14 +402,14 @@ export function ScenesStep({
                           type="button"
                           disabled={building || uploading}
                           onClick={() => void handleBuild()}
-                          className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface text-[14.5px] font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                          className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface text-[14.5px] font-semibold text-ai transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
                         >
                           {building ? (
                             <Loader2 className="size-4 animate-spin text-ai" />
                           ) : (
                             <Sparkles className="size-4 text-ai" weight="fill" />
                           )}
-                          <span>{building ? 'Armando borrador…' : 'Generar borrador'}</span>
+                          <span>{building ? 'Armando borrador...' : 'Generar borrador'}</span>
                         </button>
                       </div>
                     ) : (

@@ -17,21 +17,98 @@ import { useStudio } from '@/store/studio-context';
 
 type Screen =
   | { kind: 'tab'; tab: RootTab }
-  | { kind: 'wizard'; step: 1 | 2 | 3; title: string; initialBrandId?: string }
+  | {
+      kind: 'wizard';
+      step: 1 | 2 | 3;
+      title: string;
+      projectId?: string;
+      initialBrandId?: string;
+      fromEditor?: boolean;
+    }
   | { kind: 'brand-form'; brand?: Brand; returnTo?: 'brands' | 'wizard' }
   | { kind: 'brand-detail'; brandId: string }
-  | { kind: 'editor'; title: string };
+  | { kind: 'editor'; title: string; projectId?: string };
+
+const STEP_TO_SLUG: Record<1 | 2 | 3, string> = { 1: 'brief', 2: 'script', 3: 'scenes' };
+const SLUG_TO_STEP: Record<string, 1 | 2 | 3> = { brief: 1, script: 2, scenes: 3 };
+const ROOT_TABS = new Set<RootTab>(['projects', 'ideas', 'record', 'library', 'brands']);
+
+function parseInitialScreenFromHash(): Screen {
+  const raw = window.location.hash.replace(/^#\/?/, '');
+  const parts = raw.split('/').filter(Boolean);
+
+  if (parts[0] === 'project' && parts[1]) {
+    const projectId = decodeURIComponent(parts[1]);
+    const section = parts[2] ?? 'editor';
+    if (section === 'editor') {
+      return { kind: 'editor', title: 'Proyecto', projectId };
+    }
+    const step = SLUG_TO_STEP[section];
+    if (step) {
+      return { kind: 'wizard', step, title: 'Proyecto', projectId };
+    }
+  }
+
+  if (parts[0] === 'brand' && parts[1]) {
+    return { kind: 'brand-detail', brandId: decodeURIComponent(parts[1]) };
+  }
+
+  if (parts[0] && ROOT_TABS.has(parts[0] as RootTab)) {
+    return { kind: 'tab', tab: parts[0] as RootTab };
+  }
+
+  return { kind: 'tab', tab: 'projects' };
+}
+
+function screenToHash(screen: Screen, activeProjectId: string | null): string {
+  if (screen.kind === 'tab') {
+    return `#/${screen.tab}`;
+  }
+  if (screen.kind === 'brand-detail') {
+    return `#/brand/${encodeURIComponent(screen.brandId)}`;
+  }
+  if (screen.kind === 'editor') {
+    const pid = screen.projectId ?? activeProjectId;
+    return pid ? `#/project/${encodeURIComponent(pid)}/editor` : '#/projects';
+  }
+  if (screen.kind === 'wizard') {
+    const pid = screen.projectId ?? activeProjectId;
+    return pid
+      ? `#/project/${encodeURIComponent(pid)}/${STEP_TO_SLUG[screen.step]}`
+      : `#/new/${STEP_TO_SLUG[screen.step]}`;
+  }
+  return '#/brands';
+}
 
 export function App() {
   const { state, openProject, closeProject, refreshIdeas, refreshBrands, convertIdeaToProject } =
     useStudio();
-  const [screen, setScreen] = useState<Screen>({ kind: 'tab', tab: 'projects' });
+  const [screen, setScreen] = useState<Screen>(() => parseInitialScreenFromHash());
   const [newProjectSheetOpen, setNewProjectSheetOpen] = useState(false);
 
   useEffect(() => {
     void refreshIdeas();
     void refreshBrands();
   }, [refreshIdeas, refreshBrands]);
+
+  // Restore active project on reload when landing directly on #/project/:id/...
+  useEffect(() => {
+    const targetProjectId =
+      screen.kind === 'editor' || screen.kind === 'wizard' ? screen.projectId : undefined;
+    if (targetProjectId && state.activeProjectId !== targetProjectId) {
+      void openProject(targetProjectId).catch(() => {
+        setScreen({ kind: 'tab', tab: 'projects' });
+      });
+    }
+  }, [screen, state.activeProjectId, openProject]);
+
+  // Sync current screen to URL hash so reloads keep exact screen and project
+  useEffect(() => {
+    const nextHash = screenToHash(screen, state.activeProjectId);
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, '', nextHash);
+    }
+  }, [screen, state.activeProjectId]);
 
   const openNewProjectWizard = (brandId?: string) => {
     closeProject();
@@ -47,13 +124,13 @@ export function App() {
     await openProject(id);
     const title = proj?.title ?? 'Proyecto';
     if (proj?.status === 'brief') {
-      setScreen({ kind: 'wizard', step: 1, title });
+      setScreen({ kind: 'wizard', step: 1, title, projectId: id });
     } else if (proj?.status === 'script') {
-      setScreen({ kind: 'wizard', step: 2, title });
+      setScreen({ kind: 'wizard', step: 2, title, projectId: id });
     } else if (proj?.status === 'scenes') {
-      setScreen({ kind: 'wizard', step: 3, title });
+      setScreen({ kind: 'wizard', step: 3, title, projectId: id });
     } else {
-      setScreen({ kind: 'editor', title });
+      setScreen({ kind: 'editor', title, projectId: id });
     }
   };
 
@@ -102,8 +179,29 @@ export function App() {
   }
 
   if (screen.kind === 'wizard') {
+    const projectId = screen.projectId ?? state.activeProjectId ?? undefined;
+    const hasExistingDraft =
+      Boolean(screen.fromEditor) ||
+      state.summary?.status === 'editing' ||
+      state.summary?.status === 'exported';
+
+    const returnToEditor = hasExistingDraft
+      ? () =>
+          setScreen({
+            kind: 'editor',
+            title: state.summary?.title ?? screen.title,
+            projectId,
+          })
+      : undefined;
+
     const goToStep = (step: 1 | 2 | 3) =>
-      setScreen({ kind: 'wizard', step, title: state.summary?.title ?? screen.title });
+      setScreen({
+        kind: 'wizard',
+        step,
+        title: state.summary?.title ?? screen.title,
+        projectId,
+        fromEditor: screen.fromEditor,
+      });
 
     if (screen.step === 1) {
       return (
@@ -111,8 +209,16 @@ export function App() {
           initialBrandId={screen.initialBrandId}
           onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
           onCreateNewBrand={() => setScreen({ kind: 'brand-form', returnTo: 'wizard' })}
-          onScriptReady={(title) => setScreen({ kind: 'wizard', step: 2, title })}
+          onScriptReady={(title) =>
+            setScreen({
+              kind: 'wizard',
+              step: 2,
+              title,
+              projectId: state.activeProjectId ?? projectId,
+            })
+          }
           onSelectStep={goToStep}
+          onReturnToEditor={returnToEditor}
         />
       );
     }
@@ -123,6 +229,7 @@ export function App() {
           onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
           onSelectStep={goToStep}
           onNextScenes={() => goToStep(3)}
+          onReturnToEditor={returnToEditor}
         />
       );
     }
@@ -131,21 +238,33 @@ export function App() {
         projectTitle={screen.title}
         onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
         onSelectStep={goToStep}
+        onReturnToEditor={returnToEditor}
         onBuildDraft={() =>
-          setScreen({ kind: 'editor', title: state.summary?.title ?? screen.title })
+          setScreen({
+            kind: 'editor',
+            title: state.summary?.title ?? screen.title,
+            projectId: state.activeProjectId ?? projectId,
+          })
         }
       />
     );
   }
 
   if (screen.kind === 'editor') {
+    const projectId = screen.projectId ?? state.activeProjectId ?? undefined;
     return (
       <EditorView
         projectTitle={screen.title}
         onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
         onOpenLibrary={() => setScreen({ kind: 'tab', tab: 'library' })}
         onNavigateWizardStep={(step) =>
-          setScreen({ kind: 'wizard', step, title: state.summary?.title ?? screen.title })
+          setScreen({
+            kind: 'wizard',
+            step,
+            title: state.summary?.title ?? screen.title,
+            projectId,
+            fromEditor: true,
+          })
         }
       />
     );
@@ -160,8 +279,8 @@ export function App() {
         />
       ) : screen.tab === 'ideas' ? (
         <IdeasView
-          onProjectCreatedFromIdea={(_projectId, title, startStep) =>
-            setScreen({ kind: 'wizard', step: startStep, title })
+          onProjectCreatedFromIdea={(projectId, title, startStep) =>
+            setScreen({ kind: 'wizard', step: startStep, title, projectId })
           }
         />
       ) : screen.tab === 'record' ? (
@@ -185,11 +304,11 @@ export function App() {
         onStartFromScratch={() => openNewProjectWizard()}
         onUseBriefIdea={async (idea) => {
           const res = await convertIdeaToProject(idea.id);
-          setScreen({ kind: 'wizard', step: 1, title: res.title });
+          setScreen({ kind: 'wizard', step: 1, title: res.title, projectId: res.projectId });
         }}
         onUseScriptIdea={async (idea) => {
           const res = await convertIdeaToProject(idea.id);
-          setScreen({ kind: 'wizard', step: 2, title: res.title });
+          setScreen({ kind: 'wizard', step: 2, title: res.title, projectId: res.projectId });
         }}
       />
 

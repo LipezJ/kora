@@ -97,11 +97,23 @@ export interface ParsedTrackMeta {
   muted: boolean;
 }
 
+export type ParsedTrackLaneRole = 'graphics' | 'captions' | 'broll' | 'audio' | 'narrative';
+
+export interface ParsedTrackLane {
+  id: string;
+  name: string;
+  role: ParsedTrackLaneRole;
+  hidden: boolean;
+  muted: boolean;
+  clipIds: string[];
+}
+
 export interface ParsedTimeline {
   fps: number;
   totalDurationSec: number;
   captionStyleId: string;
   assets: Record<string, ParsedAsset>;
+  tracks: ParsedTrackLane[];
   narrativeClips: ParsedVideoClip[];
   mediaOverlayClips: ParsedMediaOverlayClip[];
   graphicClips: ParsedGraphicClip[];
@@ -154,6 +166,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
     totalDurationSec: 0,
     captionStyleId: 'classic',
     assets: {},
+    tracks: [],
     narrativeClips: [],
     mediaOverlayClips: [],
     graphicClips: [],
@@ -202,6 +215,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
   const graphicClips: ParsedGraphicClip[] = [];
   const captionClips: ParsedCaptionClip[] = [];
   const audioClips: ParsedAudioClip[] = [];
+  const tracks: ParsedTrackLane[] = [];
   const trackIds: ParsedTimeline['trackIds'] = {};
   const trackMeta: ParsedTimeline['trackMeta'] = {};
 
@@ -212,29 +226,37 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
     const track = asRecord(rawTrack);
     if (!track) continue;
     const trackId = String(track.id ?? '');
+    const trackName = String(track.name ?? trackId);
     const role = String(track.role ?? '');
     const trackType = String(track.type ?? '');
     const trackHidden = track.hidden === true || track.visible === false;
     const trackMuted = track.muted === true;
     const metaEntry: ParsedTrackMeta = { id: trackId, hidden: trackHidden, muted: trackMuted };
 
+    let laneRole: ParsedTrackLaneRole | null = null;
     if (role === 'primaryNarrative') {
       trackIds.narrative = trackId;
       trackMeta.narrative = metaEntry;
+      laneRole = 'narrative';
     } else if (role === 'broll') {
       trackIds.broll = trackId;
       trackMeta.broll = metaEntry;
+      laneRole = 'broll';
     } else if (role === 'graphics') {
       trackIds.graphics = trackId;
       trackMeta.graphics = metaEntry;
+      laneRole = 'graphics';
     } else if (role === 'managedCaptions') {
       trackIds.captions = trackId;
       trackMeta.captions = metaEntry;
+      laneRole = 'captions';
     } else if (role === 'audio' || role === 'music' || trackType === 'audio') {
       trackIds.audio = trackId;
       trackMeta.audio = metaEntry;
+      laneRole = 'audio';
     }
 
+    const laneClipIds: string[] = [];
     const clips = Array.isArray(track.clips) ? track.clips : [];
     for (const rawClip of clips) {
       const clip = asRecord(rawClip);
@@ -249,6 +271,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
 
       const kind = String(clip.kind ?? '');
       const id = String(clip.id ?? `${trackId}_${startFrame}`);
+      laneClipIds.push(id);
 
       if (kind === 'narrative' && !trackHidden) {
         const props = asRecord(clip.properties);
@@ -366,6 +389,17 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
         });
       }
     }
+
+    if (laneRole) {
+      tracks.push({
+        id: trackId,
+        name: trackName,
+        role: laneRole,
+        hidden: trackHidden,
+        muted: trackMuted,
+        clipIds: laneClipIds,
+      });
+    }
   }
 
   const rawTransitions = Array.isArray(timeline?.transitions) ? timeline.transitions : [];
@@ -388,11 +422,21 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
   captionClips.sort((a, b) => a.startSec - b.startSec);
   audioClips.sort((a, b) => a.startSec - b.startSec);
 
+  const roleOrder: Record<ParsedTrackLaneRole, number> = {
+    graphics: 0,
+    captions: 1,
+    broll: 2,
+    audio: 3,
+    narrative: 4,
+  };
+  tracks.sort((a, b) => roleOrder[a.role] - roleOrder[b.role]);
+
   return {
     fps,
     totalDurationSec: Number(maxEndSec.toFixed(2)),
     captionStyleId,
     assets,
+    tracks,
     narrativeClips,
     mediaOverlayClips,
     graphicClips,

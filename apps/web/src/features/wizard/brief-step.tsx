@@ -1,4 +1,10 @@
-import type { AttachmentRole, BrandSummary, ProjectAttachment, ProjectKind } from '@kora/shared';
+import type {
+  AttachmentRole,
+  BrandSummary,
+  Idea,
+  ProjectAttachment,
+  ProjectKind,
+} from '@kora/shared';
 import {
   Check,
   CircleNotch as Loader2,
@@ -16,6 +22,7 @@ import { WizardHeader } from '@/components/layout/wizard-header';
 import { Button } from '@/components/ui/button';
 import { Drawer, DrawerActionHeader, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { toast } from '@/components/ui/toaster';
+import { PickReferenceSetDrawer, PickScriptDrawer } from '@/features/ideas/idea-pickers';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 
@@ -55,6 +62,7 @@ export function BriefStep({
     state,
     api,
     refreshBrands,
+    refreshIdeas,
     createProject,
     openProject,
     updateBrief,
@@ -62,6 +70,7 @@ export function BriefStep({
     addLinkAttachment,
     deleteAttachment,
     generateScript,
+    applyIdeaToProject,
   } = useStudio();
 
   const [selectedBrandId, setSelectedBrandId] = useState<string | null>(
@@ -75,6 +84,8 @@ export function BriefStep({
   const [brandDrawerOpen, setBrandDrawerOpen] = useState(false);
   const [durationDrawerOpen, setDurationDrawerOpen] = useState(false);
   const [attachDrawerOpen, setAttachDrawerOpen] = useState(false);
+  const [pickScriptOpen, setPickScriptOpen] = useState(false);
+  const [pickRefSetOpen, setPickRefSetOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkLabel, setLinkLabel] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -84,7 +95,8 @@ export function BriefStep({
 
   useEffect(() => {
     void refreshBrands();
-  }, [refreshBrands]);
+    void refreshIdeas();
+  }, [refreshBrands, refreshIdeas]);
 
   useEffect(() => {
     if (state.brief) {
@@ -509,23 +521,86 @@ export function BriefStep({
           </div>
         </section>
 
-        {/* Primary CTA */}
+        {/* Primary CTA (Page 01 single CTA, or Page 51 dual CTA: Usar guión + ✦ Generar guión) */}
         <div className="mt-auto pt-2">
-          <Button size="cta" disabled={!canContinue} onClick={() => void handleGenerate()}>
-            {generating ? (
-              <>
-                <Loader2 className="size-4 animate-spin" />
-                Generando guión...
-              </>
-            ) : (
-              <>
-                <Sparkles className="size-4" />
-                Generar guión
-              </>
-            )}
-          </Button>
+          {state.ideas.some((i) => i.kind === 'script') ? (
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={generating}
+                onClick={() => setPickScriptOpen(true)}
+                className="inline-flex h-[52px] items-center justify-center rounded-2xl border border-border bg-card text-[15px] font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-45 cursor-pointer"
+              >
+                Usar guión
+              </button>
+              <button
+                type="button"
+                disabled={!canContinue}
+                onClick={() => void handleGenerate()}
+                className="inline-flex h-[52px] items-center justify-center gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface text-[15px] font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-45 cursor-pointer"
+              >
+                {generating ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin text-ai" />
+                    Generando…
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="size-4 text-ai" weight="fill" />
+                    Generar guión
+                  </>
+                )}
+              </button>
+            </div>
+          ) : (
+            <Button size="cta" disabled={!canContinue} onClick={() => void handleGenerate()}>
+              {generating ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  Generando guión...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="size-4" />
+                  Generar guión
+                </>
+              )}
+            </Button>
+          )}
         </div>
       </main>
+
+      <PickScriptDrawer
+        open={pickScriptOpen}
+        onOpenChange={setPickScriptOpen}
+        scripts={state.ideas.filter((i) => i.kind === 'script')}
+        brands={state.brands}
+        onPickScript={async (script: Idea) => {
+          const projectId = await ensureProjectId();
+          await updateBrief(
+            {
+              text: text.trim(),
+              targetDurationSec: durationSec,
+              kind: inferredKind,
+              formatTags: selectedTags,
+            },
+            projectId,
+          );
+          await applyIdeaToProject(script.id, projectId);
+          onScriptReady(state.summary?.title ?? script.title);
+        }}
+      />
+
+      <PickReferenceSetDrawer
+        open={pickRefSetOpen}
+        onOpenChange={setPickRefSetOpen}
+        referenceSets={state.ideas.filter((i) => i.kind === 'reference')}
+        onPickReferenceSet={async (refSet: Idea) => {
+          const projectId = await ensureProjectId();
+          await applyIdeaToProject(refSet.id, projectId);
+          toast.success(`Conjunto "${refSet.title}" añadido`);
+        }}
+      />
 
       {/* Drawer: Elegir Marca */}
       <Drawer open={brandDrawerOpen} onOpenChange={setBrandDrawerOpen}>
@@ -700,6 +775,19 @@ export function BriefStep({
             <Upload className="size-4" />
             Subir video, imagen o PDF
           </Button>
+
+          {state.ideas.some((i) => i.kind === 'reference') ? (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setAttachDrawerOpen(false);
+                setPickRefSetOpen(true);
+              }}
+            >
+              <Link2 className="size-4" />
+              Traer conjunto de Ideas
+            </Button>
+          ) : null}
 
           <form onSubmit={(e) => void handleAddLink(e)} className="flex flex-col gap-2.5">
             <span className="text-xs font-medium text-muted-foreground">

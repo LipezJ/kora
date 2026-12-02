@@ -1,10 +1,11 @@
 import type { Brand, BrandSummary } from '@kora/shared';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BottomTabBar, type RootTab } from '@/components/layout/bottom-tab-bar';
 import { BrandDetailView } from '@/features/brands/brand-detail';
 import { BrandFormView } from '@/features/brands/brand-form';
 import { BrandsView } from '@/features/brands/brands-view';
 import { EditorView } from '@/features/editor/editor-view';
+import { NewProjectSheet } from '@/features/ideas/idea-pickers';
 import { IdeasView } from '@/features/ideas/ideas-view';
 import { LibraryView } from '@/features/library/library-view';
 import { ProjectsHome } from '@/features/projects/projects-home';
@@ -22,8 +23,15 @@ type Screen =
   | { kind: 'editor'; title: string };
 
 export function App() {
-  const { state, openProject, closeProject } = useStudio();
+  const { state, openProject, closeProject, refreshIdeas, refreshBrands, convertIdeaToProject } =
+    useStudio();
   const [screen, setScreen] = useState<Screen>({ kind: 'tab', tab: 'projects' });
+  const [newProjectSheetOpen, setNewProjectSheetOpen] = useState(false);
+
+  useEffect(() => {
+    void refreshIdeas();
+    void refreshBrands();
+  }, [refreshIdeas, refreshBrands]);
 
   const openNewProjectWizard = (brandId?: string) => {
     closeProject();
@@ -147,11 +155,15 @@ export function App() {
     <div className="min-h-dvh bg-background text-foreground">
       {screen.tab === 'projects' ? (
         <ProjectsHome
-          onNewProject={() => openNewProjectWizard()}
+          onNewProject={() => setNewProjectSheetOpen(true)}
           onOpenProject={(id) => void handleOpenExistingProject(id)}
         />
       ) : screen.tab === 'ideas' ? (
-        <IdeasView onNewProject={() => openNewProjectWizard()} />
+        <IdeasView
+          onProjectCreatedFromIdea={(_projectId, title, startStep) =>
+            setScreen({ kind: 'wizard', step: startStep, title })
+          }
+        />
       ) : screen.tab === 'record' ? (
         <RecordView />
       ) : screen.tab === 'library' ? (
@@ -163,6 +175,23 @@ export function App() {
           onEditBrand={(b) => setScreen({ kind: 'brand-form', brand: b, returnTo: 'brands' })}
         />
       )}
+
+      {/* 3-Way Nuevo Proyecto Sheet (Pages 49, 50, 52 exact) */}
+      <NewProjectSheet
+        open={newProjectSheetOpen}
+        onOpenChange={setNewProjectSheetOpen}
+        ideas={state.ideas}
+        brands={state.brands}
+        onStartFromScratch={() => openNewProjectWizard()}
+        onUseBriefIdea={async (idea) => {
+          const res = await convertIdeaToProject(idea.id);
+          setScreen({ kind: 'wizard', step: 1, title: res.title });
+        }}
+        onUseScriptIdea={async (idea) => {
+          const res = await convertIdeaToProject(idea.id);
+          setScreen({ kind: 'wizard', step: 2, title: res.title });
+        }}
+      />
 
       <BottomTabBar active={screen.tab} onSelect={handleRootTab} />
     </div>

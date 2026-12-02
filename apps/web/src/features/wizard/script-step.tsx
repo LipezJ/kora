@@ -1,5 +1,6 @@
 import type { Scene } from '@kora/shared';
 import {
+  ArrowClockwise,
   ArrowUp,
   ArrowUUpLeft,
   CaretRight,
@@ -47,7 +48,7 @@ export function ScriptStep({
   onSelectStep,
   onNextScenes,
 }: ScriptStepProps) {
-  const { state, adjustScript, undoScript, createScene, updateScene } = useStudio();
+  const { state, generateScript, adjustScript, undoScript, createScene, updateScene } = useStudio();
   const [adjustPrompt, setAdjustPrompt] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -190,17 +191,41 @@ export function ScriptStep({
                 {deliveredCount > 0 ? `${deliveredCount} clips entregados` : 'desde tu brief'}
               </span>
             </div>
-            {state.canUndoScript ? (
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void handleUndo()}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await generateScript(true);
+                    toast.success('Guión regenerado');
+                  } catch (err) {
+                    toast.error(
+                      'No se pudo regenerar',
+                      err instanceof Error ? err.message : undefined,
+                    );
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
               >
-                <ArrowUUpLeft className="size-3.5" />
-                Deshacer
+                <ArrowClockwise className="size-3.5" />
+                Regenerar
               </button>
-            ) : null}
+              {state.canUndoScript ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleUndo()}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+                >
+                  <ArrowUUpLeft className="size-3.5" />
+                  Deshacer
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : null}
 

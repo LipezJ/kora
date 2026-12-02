@@ -890,7 +890,7 @@ export class DocumentService {
               }
             }
 
-            // If converting narrative clip to broll overlay
+            // Bidirectional conversion between primary narrative video clip and broll overlay clip
             let movedClip = clip;
             if (clip.kind === 'narrative' && destTrack.role !== 'primaryNarrative') {
               movedClip = {
@@ -902,6 +902,18 @@ export class DocumentService {
                 sourceInSec: clip.sourceInSec,
                 sourceOutSec: clip.sourceOutSec,
                 enabled: clip.enabled,
+              };
+            } else if (clip.kind === 'media' && destTrack.role === 'primaryNarrative') {
+              movedClip = {
+                id: clip.id,
+                kind: 'narrative',
+                assetId: clip.assetId,
+                startFrame: targetStartFrame,
+                durationFrames: clip.durationFrames,
+                sourceInSec: clip.sourceInSec,
+                sourceOutSec: clip.sourceOutSec,
+                enabled: clip.enabled,
+                properties: { treatment: 'full' },
               };
             }
 

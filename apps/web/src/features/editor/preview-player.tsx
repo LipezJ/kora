@@ -1,4 +1,3 @@
-import { Play } from '@phosphor-icons/react';
 import { useEffect, useRef } from 'react';
 import type { PlaybackClock } from '@/hooks/use-playback-clock';
 import type { ParsedTimeline } from './document-parser';
@@ -108,14 +107,6 @@ export function PreviewPlayer({
             <span className="text-xs font-semibold text-muted-foreground">9:16</span>
             <span className="text-[11px] leading-snug text-muted-foreground/75">
               Graba tomas y genera el borrador para previsualizar aquí
-            </span>
-          </div>
-        ) : null}
-
-        {!clock.playing && hasClips ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15">
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md">
-              <Play className="ml-0.5 size-5" weight="fill" />
             </span>
           </div>
         ) : null}

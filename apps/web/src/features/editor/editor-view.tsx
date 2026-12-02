@@ -10,8 +10,6 @@ import {
   Play,
   Plus,
   Sparkle as Sparkles,
-  SpeakerHigh as Volume2,
-  SpeakerSlash,
   Stack as SquareStack,
   TextAa as Type,
   UserFocus as ScanFace,
@@ -22,7 +20,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { WizardStage } from '@/components/layout/wizard-header';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { usePlaybackClock } from '@/hooks/use-playback-clock';
-import { formatTimecode } from '@/lib/format';
+import { formatTimecode, mediaBasename } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 import { parseStudioDocument } from './document-parser';
@@ -38,6 +36,12 @@ export interface EditorViewProps {
   onNavigateWizardStep: (step: WizardStage) => void;
 }
 
+const ZOOM_STEPS = [
+  { label: '1s', pxPerSec: 48 },
+  { label: '0.5s', pxPerSec: 84 },
+  { label: '2s', pxPerSec: 28 },
+] as const;
+
 const TOOL_RAIL: Array<{
   id: Exclude<EditorToolSheet, null>;
   label: string;
@@ -45,13 +49,13 @@ const TOOL_RAIL: Array<{
   accent?: boolean;
 }> = [
   { id: 'copilot', label: 'Copiloto', icon: Sparkles, accent: true },
-  { id: 'layout', label: 'Layout', icon: LayoutPanelTop },
   { id: 'audio', label: 'Audio', icon: Music },
   { id: 'hook', label: 'Texto', icon: Type },
   { id: 'voice', label: 'Voz', icon: Mic },
   { id: 'captions', label: 'Subtítulos', icon: Captions },
   { id: 'overlay', label: 'Overlay', icon: SquareStack },
   { id: 'cutout', label: 'Recorte', icon: ScanFace },
+  { id: 'layout', label: 'Layout', icon: LayoutPanelTop },
 ];
 
 export function EditorView({
@@ -60,9 +64,10 @@ export function EditorView({
   onOpenLibrary,
   onNavigateWizardStep,
 }: EditorViewProps) {
-  const { state, dispatchCommand, undoDocument, redoDocument } = useStudio();
+  const { api, state, dispatchCommand, undoDocument, redoDocument } = useStudio();
   const [sheet, setSheet] = useState<EditorToolSheet>(null);
   const [selectedClip, setSelectedClip] = useState<SelectedClipRef | null>(null);
+  const [zoomIndex, setZoomIndex] = useState(0);
   const [hookText, setHookText] = useState('');
   const [hookLayer, setHookLayer] = useState<'front' | 'behind'>('behind');
   const [hookStyle, setHookStyle] = useState<string>('bold');
@@ -74,6 +79,22 @@ export function EditorView({
   const timeline = useMemo(() => parseStudioDocument(state.document), [state.document]);
   const clock = usePlaybackClock({ totalDurationSec: timeline.totalDurationSec });
 
+  const assetThumbnails = useMemo(() => {
+    const map: Record<string, string> = {};
+    const projectId = state.summary?.id;
+    if (!projectId) return map;
+    for (const scene of state.scenes) {
+      for (const take of scene.takes) {
+        const thumb = mediaBasename(take.thumbnailPath);
+        if (thumb) {
+          map[`take_${take.id}`] = api.getMediaUrl(projectId, thumb);
+        }
+      }
+    }
+    return map;
+  }, [api, state.scenes, state.summary?.id]);
+
+  const activeZoom = ZOOM_STEPS[zoomIndex] ?? ZOOM_STEPS[0];
   const title = state.summary?.title ?? projectTitle;
   const hasClips = timeline.narrativeClips.length > 0;
 
@@ -177,9 +198,9 @@ export function EditorView({
         onTogglePlay={handleTogglePlay}
       />
 
-      {/* Transport Row */}
+      {/* Transport Row matching 5 · Editor@2x.png: Play | 00:00 / 00:30 | 1s | Undo Redo */}
       <div className="flex h-12 w-full shrink-0 items-center justify-between px-5 sm:px-6">
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-4">
           <button
             type="button"
             aria-label={clock.playing ? 'Pausar' : 'Reproducir'}
@@ -188,35 +209,36 @@ export function EditorView({
             className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground disabled:opacity-35 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
           >
             {clock.playing ? (
-              <Pause className="size-4.5" weight="fill" />
+              <Pause className="size-5" weight="fill" />
             ) : (
-              <Play className="size-4.5" weight="fill" />
+              <Play className="size-5" weight="fill" />
             )}
           </button>
-          <button
-            type="button"
-            aria-label={clock.muted ? 'Activar sonido' : 'Silenciar'}
-            onClick={clock.toggleMute}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
-          >
-            {clock.muted ? <SpeakerSlash className="size-4" /> : <Volume2 className="size-4" />}
-          </button>
+          <span className="h-4 w-px bg-border" />
         </div>
 
-        <div className="flex items-center gap-4 text-xs tabular-nums">
+        <div className="flex items-center gap-5 text-xs tabular-nums">
           <div className="flex flex-col items-center leading-tight">
-            <span ref={timecodeRef} className="font-semibold text-foreground">
+            <span ref={timecodeRef} className="font-mono text-[13px] font-semibold text-foreground">
               {formatTimecode(0)}
             </span>
-            <span className="text-[10px] text-muted-foreground">
+            <span className="font-mono text-[11px] text-muted-foreground">
               {formatTimecode(timeline.totalDurationSec)}
             </span>
           </div>
           <span className="h-4 w-px bg-border" />
-          <span className="text-muted-foreground">60fps</span>
+          <button
+            type="button"
+            aria-label="Cambiar escala del timeline"
+            onClick={() => setZoomIndex((i) => (i + 1) % ZOOM_STEPS.length)}
+            className="rounded-lg px-2 py-1 font-mono text-xs text-muted-foreground hover:bg-secondary/70 hover:text-foreground active:scale-[0.94] cursor-pointer"
+          >
+            {activeZoom.label}
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
+          <span className="mr-2 h-4 w-px bg-border" />
           <button
             type="button"
             aria-label="Deshacer"
@@ -224,7 +246,7 @@ export function EditorView({
             onClick={() => void undoDocument()}
             className="inline-flex h-8 w-8 items-center justify-center rounded-full text-foreground disabled:opacity-35 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
           >
-            <Undo2 className="size-4" />
+            <Undo2 className="size-4.5" />
           </button>
           <button
             type="button"
@@ -233,7 +255,7 @@ export function EditorView({
             onClick={() => void redoDocument()}
             className="inline-flex h-8 w-8 items-center justify-center rounded-full text-foreground disabled:opacity-35 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
           >
-            <Redo2 className="size-4" />
+            <Redo2 className="size-4.5" />
           </button>
         </div>
       </div>
@@ -242,6 +264,8 @@ export function EditorView({
       <EditorTimeline
         timeline={timeline}
         clock={clock}
+        pxPerSec={activeZoom.pxPerSec}
+        assetThumbnails={assetThumbnails}
         selectedClip={selectedClip}
         onSelectClip={setSelectedClip}
         onEditSelectedClip={handleEditSelectedClip}

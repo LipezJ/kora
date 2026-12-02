@@ -2,8 +2,6 @@ import type { ManualEditorCommand } from '@kora/shared';
 import {
   Eye,
   EyeSlash,
-  MagnifyingGlassMinus,
-  MagnifyingGlassPlus,
   Microphone as Mic,
   PencilSimple,
   Plus,
@@ -36,6 +34,8 @@ export interface SelectedClipRef {
 export interface EditorTimelineProps {
   timeline: ParsedTimeline;
   clock: PlaybackClock;
+  pxPerSec: number;
+  assetThumbnails: Record<string, string>;
   selectedClip: SelectedClipRef | null;
   onSelectClip: (clip: SelectedClipRef | null) => void;
   onEditSelectedClip: (clip: SelectedClipRef) => void;
@@ -54,16 +54,19 @@ interface TrimDragState {
   deltaSec: number;
 }
 
+const WAVEFORM_BARS = [45, 75, 55, 90, 65, 80, 40, 85, 70, 50, 95, 60, 75, 45, 88, 62];
+
 export function EditorTimeline({
   timeline,
   clock,
+  pxPerSec,
+  assetThumbnails,
   selectedClip,
   onSelectClip,
   onEditSelectedClip,
   onDispatchCommand,
   onAddClip,
 }: EditorTimelineProps) {
-  const [pxPerSec, setPxPerSec] = useState(48);
   const [trimDrag, setTrimDrag] = useState<TrimDragState | null>(null);
 
   const scrubRef = useRef<{ startX: number; startSec: number; moved: boolean } | null>(null);
@@ -225,16 +228,16 @@ export function EditorTimeline({
     selectedClip.durationSec >= 0.4;
 
   return (
-    <div className="w-full shrink-0">
-      {/* Contextual Selection Action Bar */}
+    <div className="relative w-full shrink-0 py-3">
+      {/* Contextual Selection Action Bar (compact floating pill above timeline when a clip is selected) */}
       {selectedClip ? (
-        <div className="flex h-10 items-center justify-between gap-2 border-t border-border bg-secondary/70 px-3.5 sm:px-6">
+        <div className="mb-2 flex h-9 items-center justify-between gap-2 border-y border-border bg-secondary/75 px-3.5 sm:px-6">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               aria-label="Deseleccionar clip"
               onClick={() => onSelectClip(null)}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-background/80 text-foreground cursor-pointer active:scale-[0.92]"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-background/80 text-foreground cursor-pointer active:scale-[0.92]"
             >
               <X className="size-3.5" />
             </button>
@@ -277,61 +280,40 @@ export function EditorTimeline({
         </div>
       ) : null}
 
-      {/* Scrubbable Multi-Track Timeline */}
+      {/* Scrubbable Multi-Track Timeline matching 5 · Editor@2x.png */}
       <section
         onPointerDown={handleTimelinePointerDown}
         onPointerMove={handleTimelinePointerMove}
         onPointerUp={handleTimelinePointerUp}
         onPointerCancel={handleTimelinePointerUp}
-        className="relative w-full shrink-0 touch-none select-none overflow-hidden border-y border-border bg-card py-2"
+        className="relative w-full shrink-0 touch-none select-none border-y border-border bg-card"
       >
-        {/* Center Playhead aligned to the flex-1 track area (offset by w-14 left icon gutter) */}
+        {/* Full-height Center Playhead extending cleanly above and below the tracks */}
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-y-0 left-14 right-0 z-20"
-        >
-          <div className="absolute bottom-0 left-1/2 top-0 w-[2px] -translate-x-1/2 bg-foreground" />
-        </div>
+          className="pointer-events-none absolute -bottom-3.5 left-1/2 -top-3.5 z-30 w-[2px] -translate-x-1/2 rounded-full bg-foreground"
+        />
 
-        {/* Floating Zoom Controls (top-right inside timeline) */}
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="absolute right-2 top-1.5 z-30 flex items-center gap-1 rounded-full border border-border bg-popover/90 p-0.5 backdrop-blur-md"
-        >
-          <button
-            type="button"
-            aria-label="Alejar timeline"
-            onClick={() => setPxPerSec((p) => Math.max(28, p - 12))}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground cursor-pointer active:scale-[0.92]"
-          >
-            <MagnifyingGlassMinus className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="Acercar timeline"
-            onClick={() => setPxPerSec((p) => Math.min(96, p + 12))}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground cursor-pointer active:scale-[0.92]"
-          >
-            <MagnifyingGlassPlus className="size-3.5" />
-          </button>
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          {/* Track 1: Graphics / Hooks */}
-          <div className="relative flex h-8 items-center">
+        <div className="flex flex-col divide-y divide-border overflow-hidden">
+          {/* Track 1: Hooks / Graphics */}
+          <div className="relative h-10 w-full">
             <button
               type="button"
               aria-label={graphicsHidden ? 'Mostrar hooks' : 'Ocultar hooks'}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => toggleTrackHidden(timeline.trackIds.graphics, graphicsHidden)}
-              className="z-10 flex h-8 w-14 shrink-0 items-center justify-center bg-card text-muted-foreground hover:text-foreground cursor-pointer"
+              className="absolute inset-y-0 left-0 z-20 flex w-14 items-center justify-center bg-card text-muted-foreground hover:text-foreground cursor-pointer"
             >
-              {graphicsHidden ? <EyeSlash className="size-3.5 opacity-50" /> : <Eye className="size-3.5" />}
+              {graphicsHidden ? (
+                <EyeSlash className="size-4 opacity-50" />
+              ) : (
+                <Eye className="size-4" />
+              )}
             </button>
-            <div className={cn('relative h-7 flex-1 overflow-hidden', graphicsHidden && 'opacity-35')}>
+            <div className={cn('relative h-full w-full overflow-hidden', graphicsHidden && 'opacity-35')}>
               <div
                 ref={trackHooksRef}
-                className="absolute left-1/2 top-0 h-full will-change-transform"
+                className="absolute left-1/2 top-1.5 h-7 will-change-transform"
               >
                 {timeline.graphicClips.map((clip) => {
                   const isSelected = selectedClip?.id === clip.id;
@@ -352,15 +334,25 @@ export function EditorTimeline({
                         })
                       }
                       className={cn(
-                        'absolute top-0 flex h-7 items-center overflow-hidden rounded-lg bg-[var(--track-hook)] px-2 text-[11px] font-bold text-[#0b0b0e] cursor-pointer',
-                        isSelected && 'ring-2 ring-foreground',
+                        'absolute top-0 flex h-7 items-center overflow-hidden rounded-md bg-[var(--track-hook)] px-2.5 text-[11px] font-bold text-[#0b0b0e] cursor-pointer',
+                        isSelected && 'ring-2 ring-[#fce588]',
                       )}
                       style={{
                         left: `${clip.startSec * pxPerSec}px`,
-                        width: `${Math.max(28, clip.durationSec * pxPerSec - 2)}px`,
+                        width: `${Math.max(44, clip.durationSec * pxPerSec - 2)}px`,
                       }}
                     >
-                      <span className="truncate">{clip.text}</span>
+                      {isSelected ? (
+                        <span className="absolute inset-y-0 left-0 flex w-2.5 items-center justify-center bg-[#fce588]">
+                          <span className="h-3 w-0.5 rounded-full bg-[#0b0b0e]" />
+                        </span>
+                      ) : null}
+                      <span className={cn('truncate', isSelected && 'px-2')}>{clip.text}</span>
+                      {isSelected ? (
+                        <span className="absolute inset-y-0 right-0 flex w-2.5 items-center justify-center bg-[#fce588]">
+                          <span className="h-3 w-0.5 rounded-full bg-[#0b0b0e]" />
+                        </span>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -369,20 +361,24 @@ export function EditorTimeline({
           </div>
 
           {/* Track 2: Captions */}
-          <div className="relative flex h-8 items-center">
+          <div className="relative h-10 w-full">
             <button
               type="button"
               aria-label={captionsHidden ? 'Mostrar subtítulos' : 'Ocultar subtítulos'}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => toggleTrackHidden(timeline.trackIds.captions, captionsHidden)}
-              className="z-10 flex h-8 w-14 shrink-0 items-center justify-center bg-card text-muted-foreground hover:text-foreground cursor-pointer"
+              className="absolute inset-y-0 left-0 z-20 flex w-14 items-center justify-center bg-card text-muted-foreground hover:text-foreground cursor-pointer"
             >
-              {captionsHidden ? <EyeSlash className="size-3.5 opacity-50" /> : <Eye className="size-3.5" />}
+              {captionsHidden ? (
+                <EyeSlash className="size-4 opacity-50" />
+              ) : (
+                <Eye className="size-4" />
+              )}
             </button>
-            <div className={cn('relative h-7 flex-1 overflow-hidden', captionsHidden && 'opacity-35')}>
+            <div className={cn('relative h-full w-full overflow-hidden', captionsHidden && 'opacity-35')}>
               <div
                 ref={trackCaptionsRef}
-                className="absolute left-1/2 top-0 h-full will-change-transform"
+                className="absolute left-1/2 top-1.5 h-7 will-change-transform"
               >
                 {timeline.captionClips.map((clip) => {
                   const isSelected = selectedClip?.id === clip.id;
@@ -403,12 +399,12 @@ export function EditorTimeline({
                         })
                       }
                       className={cn(
-                        'absolute top-0 flex h-7 items-center overflow-hidden rounded-lg bg-[var(--track-caption)] px-2 text-[11px] font-semibold text-white cursor-pointer',
-                        isSelected && 'ring-2 ring-foreground',
+                        'absolute top-0 flex h-7 items-center overflow-hidden rounded-md bg-[var(--track-caption)] px-2.5 text-[11px] font-semibold text-white cursor-pointer',
+                        isSelected && 'ring-2 ring-[#fce588]',
                       )}
                       style={{
                         left: `${clip.startSec * pxPerSec}px`,
-                        width: `${Math.max(24, clip.durationSec * pxPerSec - 2)}px`,
+                        width: `${Math.max(32, clip.durationSec * pxPerSec - 2)}px`,
                       }}
                     >
                       <span className="truncate">{clip.text}</span>
@@ -419,16 +415,16 @@ export function EditorTimeline({
             </div>
           </div>
 
-          {/* Track 3 (Optional): B-roll / Media Overlays (only shown when present) */}
+          {/* Optional Overlay / B-roll Track (only shown when overlays exist) */}
           {timeline.mediaOverlayClips.length > 0 ? (
-            <div className="relative flex h-8 items-center">
-              <div className="z-10 flex h-8 w-14 shrink-0 items-center justify-center bg-card text-muted-foreground">
-                <span className="text-[10px] font-semibold uppercase">PiP</span>
+            <div className="relative h-9 w-full">
+              <div className="absolute inset-y-0 left-0 z-20 flex w-14 items-center justify-center bg-card text-[10px] font-semibold uppercase text-muted-foreground">
+                PiP
               </div>
-              <div className="relative h-7 flex-1 overflow-hidden">
+              <div className="relative h-full w-full overflow-hidden">
                 <div
                   ref={trackOverlayRef}
-                  className="absolute left-1/2 top-0 h-full will-change-transform"
+                  className="absolute left-1/2 top-1 h-7 will-change-transform"
                 >
                   {timeline.mediaOverlayClips.map((clip, idx) => {
                     const asset = timeline.assets[clip.assetId];
@@ -453,12 +449,12 @@ export function EditorTimeline({
                           })
                         }
                         className={cn(
-                          'absolute top-0 flex h-7 items-center overflow-hidden rounded-lg border border-border bg-ai-surface px-2 text-[11px] font-semibold text-ai cursor-pointer',
-                          isSelected && 'ring-2 ring-foreground',
+                          'absolute top-0 flex h-7 items-center overflow-hidden rounded-md border border-[var(--ai-border)] bg-ai-surface px-2.5 text-[11px] font-semibold text-ai cursor-pointer',
+                          isSelected && 'ring-2 ring-[#fce588]',
                         )}
                         style={{
                           left: `${clip.startSec * pxPerSec}px`,
-                          width: `${Math.max(28, clip.durationSec * pxPerSec - 2)}px`,
+                          width: `${Math.max(36, clip.durationSec * pxPerSec - 2)}px`,
                         }}
                       >
                         <span className="truncate">{label}</span>
@@ -470,24 +466,30 @@ export function EditorTimeline({
             </div>
           ) : null}
 
-          {/* Track 4: Audio / Music */}
-          <div className="relative flex h-8 items-center">
+          {/* Track 3: Audio / Music with Waveform Bars */}
+          <div className="relative h-10 w-full">
             <button
               type="button"
               aria-label={audioMuted ? 'Activar música' : 'Silenciar música'}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => toggleTrackMuted(timeline.trackIds.audio, audioMuted)}
-              className="z-10 flex h-8 w-14 shrink-0 items-center justify-center bg-card text-muted-foreground hover:text-foreground cursor-pointer"
+              className="absolute inset-y-0 left-0 z-20 flex w-14 items-center justify-center bg-card text-muted-foreground hover:text-foreground cursor-pointer"
             >
-              {audioMuted ? <SpeakerSlash className="size-3.5 opacity-50" /> : <Volume2 className="size-3.5" />}
+              {audioMuted ? (
+                <SpeakerSlash className="size-4 opacity-50" />
+              ) : (
+                <Volume2 className="size-4" />
+              )}
             </button>
-            <div className={cn('relative h-7 flex-1 overflow-hidden', audioMuted && 'opacity-35')}>
+            <div className={cn('relative h-full w-full overflow-hidden', audioMuted && 'opacity-35')}>
               <div
                 ref={trackAudioRef}
-                className="absolute left-1/2 top-0 h-full will-change-transform"
+                className="absolute left-1/2 top-1 h-8 will-change-transform"
               >
                 {timeline.audioClips.map((clip) => {
                   const isSelected = selectedClip?.id === clip.id;
+                  const widthPx = Math.max(48, clip.durationSec * pxPerSec - 2);
+                  const barCount = Math.max(6, Math.floor(widthPx / 6));
                   return (
                     <button
                       key={clip.id}
@@ -506,15 +508,26 @@ export function EditorTimeline({
                         })
                       }
                       className={cn(
-                        'absolute top-0 flex h-7 items-center overflow-hidden rounded-lg bg-[var(--track-audio)] px-2 text-[11px] font-semibold text-white cursor-pointer',
-                        isSelected && 'ring-2 ring-foreground',
+                        'absolute top-0 flex h-8 flex-col justify-between overflow-hidden rounded-md bg-[var(--track-audio)] px-2 pt-0.5 text-left text-white cursor-pointer',
+                        isSelected && 'ring-2 ring-[#fce588]',
                       )}
                       style={{
                         left: `${clip.startSec * pxPerSec}px`,
-                        width: `${Math.max(32, clip.durationSec * pxPerSec - 2)}px`,
+                        width: `${widthPx}px`,
                       }}
                     >
-                      <span className="truncate">{clip.label}</span>
+                      <span className="truncate text-[10px] font-semibold leading-tight">
+                        {clip.label}
+                      </span>
+                      <div className="flex h-3 w-full items-end gap-[2px] opacity-75">
+                        {Array.from({ length: barCount }).map((_, i) => (
+                          <span
+                            key={i}
+                            className="w-[3px] shrink-0 rounded-t-[1px] bg-white/80"
+                            style={{ height: `${WAVEFORM_BARS[i % WAVEFORM_BARS.length]}%` }}
+                          />
+                        ))}
+                      </div>
                     </button>
                   );
                 })}
@@ -522,29 +535,30 @@ export function EditorTimeline({
             </div>
           </div>
 
-          {/* Track 5: Primary Narrative Video Clips (with draggable trim handles) */}
-          <div className="relative flex h-11 items-center">
+          {/* Track 4: Primary Narrative Video Filmstrip */}
+          <div className="relative h-16 w-full">
             <button
               type="button"
               aria-label={narrativeMuted ? 'Activar voz original' : 'Silenciar voz original'}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => toggleTrackMuted(timeline.trackIds.narrative, narrativeMuted)}
-              className="z-10 flex h-11 w-14 shrink-0 items-center justify-center gap-1.5 bg-card text-muted-foreground hover:text-foreground cursor-pointer"
+              className="absolute inset-y-0 left-0 z-20 flex w-20 items-center justify-center gap-2.5 bg-card text-muted-foreground hover:text-foreground cursor-pointer"
             >
               {narrativeMuted ? (
-                <SpeakerSlash className="size-3.5 opacity-50" />
+                <SpeakerSlash className="size-4 opacity-50" />
               ) : (
-                <Volume2 className="size-3.5" />
+                <Volume2 className="size-4" />
               )}
-              <Mic className={cn('size-3.5', narrativeMuted && 'opacity-40')} />
+              <Mic className={cn('size-4', narrativeMuted && 'opacity-40')} />
             </button>
-            <div className="relative h-10 flex-1 overflow-hidden">
+            <div className="relative h-full w-full overflow-hidden">
               <div
                 ref={trackNarrativeRef}
-                className="absolute left-1/2 top-0 flex h-full items-center will-change-transform"
+                className="absolute left-1/2 top-1.5 flex h-[52px] items-center will-change-transform"
               >
                 {timeline.narrativeClips.map((clip, idx) => {
                   const asset = timeline.assets[clip.assetId];
+                  const thumbUrl = assetThumbnails[clip.assetId] ?? null;
                   const label = asset?.label ?? `Clip ${idx + 1}`;
                   const isSelected = selectedClip?.id === clip.id;
                   const isDraggingThis = trimDrag?.clipId === clip.id;
@@ -557,6 +571,9 @@ export function EditorTimeline({
                       ? clip.durationSec - trimDrag.deltaSec
                       : clip.durationSec + trimDrag.deltaSec
                     : clip.durationSec;
+
+                  const widthPx = Math.max(40, visualDurSec * pxPerSec - 2);
+                  const tileCount = Math.max(1, Math.ceil(widthPx / 38));
 
                   const clipRef: SelectedClipRef = {
                     id: clip.id,
@@ -584,37 +601,58 @@ export function EditorTimeline({
                         }
                       }}
                       className={cn(
-                        'absolute top-0 flex h-10 items-center overflow-hidden rounded-lg border bg-secondary px-2 text-[11px] font-semibold text-foreground cursor-pointer',
-                        isSelected ? 'z-10 border-foreground ring-2 ring-foreground' : 'border-border',
+                        'absolute top-0 flex h-[52px] overflow-hidden rounded-md bg-secondary cursor-pointer',
+                        isSelected
+                          ? 'z-10 ring-2 ring-[#fce588]'
+                          : 'border border-border/80',
                       )}
                       style={{
                         left: `${visualStartSec * pxPerSec}px`,
-                        width: `${Math.max(32, visualDurSec * pxPerSec - 2)}px`,
+                        width: `${widthPx}px`,
                       }}
                     >
+                      {/* Filmstrip frames */}
+                      {thumbUrl ? (
+                        <div className="pointer-events-none flex h-full w-full divide-x divide-black/25">
+                          {Array.from({ length: tileCount }).map((_, tIdx) => (
+                            <img
+                              key={tIdx}
+                              src={thumbUrl}
+                              alt=""
+                              draggable={false}
+                              className="h-full min-w-0 flex-1 object-cover select-none"
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center px-2 text-[11px] font-semibold text-foreground/80">
+                          <span className="truncate">{label}</span>
+                        </div>
+                      )}
+
+                      {/* Left Yellow Trim Handle */}
                       {isSelected ? (
                         <div
                           onPointerDown={(e) => handleTrimStart(e, clipRef, 'left')}
                           onPointerMove={handleTrimMove}
                           onPointerUp={handleTrimEnd}
                           onPointerCancel={handleTrimEnd}
-                          className="absolute bottom-0 left-0 top-0 z-20 flex w-3.5 cursor-ew-resize items-center justify-center bg-foreground text-background"
+                          className="absolute bottom-0 left-0 top-0 z-20 flex w-3.5 cursor-ew-resize items-center justify-center bg-[#fce588]"
                         >
-                          <span className="h-4 w-0.5 rounded-full bg-background" />
+                          <span className="h-5 w-0.5 rounded-full bg-[#0b0b0e]" />
                         </div>
                       ) : null}
 
-                      <span className={cn('truncate', isSelected && 'px-2.5')}>{label}</span>
-
+                      {/* Right Yellow Trim Handle */}
                       {isSelected ? (
                         <div
                           onPointerDown={(e) => handleTrimStart(e, clipRef, 'right')}
                           onPointerMove={handleTrimMove}
                           onPointerUp={handleTrimEnd}
                           onPointerCancel={handleTrimEnd}
-                          className="absolute bottom-0 right-0 top-0 z-20 flex w-3.5 cursor-ew-resize items-center justify-center bg-foreground text-background"
+                          className="absolute bottom-0 right-0 top-0 z-20 flex w-3.5 cursor-ew-resize items-center justify-center bg-[#fce588]"
                         >
-                          <span className="h-4 w-0.5 rounded-full bg-background" />
+                          <span className="h-5 w-0.5 rounded-full bg-[#0b0b0e]" />
                         </div>
                       ) : null}
                     </div>
@@ -626,10 +664,10 @@ export function EditorTimeline({
                   aria-label="Añadir clip"
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={onAddClip}
-                  style={{ left: `${timeline.totalDurationSec * pxPerSec + 8}px` }}
-                  className="absolute inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
+                  style={{ left: `${timeline.totalDurationSec * pxPerSec + 10}px` }}
+                  className="absolute inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
                 >
-                  <Plus className="size-4" />
+                  <Plus className="size-4" weight="bold" />
                 </button>
               </div>
             </div>

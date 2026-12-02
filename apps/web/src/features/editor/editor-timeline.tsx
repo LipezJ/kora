@@ -193,9 +193,7 @@ export function EditorTimeline({
         clipIds: [],
       });
     }
-    const filtered = lanes.filter(
-      (l) => l.role !== 'broll' || l.clipIds.length > 0 || clipDrag?.active,
-    );
+    const filtered = lanes.filter((l) => l.role !== 'broll' || l.clipIds.length > 0);
     const order: Record<ParsedTrackLane['role'], number> = {
       graphics: 0,
       captions: 1,
@@ -637,7 +635,7 @@ export function EditorTimeline({
           onPointerMove={handleTrimMove}
           onPointerUp={handleTrimEnd}
           onPointerCancel={handleTrimEnd}
-          className="absolute bottom-0 left-0 top-0 z-20 flex w-3.5 cursor-ew-resize items-center justify-center bg-[#fce588]"
+          className="absolute bottom-0 left-0 top-0 z-20 flex w-3.5 origin-left cursor-ew-resize items-center justify-center bg-[#fce588] transition-[transform,opacity] duration-150 ease-[var(--ease-out)] [@starting-style]:scale-x-75 [@starting-style]:opacity-0"
         >
           <span className="h-3.5 w-[2px] rounded-full bg-[#0b0b0e]" />
         </div>
@@ -646,7 +644,7 @@ export function EditorTimeline({
           onPointerMove={handleTrimMove}
           onPointerUp={handleTrimEnd}
           onPointerCancel={handleTrimEnd}
-          className="absolute bottom-0 right-0 top-0 z-20 flex w-3.5 cursor-ew-resize items-center justify-center bg-[#fce588]"
+          className="absolute bottom-0 right-0 top-0 z-20 flex w-3.5 origin-right cursor-ew-resize items-center justify-center bg-[#fce588] transition-[transform,opacity] duration-150 ease-[var(--ease-out)] [@starting-style]:scale-x-75 [@starting-style]:opacity-0"
         >
           <span className="h-3.5 w-[2px] rounded-full bg-[#0b0b0e]" />
         </div>
@@ -769,24 +767,26 @@ export function EditorTimeline({
             <ArrowUUpRight className="size-4.5" weight="bold" />
           </button>
         </div>
-      </div>
 
-      {/* "+ Nueva línea" Drop Zone when dragging a clip */}
-      {clipDrag?.active ? (
+        {/* Floating "+ Nueva línea" Drop Zone overlaid cleanly on top of the ruler row (ZERO layout shift!) */}
         <div
           ref={newLaneZoneRef}
+          aria-hidden={!clipDrag?.active}
           className={cn(
-            'mx-4 mb-1.5 flex h-8 items-center justify-center gap-1.5 rounded-xl border border-dashed text-xs font-semibold transition-colors',
-            clipDrag.targetTrackId === '__new_track__' ||
-              clipDrag.targetTrackId === '__new_overlay__'
-              ? 'border-[#fce588] bg-[#fce588]/15 text-foreground'
-              : 'border-border bg-secondary/40 text-muted-foreground',
+            'pointer-events-none absolute inset-x-3 inset-y-1.5 z-30 flex items-center justify-center gap-1.5 rounded-xl border border-dashed bg-popover/96 text-xs font-semibold shadow-sm backdrop-blur-md transition-[opacity,transform,border-color,background-color] duration-180 ease-[var(--ease-out)]',
+            clipDrag?.active
+              ? 'scale-100 opacity-100'
+              : 'scale-[0.96] opacity-0',
+            clipDrag?.targetTrackId === '__new_track__' ||
+              clipDrag?.targetTrackId === '__new_overlay__'
+              ? 'border-[#fce588] bg-popover text-foreground'
+              : 'border-border text-muted-foreground',
           )}
         >
           <Plus className="size-3.5" weight="bold" />
           <span>Soltar aquí para crear nueva línea</span>
         </div>
-      ) : null}
+      </div>
 
       {/* Dynamic Multi-Track Timeline Area */}
       <section

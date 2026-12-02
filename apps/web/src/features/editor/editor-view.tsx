@@ -335,10 +335,10 @@ export function EditorView({
           <div
             aria-hidden={Boolean(selectedClip)}
             className={cn(
-              'no-scrollbar absolute inset-0 flex items-center gap-1 overflow-x-auto px-3 transition-[opacity,transform] duration-200 ease-[var(--ease-out)] sm:justify-center sm:px-6',
+              'no-scrollbar absolute inset-0 flex items-center gap-1 overflow-x-auto px-3 transition-[opacity,transform,filter] duration-180 ease-[var(--ease-out)] sm:justify-center sm:px-6',
               selectedClip
-                ? 'pointer-events-none -translate-y-1.5 opacity-0'
-                : 'translate-y-0 opacity-100',
+                ? 'pointer-events-none scale-[0.98] opacity-0 blur-[2px]'
+                : 'scale-100 opacity-100 blur-0',
             )}
           >
             {TOOL_RAIL.map((tool) => {
@@ -365,10 +365,10 @@ export function EditorView({
           <div
             aria-hidden={!selectedClip}
             className={cn(
-              'no-scrollbar absolute inset-0 flex items-center gap-1 overflow-x-auto px-3 transition-[opacity,transform] duration-200 ease-[var(--ease-out)] sm:justify-center sm:px-6',
+              'no-scrollbar absolute inset-0 flex items-center gap-1 overflow-x-auto px-3 transition-[opacity,transform,filter] duration-180 ease-[var(--ease-out)] sm:justify-center sm:px-6',
               selectedClip
-                ? 'translate-y-0 opacity-100'
-                : 'pointer-events-none translate-y-1.5 opacity-0',
+                ? 'scale-100 opacity-100 blur-0'
+                : 'pointer-events-none scale-[0.98] opacity-0 blur-[2px]',
             )}
           >
             {selectedClipTools.map((tool) => {

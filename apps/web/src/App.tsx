@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { BottomTabBar, type RootTab } from '@/components/layout/bottom-tab-bar';
+import { BrandsView } from '@/features/brands/brands-view';
 import { EditorView } from '@/features/editor/editor-view';
+import { IdeasView } from '@/features/ideas/ideas-view';
 import { LibraryView } from '@/features/library/library-view';
 import { ProjectsHome } from '@/features/projects/projects-home';
 import { BriefStep } from '@/features/wizard/brief-step';
@@ -9,52 +11,36 @@ import { ScriptStep } from '@/features/wizard/script-step';
 import { useStudio } from '@/store/studio-context';
 
 type Screen =
-  | { kind: 'projects' }
-  | { kind: 'library' }
+  | { kind: 'tab'; tab: Exclude<RootTab, 'new'> }
   | { kind: 'wizard'; step: 1 | 2 | 3; title: string }
   | { kind: 'editor'; title: string };
 
 export function App() {
-  const { api, state, openProject } = useStudio();
-  const [screen, setScreen] = useState<Screen>({ kind: 'projects' });
-  const [serverOnline, setServerOnline] = useState<boolean | null>(null);
+  const { state, openProject } = useStudio();
+  const [screen, setScreen] = useState<Screen>({ kind: 'tab', tab: 'projects' });
 
-  useEffect(() => {
-    let mounted = true;
-    const ping = async () => {
-      try {
-        const res = await api.health();
-        if (mounted) setServerOnline(Boolean(res.ok));
-      } catch {
-        if (mounted) setServerOnline(false);
-      }
-    };
-    void ping();
-    const id = window.setInterval(() => void ping(), 15000);
-    return () => {
-      mounted = false;
-      window.clearInterval(id);
-    };
-  }, [api]);
+  const openNewProjectWizard = () => {
+    setScreen({ kind: 'wizard', step: 1, title: 'Nuevo proyecto' });
+  };
 
   const handleRootTab = (tab: RootTab) => {
-    if (tab === 'projects') setScreen({ kind: 'projects' });
-    else if (tab === 'library') setScreen({ kind: 'library' });
-    else if (tab === 'new') setScreen({ kind: 'wizard', step: 1, title: 'Higgsfield · Showcase' });
-    else if (tab === 'editor')
-      setScreen({ kind: 'editor', title: state.summary?.title ?? 'Higgsfield · Showcase' });
+    if (tab === 'new') {
+      openNewProjectWizard();
+      return;
+    }
+    setScreen({ kind: 'tab', tab });
   };
 
   if (screen.kind === 'wizard') {
     if (screen.step === 1) {
       return (
         <BriefStep
-          onClose={() => setScreen({ kind: 'projects' })}
+          onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
           onGenerateScript={(draft) =>
             setScreen({
               kind: 'wizard',
               step: 2,
-              title: draft.kind === 'app' ? 'Higgsfield · Showcase' : 'Glow C · Review',
+              title: draft.text.slice(0, 28) || 'Nuevo proyecto',
             })
           }
         />
@@ -81,36 +67,32 @@ export function App() {
     return (
       <EditorView
         projectTitle={screen.title}
-        onClose={() => setScreen({ kind: 'projects' })}
-        onOpenLibrary={() => setScreen({ kind: 'library' })}
+        onClose={() => setScreen({ kind: 'tab', tab: 'projects' })}
+        onOpenLibrary={() => setScreen({ kind: 'tab', tab: 'library' })}
       />
     );
   }
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
-      {screen.kind === 'projects' ? (
+      {screen.tab === 'projects' ? (
         <ProjectsHome
-          serverOnline={serverOnline}
-          onNewProject={() =>
-            setScreen({ kind: 'wizard', step: 1, title: 'Higgsfield · Showcase' })
-          }
+          onNewProject={openNewProjectWizard}
           onOpenProject={(id) => {
             void openProject(id);
-            setScreen({ kind: 'editor', title: state.summary?.title ?? 'Proyecto' });
+            const proj = state.projects.find((p) => p.id === id);
+            setScreen({ kind: 'editor', title: proj?.title ?? 'Proyecto' });
           }}
-          onOpenDemoEditor={() =>
-            setScreen({ kind: 'wizard', step: 1, title: 'Higgsfield · Showcase' })
-          }
         />
-      ) : (
+      ) : screen.tab === 'ideas' ? (
+        <IdeasView onNewProject={openNewProjectWizard} />
+      ) : screen.tab === 'library' ? (
         <LibraryView />
+      ) : (
+        <BrandsView onAddBrand={openNewProjectWizard} />
       )}
 
-      <BottomTabBar
-        active={screen.kind === 'library' ? 'library' : 'projects'}
-        onSelect={handleRootTab}
-      />
+      <BottomTabBar active={screen.tab} onSelect={handleRootTab} />
     </div>
   );
 }

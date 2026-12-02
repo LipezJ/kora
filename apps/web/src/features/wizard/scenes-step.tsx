@@ -153,7 +153,7 @@ export function ScenesStep({
       ) : (
         <>
           {/* Segmented Scene Progress Bar (Page 06 & 12 exact) */}
-          <div className="px-4 pt-3 sm:px-6">
+          <div className="mx-auto w-full max-w-[540px] px-4 pt-3 sm:px-6">
             <div
               className="grid gap-1.5"
               style={{ gridTemplateColumns: `repeat(${scenes.length}, minmax(0, 1fr))` }}
@@ -186,7 +186,7 @@ export function ScenesStep({
           </div>
 
           {/* Focused Single-Scene Stage (Page 06 & 12 exact) */}
-          <main className="flex w-full flex-1 flex-col px-4 pb-44 pt-4 sm:px-6">
+          <main className="mx-auto flex w-full max-w-[540px] flex-1 flex-col px-4 pb-44 pt-4 sm:px-6">
             <p className="text-[13px] font-medium text-muted-foreground tabular-nums">
               Escena {activeIndex + 1} de {scenes.length} · {activeScene.title} ·{' '}
               {Math.round(activeScene.targetDurationSec)} s
@@ -318,7 +318,7 @@ export function ScenesStep({
 
           {/* Bottom Action Dock (Pages 06 & 07 exact) */}
           <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/95 backdrop-blur-lg pb-[max(0.9rem,env(safe-area-inset-bottom,0px))] pt-3">
-            <div className="flex w-full flex-col gap-2.5 px-4 sm:px-6">
+            <div className="mx-auto flex w-full max-w-[540px] flex-col gap-2.5 px-4 sm:px-6">
               {(() => {
                 const isLastScene = activeIndex >= scenes.length - 1;
                 const hasTakes = activeScene.takes.length > 0;

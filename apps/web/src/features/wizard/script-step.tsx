@@ -178,7 +178,7 @@ export function ScriptStep({
         }}
       />
 
-      <main className="flex w-full flex-1 flex-col gap-3.5 px-4 pb-52 pt-3 sm:px-6">
+      <main className="mx-auto flex w-full max-w-[540px] flex-1 flex-col gap-3.5 px-4 pb-52 pt-3 sm:px-6">
         {/* AI Summary Banner (Page 04 & 11 exact) */}
         {state.scenes.length > 0 ? (
           <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface px-3.5 py-2.5">
@@ -278,7 +278,7 @@ export function ScriptStep({
 
       {/* Bottom Sticky Dock: Quick Chips + AI Input + Primary CTA (Page 04 & 11 exact) */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/95 backdrop-blur-lg pb-[max(0.85rem,env(safe-area-inset-bottom,0px))] pt-2.5">
-        <div className="flex w-full flex-col gap-2.5 px-4 sm:px-6">
+        <div className="mx-auto flex w-full max-w-[540px] flex-col gap-2.5 px-4 sm:px-6">
           {/* Quick-adjust chips */}
           <div className="no-scrollbar -mx-1.5 -my-1 flex items-center gap-2 overflow-x-auto px-1.5 py-1">
             {QUICK_ADJUST_CHIPS.map((chip) => (

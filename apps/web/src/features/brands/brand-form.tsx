@@ -284,19 +284,21 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
   return (
     <div className="flex min-h-dvh flex-col bg-background">
       {/* Header (Pages 28 & 29) */}
-      <header className="sticky top-0 z-30 flex h-13 w-full items-center justify-between bg-background/94 px-4 pt-[env(safe-area-inset-top,0px)] backdrop-blur-md sm:px-6">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Cerrar"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground active:scale-[0.94] cursor-pointer"
-        >
-          <X className="size-5" />
-        </button>
-        <h1 className="text-[15px] font-semibold tracking-tight">
-          {isEdit ? 'Editar marca' : 'Nueva marca'}
-        </h1>
-        <span className="w-9" />
+      <header className="sticky top-0 z-30 w-full bg-background/94 pt-[env(safe-area-inset-top,0px)] backdrop-blur-md">
+        <div className="mx-auto flex h-13 w-full max-w-[540px] items-center justify-between px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground active:scale-[0.94] cursor-pointer"
+          >
+            <X className="size-5" />
+          </button>
+          <h1 className="text-[15px] font-semibold tracking-tight">
+            {isEdit ? 'Editar marca' : 'Nueva marca'}
+          </h1>
+          <span className="w-9" />
+        </div>
       </header>
 
       <input
@@ -315,7 +317,7 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
         onChange={(e) => void handleAssetFiles(e.target.files)}
       />
 
-      <main className="flex w-full flex-1 flex-col gap-5 px-4 pb-10 pt-3 sm:px-6">
+      <main className="mx-auto flex w-full max-w-[540px] flex-1 flex-col gap-5 px-4 pb-10 pt-3 sm:px-6">
         {/* Logo / Pastel Initial Picker */}
         <section className="flex flex-col items-center gap-3">
           <button

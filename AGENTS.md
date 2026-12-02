@@ -10,4 +10,5 @@
 - **Primitives:** `@base-ui/react` (including native `@base-ui/react/drawer`) + `@ui-sdk/react` (`Menu` / `MenuContextTrigger`, `Listbox`, `FileInput`, `SegmentedControl`, `timeline`, `resizable`, `gesture`, `shortcuts`).
 - **Icons:** 100% `@phosphor-icons/react` (`weight="bold"` globally via `IconContext.Provider`; `weight="fill"` for active bottom tabs and `Sparkle`). Never introduce `lucide-react`.
 - **Mobile-first interactions:** Long-press (`MenuContextTrigger`) instead of desktop 3-dot buttons; explicit GPU transitions (`transform, opacity`, never `transition-all`); `16px` inputs; `active:scale-[0.97]`.
+- **Form & Flow Max-Width:** Single-column forms and wizard flows (`Brief`, `Guión`, `Tomas`, `BrandForm`, their headers and bottom docks) must constrain their inner content to `mx-auto w-full max-w-[540px]` so they stay crisp and consistent on iPad and desktop web (while full-width galleries/grids like `Proyectos`, `Librería`, `Marcas` remain fluid).
 - **Tests:** Always place tests in `src/tests/` of each package/app.

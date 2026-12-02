@@ -38,8 +38,8 @@ export function WizardHeader({
   onRefresh,
 }: WizardHeaderProps) {
   return (
-    <header className="sticky top-0 z-30 bg-background/92 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
-      <div className="flex h-13 w-full items-center justify-between gap-2 px-4 sm:px-6">
+    <header className="sticky top-0 z-30 border-b border-border bg-background/92 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
+      <div className="mx-auto flex h-13 w-full max-w-[540px] items-center justify-between gap-2 px-4 sm:px-6">
         <button
           type="button"
           onClick={onLeftAction}
@@ -83,7 +83,7 @@ export function WizardHeader({
       {/* Unified Brief | Guión | Tomas navigation tabs (Pages 01, 04, 06, 07) */}
       <nav
         aria-label="Pasos del proyecto"
-        className="grid w-full grid-cols-3 border-b border-border px-4 sm:px-6"
+        className="mx-auto grid w-full max-w-[540px] grid-cols-3 px-4 sm:px-6"
       >
         {STAGE_TABS.map((tab) => {
           const active = tab.step === step;

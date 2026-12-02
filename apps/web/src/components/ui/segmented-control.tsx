@@ -1,0 +1,56 @@
+import {
+  SegmentedControl as SdkSegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem as SdkSegmentedControlItem,
+} from '@ui-sdk/react/segmented-control';
+import * as React from 'react';
+import { cn } from '@/lib/utils';
+
+export function SegmentedControl<T extends string = string>({
+  className,
+  children,
+  ...props
+}: Omit<React.ComponentProps<typeof SdkSegmentedControl<T>>, 'children'> & {
+  children?: React.ReactNode;
+}) {
+  return (
+    <SdkSegmentedControl
+      data-slot="segmented-control"
+      className={cn(
+        'relative inline-flex items-center rounded-lg bg-muted p-1 text-muted-foreground',
+        className,
+      )}
+      {...props}
+    >
+      <SegmentedControlIndicator
+        aria-hidden
+        className="pointer-events-none absolute rounded-md bg-background shadow-xs transition-[transform,width,height] duration-150"
+        style={{
+          left: 0,
+          top: 0,
+          width: 'var(--segmented-control-indicator-width)',
+          height: 'var(--segmented-control-indicator-height)',
+          transform:
+            'translate3d(var(--segmented-control-indicator-left, 0px), var(--segmented-control-indicator-top, 0px), 0)',
+        }}
+      />
+      {children}
+    </SdkSegmentedControl>
+  );
+}
+
+export function SegmentedControlItem({
+  className,
+  ...props
+}: React.ComponentProps<typeof SdkSegmentedControlItem>) {
+  return (
+    <SdkSegmentedControlItem
+      data-slot="segmented-control-item"
+      className={cn(
+        'relative z-10 inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer select-none data-[checked]:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
+        className,
+      )}
+      {...props}
+    />
+  );
+}

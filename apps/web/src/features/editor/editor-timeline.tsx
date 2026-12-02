@@ -211,8 +211,9 @@ export function EditorTimeline({
   }, [timeline]);
 
   // Imperatively sync ruler, timecode, snap guide, and ALL dynamic track lanes at 60/120Hz (0 React re-renders)
+  const { subscribe: subscribeClock } = clock;
   useEffect(() => {
-    return clock.subscribe((sec) => {
+    return subscribeClock((sec) => {
       if (timecodeRef.current) {
         timecodeRef.current.textContent = formatTimecode(sec);
       }
@@ -223,7 +224,7 @@ export function EditorTimeline({
         el.style.transform = shift;
       }
     });
-  }, [clock, pxPerSec, visibleLanes.length]);
+  }, [subscribeClock, pxPerSec, visibleLanes.length]);
 
   const cancelPendingDrag = () => {
     if (longPressTimerRef.current !== null) {

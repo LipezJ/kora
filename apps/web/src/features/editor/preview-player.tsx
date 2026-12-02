@@ -29,20 +29,24 @@ export function PreviewPlayer({
 }: PreviewPlayerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const internalEngineRef = useRef<WebCodecsPreviewEngine | null>(null);
-  const initialTimelineRef = useRef(timeline);
+  const latestTimelineRef = useRef(timeline);
+  latestTimelineRef.current = timeline;
 
-  // Create WebCodecs + Canvas engine once on mount and subscribe directly to imperative clock
+  const { subscribe } = clock;
+
+  // Create WebCodecs + Canvas engine ONCE on mount and subscribe directly to imperative clock
+  // (depend on stable `subscribe`, never on `clock` object which changes when playing/muted toggles!)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const engine = new WebCodecsPreviewEngine(canvas, initialTimelineRef.current);
+    const engine = new WebCodecsPreviewEngine(canvas, latestTimelineRef.current);
     internalEngineRef.current = engine;
     if (externalEngineRef) {
       externalEngineRef.current = engine;
     }
 
-    const unsubscribe = clock.subscribe((sec) => {
+    const unsubscribe = subscribe((sec) => {
       engine.renderAt(sec);
     });
 
@@ -54,7 +58,7 @@ export function PreviewPlayer({
         externalEngineRef.current = null;
       }
     };
-  }, [clock, externalEngineRef]);
+  }, [subscribe, externalEngineRef]);
 
   // Keep engine synced with document updates without remounting
   useEffect(() => {

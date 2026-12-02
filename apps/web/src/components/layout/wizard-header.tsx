@@ -89,7 +89,7 @@ export function WizardHeader({
         >
           {STAGE_TABS.map((tab) => {
             const active = tab.step === step;
-            const done = Boolean(completedSteps?.[tab.step]) && !active;
+            const done = Boolean(completedSteps?.[tab.step]);
             return (
               <button
                 key={tab.step}

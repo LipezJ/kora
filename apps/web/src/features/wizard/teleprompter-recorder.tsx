@@ -8,6 +8,7 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from '@/components/ui/toaster';
+import { mediaBasename } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 export interface TeleprompterRecorderProps {
@@ -21,12 +22,6 @@ export interface TeleprompterRecorderProps {
   onCaptureFile: (sceneId: string, file: File) => Promise<void>;
   onOpenBrandClips?: () => void;
   onClose: () => void;
-}
-
-function mediaBasename(path?: string): string | null {
-  if (!path) return null;
-  const parts = path.split('/');
-  return parts[parts.length - 1] || null;
 }
 
 export function TeleprompterRecorder({

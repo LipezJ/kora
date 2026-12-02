@@ -1,22 +1,12 @@
-import {
-  ArrowsDownUp as ArrowUpDown,
-  Check,
-  MagnifyingGlass as Search,
-  Plus,
-} from '@phosphor-icons/react';
+import { ArrowsDownUp as ArrowUpDown, Check, Plus } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
-import { KoraSettingsButton } from '@/components/layout/kora-settings-button';
+import { FloatingActionButton, SearchableTabHeader } from '@/components/layout/tab-header';
 import { ProjectsEmptyIcon } from '@/components/ui/empty-state-icons';
+import { formatTimecode } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 
 type ProjectFilter = 'all' | 'drafts' | 'exported';
-
-function formatDuration(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
 
 export interface ProjectsHomeProps {
   onNewProject: () => void;
@@ -55,56 +45,26 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
 
   return (
     <div className="flex min-h-[calc(100dvh-3.5rem)] w-full flex-col px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top,0px))] sm:px-6">
-      {/* Header (Pages 12 & 19) */}
-      {searchOpen ? (
-        <header className="flex h-11 items-center gap-2.5">
-          <div className="flex h-10 flex-1 items-center gap-2 rounded-full bg-card px-3.5">
-            <Search className="size-4 shrink-0 text-muted-foreground" />
-            <input
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar proyectos..."
-              className="w-full bg-transparent text-foreground placeholder:text-muted-foreground focus:outline-none"
-            />
-          </div>
+      <SearchableTabHeader
+        title="Proyectos"
+        searchPlaceholder="Buscar proyectos..."
+        searchAriaLabel="Buscar proyectos"
+        showSearchButton={hasAnyProjects}
+        searchOpen={searchOpen}
+        query={query}
+        onSearchOpenChange={setSearchOpen}
+        onQueryChange={setQuery}
+        extraActions={
           <button
             type="button"
-            onClick={() => {
-              setSearchOpen(false);
-              setQuery('');
-            }}
-            className="text-sm font-medium text-foreground cursor-pointer"
+            aria-label="Cambiar orden"
+            onClick={() => setSortNewestFirst((prev) => !prev)}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
           >
-            Cancelar
+            <ArrowUpDown className="size-4.5" />
           </button>
-        </header>
-      ) : (
-        <header className="flex h-11 items-center justify-between">
-          <h1 className="text-[28px] font-bold leading-none tracking-tight">Proyectos</h1>
-          <div className="flex items-center gap-1.5">
-            {hasAnyProjects ? (
-              <button
-                type="button"
-                aria-label="Buscar proyectos"
-                onClick={() => setSearchOpen(true)}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
-              >
-                <Search className="size-5" />
-              </button>
-            ) : null}
-            <button
-              type="button"
-              aria-label="Cambiar orden"
-              onClick={() => setSortNewestFirst((prev) => !prev)}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
-            >
-              <ArrowUpDown className="size-4.5" />
-            </button>
-            <KoraSettingsButton />
-          </div>
-        </header>
-      )}
+        }
+      />
 
       {/* Filter Pills when there are projects (Page 12) */}
       {hasAnyProjects ? (
@@ -189,7 +149,7 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
                     {proj.title}
                   </div>
                   <div className="truncate text-[10.5px] text-muted-foreground">
-                    {proj.sceneCount} esc · {formatDuration(proj.targetDurationSec)}
+                    {proj.sceneCount} esc · {formatTimecode(proj.targetDurationSec)}
                   </div>
                 </div>
               </button>
@@ -198,18 +158,8 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
         </div>
       ) : null}
 
-      {/* Floating White Rounded-Square FAB (Page 12) */}
       {hasAnyProjects ? (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-30 flex w-full justify-end px-4 sm:px-6">
-          <button
-            type="button"
-            aria-label="Nuevo proyecto"
-            onClick={onNewProject}
-            className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-xl transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
-          >
-            <Plus className="size-6" strokeWidth={2.2} />
-          </button>
-        </div>
+        <FloatingActionButton ariaLabel="Nuevo proyecto" onClick={onNewProject} />
       ) : null}
     </div>
   );

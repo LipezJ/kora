@@ -2,13 +2,11 @@ import type { Idea, IdeaKind } from '@kora/shared';
 import {
   FileText,
   LinkSimple as Link2,
-  MagnifyingGlass as Search,
   NoteBlank,
   PencilSimple,
   Plus,
   PlusSquare,
   Trash,
-  X,
 } from '@phosphor-icons/react';
 import {
   createMenuController,
@@ -18,21 +16,16 @@ import {
   MenuItem,
 } from '@ui-sdk/react/menu';
 import { useEffect, useMemo, useState } from 'react';
-import { KoraSettingsButton } from '@/components/layout/kora-settings-button';
+import { FloatingActionButton, SearchableTabHeader } from '@/components/layout/tab-header';
 import { IdeasEmptyIcon } from '@/components/ui/empty-state-icons';
 import { toast } from '@/components/ui/toaster';
+import { formatRelativeDate, mediaBasename, triggerHaptic } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 import { IdeaBriefForm, IdeaReferenceSetForm, IdeaScriptForm } from './idea-forms';
-import { formatRelativeDate, NewScriptIdeaSheet } from './idea-pickers';
+import { NewScriptIdeaSheet } from './idea-pickers';
 
 const STICKY_COLORS = ['#D9D2FF', '#F8C6D4', '#FCE588', '#B8EED0'] as const;
-
-function mediaBasename(path?: string): string | null {
-  if (!path) return null;
-  const parts = path.split('/');
-  return parts[parts.length - 1] || null;
-}
 
 export interface IdeasViewProps {
   onProjectCreatedFromIdea: (projectId: string, title: string, startStep: 1 | 2) => void;
@@ -152,56 +145,15 @@ export function IdeasView({ onProjectCreatedFromIdea }: IdeasViewProps) {
 
   return (
     <div className="flex min-h-[calc(100dvh-3.5rem)] w-full flex-col px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top,0px))] sm:px-6">
-      {/* Header (Pages 41, 43, 47) */}
-      {searchOpen ? (
-        <header className="flex h-11 items-center gap-2.5">
-          <div className="flex h-10 flex-1 items-center gap-2 rounded-full border border-border bg-card px-3.5">
-            <Search className="size-4 shrink-0 text-muted-foreground" />
-            <input
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar en Ideas..."
-              className="w-full bg-transparent text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none"
-            />
-            {query ? (
-              <button
-                type="button"
-                aria-label="Limpiar"
-                onClick={() => setQuery('')}
-                className="flex h-5 w-5 items-center justify-center rounded-full bg-secondary text-foreground cursor-pointer"
-              >
-                <X className="size-3" />
-              </button>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setSearchOpen(false);
-              setQuery('');
-            }}
-            className="text-sm font-medium text-foreground cursor-pointer"
-          >
-            Cancelar
-          </button>
-        </header>
-      ) : (
-        <header className="flex h-11 items-center justify-between">
-          <h1 className="text-[28px] font-bold leading-none tracking-tight">Ideas</h1>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              aria-label="Buscar en Ideas"
-              onClick={() => setSearchOpen(true)}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground active:scale-[0.94] cursor-pointer"
-            >
-              <Search className="size-5" />
-            </button>
-            <KoraSettingsButton />
-          </div>
-        </header>
-      )}
+      <SearchableTabHeader
+        title="Ideas"
+        searchPlaceholder="Buscar en Ideas..."
+        searchAriaLabel="Buscar en Ideas"
+        searchOpen={searchOpen}
+        query={query}
+        onSearchOpenChange={setSearchOpen}
+        onQueryChange={setQuery}
+      />
 
       {/* 3 Category Icon Tabs (Pages 41, 43, 47 exact) */}
       <div className="mt-4 flex items-center gap-4">
@@ -401,13 +353,7 @@ export function IdeasView({ onProjectCreatedFromIdea }: IdeasViewProps) {
         controller={menuController}
         onOpenChange={(open) => {
           setMenuOpen(open);
-          if (open && 'vibrate' in navigator) {
-            try {
-              navigator.vibrate(10);
-            } catch {
-              // ignore
-            }
-          }
+          if (open) triggerHaptic(10);
         }}
       >
         <MenuContent<Idea>
@@ -456,18 +402,8 @@ export function IdeasView({ onProjectCreatedFromIdea }: IdeasViewProps) {
         </MenuContent>
       </Menu>
 
-      {/* Floating + FAB */}
       {tabIdeas.length > 0 ? (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-30 flex w-full justify-end px-4 sm:px-6">
-          <button
-            type="button"
-            aria-label={emptyCopy.cta}
-            onClick={handleOpenCreate}
-            className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-xl transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
-          >
-            <Plus className="size-6" />
-          </button>
-        </div>
+        <FloatingActionButton ariaLabel={emptyCopy.cta} onClick={handleOpenCreate} />
       ) : null}
 
       {/* New Script Idea Sheet (Pages 44 & 45 exact) */}

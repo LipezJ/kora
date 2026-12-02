@@ -1,11 +1,9 @@
 import type { BrandSummary } from '@kora/shared';
 import {
   Copy,
-  MagnifyingGlass as Search,
   PencilSimple as Pencil,
   Plus,
   Trash as Trash2,
-  X,
 } from '@phosphor-icons/react';
 import {
   createMenuController,
@@ -15,17 +13,12 @@ import {
   MenuItem,
 } from '@ui-sdk/react/menu';
 import { useEffect, useMemo, useState } from 'react';
-import { KoraSettingsButton } from '@/components/layout/kora-settings-button';
+import { FloatingActionButton, SearchableTabHeader } from '@/components/layout/tab-header';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { BrandsEmptyIcon } from '@/components/ui/empty-state-icons';
 import { toast } from '@/components/ui/toaster';
+import { mediaBasename, triggerHaptic } from '@/lib/format';
 import { useStudio } from '@/store/studio-context';
-
-function mediaBasename(path?: string): string | null {
-  if (!path) return null;
-  const parts = path.split('/');
-  return parts[parts.length - 1] || null;
-}
 
 function BrandCardContent({
   brand,
@@ -162,58 +155,16 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
 
   return (
     <div className="flex min-h-[calc(100dvh-3.5rem)] w-full flex-col px-4 pb-24 pt-[max(1rem,env(safe-area-inset-top,0px))] sm:px-6">
-      {/* Header (Pages 18 & 24) */}
-      {searchOpen ? (
-        <header className="flex h-11 items-center gap-2.5">
-          <div className="flex h-10 flex-1 items-center gap-2 rounded-full border border-border bg-card px-3.5">
-            <Search className="size-4 shrink-0 text-muted-foreground" />
-            <input
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar marcas..."
-              className="w-full bg-transparent text-foreground placeholder:text-muted-foreground focus:outline-none"
-            />
-            {query ? (
-              <button
-                type="button"
-                aria-label="Limpiar"
-                onClick={() => setQuery('')}
-                className="flex h-5 w-5 items-center justify-center rounded-full bg-secondary text-foreground cursor-pointer"
-              >
-                <X className="size-3" />
-              </button>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setSearchOpen(false);
-              setQuery('');
-            }}
-            className="text-sm font-medium text-foreground cursor-pointer"
-          >
-            Cancelar
-          </button>
-        </header>
-      ) : (
-        <header className="flex h-11 items-center justify-between">
-          <h1 className="text-[28px] font-bold leading-none tracking-tight">Marcas</h1>
-          <div className="flex items-center gap-1.5">
-            {hasAny ? (
-              <button
-                type="button"
-                aria-label="Buscar marcas"
-                onClick={() => setSearchOpen(true)}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground active:scale-[0.94] cursor-pointer"
-              >
-                <Search className="size-5" />
-              </button>
-            ) : null}
-            <KoraSettingsButton />
-          </div>
-        </header>
-      )}
+      <SearchableTabHeader
+        title="Marcas"
+        searchPlaceholder="Buscar marcas..."
+        searchAriaLabel="Buscar marcas"
+        showSearchButton={hasAny}
+        searchOpen={searchOpen}
+        query={query}
+        onSearchOpenChange={setSearchOpen}
+        onQueryChange={setQuery}
+      />
 
       {/* Empty State (Page 24 exact) */}
       {!state.brandsLoading && !hasAny ? (
@@ -284,13 +235,7 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
         controller={menuController}
         onOpenChange={(open) => {
           setMenuOpen(open);
-          if (open && 'vibrate' in navigator) {
-            try {
-              navigator.vibrate(10);
-            } catch {
-              // ignore
-            }
-          }
+          if (open) triggerHaptic(10);
         }}
       >
         <MenuContent<BrandSummary>
@@ -339,19 +284,7 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
         </MenuContent>
       </Menu>
 
-      {/* Floating Rounded-Square FAB (Page 18) */}
-      {hasAny ? (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-30 flex w-full justify-end px-4 sm:px-6">
-          <button
-            type="button"
-            aria-label="Añadir marca"
-            onClick={onAddBrand}
-            className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-xl transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
-          >
-            <Plus className="size-6" />
-          </button>
-        </div>
-      ) : null}
+      {hasAny ? <FloatingActionButton ariaLabel="Añadir marca" onClick={onAddBrand} /> : null}
 
       {/* Delete Confirmation Dialog (Page 34 exact) */}
       <Dialog open={Boolean(confirmDelete)} onOpenChange={(o) => !o && setConfirmDelete(null)}>

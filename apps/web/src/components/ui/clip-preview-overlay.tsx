@@ -1,5 +1,6 @@
 import { SpeakerHigh, SpeakerSlash, X } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
+import { formatTimecode } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 export interface ClipPreviewAction {
@@ -20,13 +21,6 @@ export interface ClipPreviewOverlayProps {
   durationSec?: number;
   actions: ClipPreviewAction[];
   onClose: () => void;
-}
-
-function formatSec(sec: number): string {
-  const safe = Number.isFinite(sec) && sec > 0 ? sec : 0;
-  const m = Math.floor(safe / 60);
-  const s = Math.floor(safe % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 export function ClipPreviewOverlay({
@@ -219,8 +213,8 @@ export function ClipPreviewOverlay({
             />
             <div className="flex items-center justify-between text-[12px] tabular-nums">
               <span className="font-medium text-white">
-                {formatSec(currentTime)}{' '}
-                <span className="text-white/55">/ {formatSec(effectiveDuration)}</span>
+                {formatTimecode(currentTime)}{' '}
+                <span className="text-white/55">/ {formatTimecode(effectiveDuration)}</span>
               </span>
               <button
                 type="button"

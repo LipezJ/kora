@@ -11,18 +11,137 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { formatRelativeDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 const SCRIPT_ICON_COLORS = ['#D9D2FF', '#F8C6D4', '#FCE588', '#B8EED0'] as const;
 
-export function formatRelativeDate(iso: string): string {
-  const date = new Date(iso);
-  const now = new Date();
-  const diffDays = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24));
-  if (diffDays <= 0) return 'hoy';
-  if (diffDays === 1) return 'ayer';
-  return date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+function resolveBrandName(brands: BrandSummary[], brandId?: string): string {
+  return brandId ? brands.find((b) => b.id === brandId)?.name ?? 'Sin marca' : 'Sin marca';
 }
+
+/* -------------------------------------------------------------------------- */
+/* Shared Radio Lists (eliminates duplication across NewProject/Script/Brief) */
+/* -------------------------------------------------------------------------- */
+
+function BriefRadioList({
+  briefs,
+  brands,
+  referenceIdeas = [],
+  selectedId,
+  onSelect,
+}: {
+  briefs: Idea[];
+  brands: BrandSummary[];
+  referenceIdeas?: Idea[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <div className="flex max-h-[46dvh] flex-col gap-2 overflow-y-auto">
+      {briefs.map((brief) => {
+        const active = selectedId === brief.id;
+        const refNames = brief.referenceIds
+          .map((id) => referenceIdeas.find((r) => r.id === id)?.title)
+          .filter(Boolean)
+          .join(', ');
+        return (
+          <button
+            key={brief.id}
+            type="button"
+            onClick={() => onSelect(brief.id)}
+            className="flex items-center justify-between gap-3 rounded-2xl p-2 text-left transition-colors hover:bg-secondary/50 cursor-pointer"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-secondary text-foreground">
+                <FileText className="size-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-[15px] font-semibold">
+                  {brief.text || brief.title}
+                </div>
+                <div className="truncate text-xs text-muted-foreground">
+                  {resolveBrandName(brands, brief.brandId)}
+                  {refNames ? ` · ${refNames}` : ''} · {formatRelativeDate(brief.updatedAt)}
+                </div>
+              </div>
+            </div>
+            <span
+              className={cn(
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors',
+                active
+                  ? 'border-primary bg-primary text-primary-foreground'
+                  : 'border-border bg-transparent',
+              )}
+            >
+              {active ? <Check className="size-3.5" weight="bold" /> : null}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ScriptRadioList({
+  scripts,
+  brands,
+  selectedId,
+  onSelect,
+}: {
+  scripts: Idea[];
+  brands: BrandSummary[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <div className="flex max-h-[46dvh] flex-col gap-2 overflow-y-auto">
+      {scripts.map((script, idx) => {
+        const active = selectedId === script.id;
+        const dur = Math.round(script.scenes.reduce((acc, s) => acc + s.targetDurationSec, 0));
+        const iconBg = script.noteColor ?? SCRIPT_ICON_COLORS[idx % SCRIPT_ICON_COLORS.length];
+        return (
+          <button
+            key={script.id}
+            type="button"
+            onClick={() => onSelect(script.id)}
+            className="flex items-center justify-between gap-3 rounded-2xl p-2 text-left transition-colors hover:bg-secondary/50 cursor-pointer"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-[#151214]"
+                style={{ backgroundColor: iconBg }}
+              >
+                <ListBullets className="size-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-[15px] font-semibold">{script.title}</div>
+                <div className="truncate text-xs text-muted-foreground">
+                  {script.scenes.length} {script.scenes.length === 1 ? 'escena' : 'escenas'} ·{' '}
+                  {dur} s · {resolveBrandName(brands, script.brandId)}
+                </div>
+              </div>
+            </div>
+            <span
+              className={cn(
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors',
+                active
+                  ? 'border-primary bg-primary text-primary-foreground'
+                  : 'border-border bg-transparent',
+              )}
+            >
+              {active ? <Check className="size-3.5" weight="bold" /> : null}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 1. NewProjectSheet (Pages 49, 50, 52)                                      */
+/* -------------------------------------------------------------------------- */
 
 export interface NewProjectSheetProps {
   open: boolean;
@@ -58,25 +177,6 @@ export function NewProjectSheet({
       setBusy(false);
     }
   }, [open]);
-
-  const brandName = (brandId?: string) =>
-    brandId ? brands.find((b) => b.id === brandId)?.name ?? 'Sin marca' : 'Sin marca';
-
-  const refNamesForBrief = (brief: Idea) =>
-    brief.referenceIds
-      .map((id) => referenceIdeas.find((r) => r.id === id)?.title)
-      .filter(Boolean)
-      .join(', ');
-
-  const openBriefPicker = () => {
-    setView('brief');
-    setSelectedId(briefIdeas[0]?.id ?? null);
-  };
-
-  const openScriptPicker = () => {
-    setView('script');
-    setSelectedId(scriptIdeas[0]?.id ?? null);
-  };
 
   const handleConfirmBrief = async () => {
     const picked = briefIdeas.find((b) => b.id === selectedId);
@@ -136,7 +236,10 @@ export function NewProjectSheet({
 
               <button
                 type="button"
-                onClick={openBriefPicker}
+                onClick={() => {
+                  setView('brief');
+                  setSelectedId(briefIdeas[0]?.id ?? null);
+                }}
                 className="flex items-center justify-between gap-3 rounded-[20px] border border-border bg-card p-3.5 text-left transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.985] cursor-pointer"
               >
                 <div className="flex min-w-0 items-center gap-3">
@@ -155,7 +258,10 @@ export function NewProjectSheet({
 
               <button
                 type="button"
-                onClick={openScriptPicker}
+                onClick={() => {
+                  setView('script');
+                  setSelectedId(scriptIdeas[0]?.id ?? null);
+                }}
                 className="flex items-center justify-between gap-3 rounded-[20px] border border-border bg-card p-3.5 text-left transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.985] cursor-pointer"
               >
                 <div className="flex min-w-0 items-center gap-3">
@@ -193,46 +299,13 @@ export function NewProjectSheet({
               </p>
             ) : (
               <>
-                <div className="flex max-h-[46dvh] flex-col gap-2 overflow-y-auto">
-                  {briefIdeas.map((brief) => {
-                    const active = selectedId === brief.id;
-                    const refs = refNamesForBrief(brief);
-                    return (
-                      <button
-                        key={brief.id}
-                        type="button"
-                        onClick={() => setSelectedId(brief.id)}
-                        className="flex items-center justify-between gap-3 rounded-2xl p-2 text-left transition-colors hover:bg-secondary/50 cursor-pointer"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-secondary text-foreground">
-                            <FileText className="size-5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="truncate text-[15px] font-semibold">
-                              {brief.text || brief.title}
-                            </div>
-                            <div className="truncate text-xs text-muted-foreground">
-                              {brandName(brief.brandId)}
-                              {refs ? ` · ${refs}` : ''} · {formatRelativeDate(brief.updatedAt)}
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors',
-                            active
-                              ? 'border-primary bg-primary text-primary-foreground'
-                              : 'border-border bg-transparent',
-                          )}
-                        >
-                          {active ? <Check className="size-3.5" weight="bold" /> : null}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
+                <BriefRadioList
+                  briefs={briefIdeas}
+                  brands={brands}
+                  referenceIdeas={referenceIdeas}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                />
                 <button
                   type="button"
                   disabled={!selectedId || busy}
@@ -264,52 +337,12 @@ export function NewProjectSheet({
               </p>
             ) : (
               <>
-                <div className="flex max-h-[46dvh] flex-col gap-2 overflow-y-auto">
-                  {scriptIdeas.map((script, idx) => {
-                    const active = selectedId === script.id;
-                    const dur = Math.round(
-                      script.scenes.reduce((acc, s) => acc + s.targetDurationSec, 0),
-                    );
-                    const iconBg =
-                      script.noteColor ?? SCRIPT_ICON_COLORS[idx % SCRIPT_ICON_COLORS.length];
-                    return (
-                      <button
-                        key={script.id}
-                        type="button"
-                        onClick={() => setSelectedId(script.id)}
-                        className="flex items-center justify-between gap-3 rounded-2xl p-2 text-left transition-colors hover:bg-secondary/50 cursor-pointer"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div
-                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-[#151214]"
-                            style={{ backgroundColor: iconBg }}
-                          >
-                            <ListBullets className="size-5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="truncate text-[15px] font-semibold">{script.title}</div>
-                            <div className="truncate text-xs text-muted-foreground">
-                              {script.scenes.length}{' '}
-                              {script.scenes.length === 1 ? 'escena' : 'escenas'} · {dur} s ·{' '}
-                              {brandName(script.brandId)}
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors',
-                            active
-                              ? 'border-primary bg-primary text-primary-foreground'
-                              : 'border-border bg-transparent',
-                          )}
-                        >
-                          {active ? <Check className="size-3.5" weight="bold" /> : null}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
+                <ScriptRadioList
+                  scripts={scriptIdeas}
+                  brands={brands}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                />
                 <button
                   type="button"
                   disabled={!selectedId || busy}
@@ -326,6 +359,10 @@ export function NewProjectSheet({
     </Sheet>
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/* 2. PickScriptDrawer (reused in BriefStep)                                  */
+/* -------------------------------------------------------------------------- */
 
 export interface PickScriptDrawerProps {
   open: boolean;
@@ -349,9 +386,6 @@ export function PickScriptDrawer({
     if (open) setSelectedId(scripts[0]?.id ?? null);
   }, [open, scripts]);
 
-  const brandName = (brandId?: string) =>
-    brandId ? brands.find((b) => b.id === brandId)?.name ?? 'Sin marca' : 'Sin marca';
-
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom">
@@ -364,52 +398,12 @@ export function PickScriptDrawer({
             </p>
           ) : (
             <>
-              <div className="flex max-h-[46dvh] flex-col gap-2 overflow-y-auto">
-                {scripts.map((script, idx) => {
-                  const active = selectedId === script.id;
-                  const dur = Math.round(
-                    script.scenes.reduce((acc, s) => acc + s.targetDurationSec, 0),
-                  );
-                  const iconBg =
-                    script.noteColor ?? SCRIPT_ICON_COLORS[idx % SCRIPT_ICON_COLORS.length];
-                  return (
-                    <button
-                      key={script.id}
-                      type="button"
-                      onClick={() => setSelectedId(script.id)}
-                      className="flex items-center justify-between gap-3 rounded-2xl p-2 text-left transition-colors hover:bg-secondary/50 cursor-pointer"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div
-                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-[#151214]"
-                          style={{ backgroundColor: iconBg }}
-                        >
-                          <ListBullets className="size-5" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="truncate text-[15px] font-semibold">{script.title}</div>
-                          <div className="truncate text-xs text-muted-foreground">
-                            {script.scenes.length}{' '}
-                            {script.scenes.length === 1 ? 'escena' : 'escenas'} · {dur} s ·{' '}
-                            {brandName(script.brandId)}
-                          </div>
-                        </div>
-                      </div>
-                      <span
-                        className={cn(
-                          'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors',
-                          active
-                            ? 'border-primary bg-primary text-primary-foreground'
-                            : 'border-border bg-transparent',
-                        )}
-                      >
-                        {active ? <Check className="size-3.5" weight="bold" /> : null}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
+              <ScriptRadioList
+                scripts={scripts}
+                brands={brands}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+              />
               <button
                 type="button"
                 disabled={!selectedId || busy}
@@ -435,6 +429,10 @@ export function PickScriptDrawer({
     </Sheet>
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/* 3. PickReferenceSetDrawer                                                  */
+/* -------------------------------------------------------------------------- */
 
 export interface PickReferenceSetDrawerProps {
   open: boolean;
@@ -480,8 +478,7 @@ export function PickReferenceSetDrawer({
                     <div className="min-w-0">
                       <div className="truncate text-[14.5px] font-semibold">{set.title}</div>
                       <div className="text-xs text-muted-foreground">
-                        {set.items.length}{' '}
-                        {set.items.length === 1 ? 'referencia' : 'referencias'}
+                        {set.items.length} {set.items.length === 1 ? 'referencia' : 'referencias'}
                       </div>
                     </div>
                   </div>
@@ -495,6 +492,10 @@ export function PickReferenceSetDrawer({
     </Sheet>
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/* 4. NewScriptIdeaSheet (Pages 44 & 45)                                      */
+/* -------------------------------------------------------------------------- */
 
 export interface NewScriptIdeaSheetProps {
   open: boolean;
@@ -522,9 +523,6 @@ export function NewScriptIdeaSheet({
       setSelectedId(null);
     }
   }, [open]);
-
-  const brandName = (brandId?: string) =>
-    brandId ? brands.find((b) => b.id === brandId)?.name ?? 'Sin marca' : 'Sin marca';
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -597,44 +595,12 @@ export function NewScriptIdeaSheet({
               </p>
             ) : (
               <>
-                <div className="flex max-h-[46dvh] flex-col gap-2 overflow-y-auto">
-                  {briefIdeas.map((brief) => {
-                    const active = selectedId === brief.id;
-                    return (
-                      <button
-                        key={brief.id}
-                        type="button"
-                        onClick={() => setSelectedId(brief.id)}
-                        className="flex items-center justify-between gap-3 rounded-2xl p-2 text-left transition-colors hover:bg-secondary/50 cursor-pointer"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-secondary text-foreground">
-                            <FileText className="size-5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="truncate text-[15px] font-semibold">
-                              {brief.text || brief.title}
-                            </div>
-                            <div className="truncate text-xs text-muted-foreground">
-                              {brandName(brief.brandId)} · {formatRelativeDate(brief.updatedAt)}
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors',
-                            active
-                              ? 'border-primary bg-primary text-primary-foreground'
-                              : 'border-border bg-transparent',
-                          )}
-                        >
-                          {active ? <Check className="size-3.5" weight="bold" /> : null}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
+                <BriefRadioList
+                  briefs={briefIdeas}
+                  brands={brands}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                />
                 <button
                   type="button"
                   disabled={!selectedId}

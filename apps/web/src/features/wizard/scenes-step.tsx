@@ -12,27 +12,17 @@ import {
 } from '@phosphor-icons/react';
 import { FileInput, FileInputTrigger } from '@ui-sdk/react/file-input';
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { WizardHeader, type WizardStage } from '@/components/layout/wizard-header';
 import { ClipPreviewOverlay } from '@/components/ui/clip-preview-overlay';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { toast } from '@/components/ui/toaster';
+import { useLongPress } from '@/hooks/use-long-press';
+import { formatTimecode, mediaBasename } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 import { getSceneNoteStyle } from './script-step';
 import { TeleprompterRecorder } from './teleprompter-recorder';
-
-function mediaBasename(path?: string): string | null {
-  if (!path) return null;
-  const parts = path.split('/');
-  return parts[parts.length - 1] || null;
-}
-
-function formatSec(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
 
 export interface ScenesStepProps {
   projectTitle: string;
@@ -54,45 +44,9 @@ export function ScenesStep({
   const [recorderOpen, setRecorderOpen] = useState(false);
   const [brandClipsOpen, setBrandClipsOpen] = useState(false);
   const [peekTake, setPeekTake] = useState<{ take: SceneTake; index: number } | null>(null);
-
-  const holdTimerRef = useRef<number | null>(null);
-  const holdStartRef = useRef<{ x: number; y: number } | null>(null);
-  const longPressFiredRef = useRef(false);
-
-  const clearTakeHold = () => {
-    if (holdTimerRef.current !== null) {
-      window.clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-    holdStartRef.current = null;
-  };
-
-  const startTakeHold = (take: SceneTake, index: number, e: React.PointerEvent) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    longPressFiredRef.current = false;
-    holdStartRef.current = { x: e.clientX, y: e.clientY };
-    clearTakeHold();
-    holdTimerRef.current = window.setTimeout(() => {
-      longPressFiredRef.current = true;
-      if ('vibrate' in navigator) {
-        try {
-          navigator.vibrate(10);
-        } catch {
-          // ignore
-        }
-      }
-      setPeekTake({ take, index });
-    }, 420);
-  };
-
-  const moveTakeHold = (e: React.PointerEvent) => {
-    if (!holdStartRef.current) return;
-    if (Math.hypot(e.clientX - holdStartRef.current.x, e.clientY - holdStartRef.current.y) > 8) {
-      clearTakeHold();
-    }
-  };
-
-  useEffect(() => () => clearTakeHold(), []);
+  const takeLongPress = useLongPress<{ take: SceneTake; index: number }>({
+    onLongPress: setPeekTake,
+  });
 
   const scenes = state.scenes;
 
@@ -284,10 +238,7 @@ export function ScenesStep({
                       null
                     }
                     onValueChange={(val) => {
-                      if (longPressFiredRef.current) {
-                        longPressFiredRef.current = false;
-                        return;
-                      }
+                      if (takeLongPress.consumeLongPress()) return;
                       if (val) void selectTake(activeScene.id, val);
                     }}
                     className="flex shrink-0 items-stretch gap-2.5"
@@ -305,16 +256,7 @@ export function ScenesStep({
                           key={take.id}
                           value={take.id}
                           label={`Toma ${idx + 1}`}
-                          onPointerDown={(e) => startTakeHold(take, idx, e)}
-                          onPointerMove={moveTakeHold}
-                          onPointerUp={clearTakeHold}
-                          onPointerCancel={clearTakeHold}
-                          onPointerLeave={clearTakeHold}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            clearTakeHold();
-                            setPeekTake({ take, index: idx });
-                          }}
+                          {...takeLongPress.getHandlers({ take, index: idx })}
                           className={cn(
                             'relative h-[136px] w-[84px] shrink-0 overflow-hidden rounded-2xl bg-card select-none outline-none transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
                             isSelected
@@ -334,7 +276,7 @@ export function ScenesStep({
                             </div>
                           )}
                           <span className="absolute bottom-1.5 right-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
-                            {formatSec(take.durationSec)}
+                            {formatTimecode(take.durationSec)}
                           </span>
                         </ListboxItem>
                       );
@@ -471,7 +413,7 @@ export function ScenesStep({
             }
             badge={
               peekTake
-                ? `Toma ${peekTake.index + 1} · ${formatSec(peekTake.take.durationSec)}`
+                ? `Toma ${peekTake.index + 1} · ${formatTimecode(peekTake.take.durationSec)}`
                 : ''
             }
             durationSec={peekTake?.take.durationSec}

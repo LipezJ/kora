@@ -1,13 +1,10 @@
 import { PencilSimple as Pencil, Sparkle as Sparkles } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { Drawer, DrawerActionHeader, DrawerContent } from '@/components/ui/drawer';
+import { formatDurationChip } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
-export function formatDurationChip(sec: number): string {
-  if (sec < 60) return `${sec} s`;
-  if (sec % 60 === 0) return `${sec / 60} min`;
-  return `${Math.floor(sec / 60)}m ${sec % 60}s`;
-}
+export { formatDurationChip };
 
 export interface DurationPickerFieldProps {
   label?: string;

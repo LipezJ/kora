@@ -14,21 +14,9 @@ import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ClipPreviewOverlay } from '@/components/ui/clip-preview-overlay';
 import { toast } from '@/components/ui/toaster';
+import { formatTimecode, mediaBasename } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
-
-function mediaBasename(path?: string): string | null {
-  if (!path) return null;
-  const parts = path.split('/');
-  return parts[parts.length - 1] || null;
-}
-
-function formatDuration(sec?: number): string {
-  if (!sec || !Number.isFinite(sec)) return '0:00';
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
 
 export interface BrandDetailViewProps {
   brand: BrandSummary;
@@ -190,7 +178,7 @@ export function BrandDetailView({
                   )}
                   {item.kind === 'video' ? (
                     <span className="absolute bottom-2 left-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
-                      {formatDuration(item.durationSec)}
+                      {formatTimecode(item.durationSec)}
                     </span>
                   ) : item.kind === 'image' ? (
                     <span className="absolute bottom-2 left-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
@@ -405,7 +393,7 @@ export function BrandDetailView({
                     ) : null}
                     <span className="relative rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                       {item.kind === 'video'
-                        ? formatDuration(item.durationSec)
+                        ? formatTimecode(item.durationSec)
                         : item.kind === 'image'
                           ? 'Foto'
                           : item.kind.toUpperCase()}

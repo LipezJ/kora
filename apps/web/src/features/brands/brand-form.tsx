@@ -17,6 +17,7 @@ import { DrawerActionHeader } from '@/components/ui/drawer';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { toast } from '@/components/ui/toaster';
+import { mediaBasename } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 
@@ -73,12 +74,6 @@ function hexToHsv(hex: string): { h: number; s: number; v: number } {
   const s = max === 0 ? 0 : (d / max) * 100;
   const v = max * 100;
   return { h: Math.round(h), s: Math.round(s), v: Math.round(v) };
-}
-
-function mediaBasename(path?: string): string | null {
-  if (!path) return null;
-  const parts = path.split('/');
-  return parts[parts.length - 1] || null;
 }
 
 export interface BrandFormViewProps {

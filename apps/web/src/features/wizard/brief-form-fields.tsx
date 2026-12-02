@@ -15,18 +15,13 @@ import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { DurationPickerField, formatDurationChip } from '@/components/ui/duration-picker';
 import { toast } from '@/components/ui/toaster';
 import { PickReferenceSetDrawer } from '@/features/ideas/idea-pickers';
+import { mediaBasename } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 export { formatDurationChip };
 
 const PRESET_DURATIONS = [15, 30, 60, 90] as const;
 const FORMAT_STYLES = ['Review', 'Demo', 'Talking head', 'Tutorial', 'Showcase', 'Hook pop'];
-
-function mediaBasename(path?: string): string | null {
-  if (!path) return null;
-  const parts = path.split('/');
-  return parts[parts.length - 1] || null;
-}
 
 export interface BriefFormFieldsProps {
   brands: BrandSummary[];

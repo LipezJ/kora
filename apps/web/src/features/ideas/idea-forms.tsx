@@ -14,6 +14,7 @@ import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { toast } from '@/components/ui/toaster';
 import { BriefFormFields } from '@/features/wizard/brief-form-fields';
 import { SceneCardList, SceneEditDrawer } from '@/features/wizard/script-scene-editor';
+import { useSceneDrawer } from '@/hooks/use-scene-drawer';
 import { useStudio } from '@/store/studio-context';
 
 const STICKY_COLORS = ['#D9D2FF', '#F8C6D4', '#FCE588', '#B8EED0'] as const;
@@ -263,50 +264,30 @@ export function IdeaScriptForm({
           },
         ],
   );
-  const [drawerMode, setDrawerMode] = useState<null | 'edit' | 'create'>(null);
-  const [editIdx, setEditIdx] = useState<number>(0);
-  const [draftTitle, setDraftTitle] = useState('');
-  const [draftSpoken, setDraftSpoken] = useState('');
-  const [draftHint, setDraftHint] = useState('');
-  const [draftDur, setDraftDur] = useState(5);
+  const drawer = useSceneDrawer();
   const [saving, setSaving] = useState(false);
 
   const totalSec = Math.round(scenes.reduce((acc, s) => acc + s.targetDurationSec, 0));
 
   const openSceneDrawer = (idx: number) => {
     const sc = scenes[idx];
-    if (!sc) return;
-    setDrawerMode('edit');
-    setEditIdx(idx);
-    setDraftTitle(sc.title);
-    setDraftSpoken(sc.spokenText);
-    setDraftHint(sc.recordingHint);
-    setDraftDur(Math.round(sc.targetDurationSec));
-  };
-
-  const openCreateScene = () => {
-    setDrawerMode('create');
-    setEditIdx(scenes.length);
-    setDraftTitle(`Escena ${scenes.length + 1}`);
-    setDraftSpoken('');
-    setDraftHint('');
-    setDraftDur(5);
+    if (sc) drawer.openEdit(sc, idx);
   };
 
   const handleConfirmScene = () => {
     const nextScene: IdeaSceneDraft = {
-      title: draftTitle.trim() || `Escena ${editIdx + 1}`,
-      spokenText: draftSpoken.trim(),
-      recordingHint: draftHint.trim(),
-      targetDurationSec: Math.max(1, draftDur),
+      title: drawer.title.trim() || `Escena ${drawer.sceneIndex + 1}`,
+      spokenText: drawer.spokenText.trim(),
+      recordingHint: drawer.recordingHint.trim(),
+      targetDurationSec: Math.max(1, drawer.durationSec),
       requiresRecording: true,
     };
-    if (drawerMode === 'create') {
+    if (drawer.mode === 'create') {
       setScenes((prev) => [...prev, nextScene]);
     } else {
-      setScenes((prev) => prev.map((s, i) => (i === editIdx ? nextScene : s)));
+      setScenes((prev) => prev.map((s, i) => (i === drawer.sceneIndex ? nextScene : s)));
     }
-    setDrawerMode(null);
+    drawer.close();
   };
 
   const handleSave = async () => {
@@ -397,7 +378,7 @@ export function IdeaScriptForm({
           <SceneCardList
             scenes={scenes}
             onEditScene={openSceneDrawer}
-            onAddScene={openCreateScene}
+            onAddScene={() => drawer.openCreate(scenes.length)}
           />
         </main>
 
@@ -415,18 +396,18 @@ export function IdeaScriptForm({
         </div>
 
         <SceneEditDrawer
-          open={drawerMode !== null}
-          mode={drawerMode ?? 'edit'}
-          sceneIndex={editIdx}
-          title={draftTitle}
-          spokenText={draftSpoken}
-          recordingHint={draftHint}
-          durationSec={draftDur}
-          onChangeTitle={setDraftTitle}
-          onChangeSpokenText={setDraftSpoken}
-          onChangeRecordingHint={setDraftHint}
-          onChangeDurationSec={setDraftDur}
-          onCancel={() => setDrawerMode(null)}
+          open={drawer.open}
+          mode={drawer.mode}
+          sceneIndex={drawer.sceneIndex}
+          title={drawer.title}
+          spokenText={drawer.spokenText}
+          recordingHint={drawer.recordingHint}
+          durationSec={drawer.durationSec}
+          onChangeTitle={drawer.setTitle}
+          onChangeSpokenText={drawer.setSpokenText}
+          onChangeRecordingHint={drawer.setRecordingHint}
+          onChangeDurationSec={drawer.setDurationSec}
+          onCancel={drawer.close}
           onConfirm={handleConfirmScene}
         />
       </div>

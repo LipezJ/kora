@@ -10,6 +10,7 @@ import {
 import { useState } from 'react';
 import { WizardHeader, type WizardStage } from '@/components/layout/wizard-header';
 import { toast } from '@/components/ui/toaster';
+import { useSceneDrawer } from '@/hooks/use-scene-drawer';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 import {
@@ -39,15 +40,8 @@ export function ScriptStep({
   const { state, generateScript, adjustScript, undoScript, createScene, updateScene } = useStudio();
   const [adjustPrompt, setAdjustPrompt] = useState('');
   const [busy, setBusy] = useState(false);
-
-  const [drawerMode, setDrawerMode] = useState<null | 'edit' | 'create'>(null);
-  const [editingScene, setEditingScene] = useState<Scene | null>(null);
-  const [editingIndex, setEditingIndex] = useState<number>(0);
-  const [editTitle, setEditTitle] = useState('');
-  const [editSpoken, setEditSpoken] = useState('');
-  const [editHint, setEditHint] = useState('');
-  const [editDuration, setEditDuration] = useState<number>(5);
   const [savingScene, setSavingScene] = useState(false);
+  const drawer = useSceneDrawer();
 
   const totalSec = Math.round(state.scenes.reduce((acc, s) => acc + s.targetDurationSec, 0));
   const hasAnyTake = state.scenes.some((s) => s.takes.length > 0);
@@ -56,51 +50,29 @@ export function ScriptStep({
 
   const openEditorForIndex = (index: number) => {
     const scene = state.scenes[index];
-    if (!scene) return;
-    setDrawerMode('edit');
-    setEditingScene(scene);
-    setEditingIndex(index);
-    setEditTitle(scene.title);
-    setEditSpoken(scene.spokenText);
-    setEditHint(scene.recordingHint);
-    setEditDuration(Math.round(scene.targetDurationSec));
-  };
-
-  const openCreateScene = () => {
-    setDrawerMode('create');
-    setEditingScene(null);
-    setEditingIndex(state.scenes.length);
-    setEditTitle(`Escena ${state.scenes.length + 1}`);
-    setEditSpoken('');
-    setEditHint('');
-    setEditDuration(5);
-  };
-
-  const closeDrawer = () => {
-    setDrawerMode(null);
-    setEditingScene(null);
+    if (scene) drawer.openEdit(scene, index);
   };
 
   const handleSaveScene = async () => {
     setSavingScene(true);
     try {
-      if (drawerMode === 'create') {
+      if (drawer.mode === 'create') {
         await createScene({
-          title: editTitle.trim() || `Escena ${state.scenes.length + 1}`,
-          spokenText: editSpoken.trim(),
-          recordingHint: editHint.trim(),
-          targetDurationSec: Math.max(1, editDuration),
+          title: drawer.title.trim() || `Escena ${state.scenes.length + 1}`,
+          spokenText: drawer.spokenText.trim(),
+          recordingHint: drawer.recordingHint.trim(),
+          targetDurationSec: Math.max(1, drawer.durationSec),
         });
         toast.success('Escena añadida');
-      } else if (editingScene) {
-        await updateScene(editingScene.id, {
-          title: editTitle.trim() || editingScene.title,
-          spokenText: editSpoken.trim(),
-          recordingHint: editHint.trim(),
-          targetDurationSec: Math.max(1, editDuration),
+      } else if (drawer.sceneId) {
+        await updateScene(drawer.sceneId, {
+          title: drawer.title.trim() || `Escena ${drawer.sceneIndex + 1}`,
+          spokenText: drawer.spokenText.trim(),
+          recordingHint: drawer.recordingHint.trim(),
+          targetDurationSec: Math.max(1, drawer.durationSec),
         });
       }
-      closeDrawer();
+      drawer.close();
     } catch (err) {
       toast.error('No se pudo guardar la escena', err instanceof Error ? err.message : undefined);
     } finally {
@@ -136,15 +108,15 @@ export function ScriptStep({
   };
 
   const handleSceneQuickRewrite = async (style: 'reescribir' | 'corto' | 'divertido') => {
-    if (!editingScene || busy) return;
-    const label = editingScene.title;
+    if (!drawer.sceneId || busy) return;
+    const label = drawer.title;
     const prompt =
       style === 'reescribir'
         ? `Reescribe el diálogo de la escena "${label}" manteniendo la intención`
         : style === 'corto'
           ? `Haz más corto y directo el diálogo de la escena "${label}"`
           : `Haz más divertido y natural el diálogo de la escena "${label}"`;
-    closeDrawer();
+    drawer.close();
     await runAdjust(prompt);
   };
 
@@ -220,7 +192,7 @@ export function ScriptStep({
             </p>
             <button
               type="button"
-              onClick={openCreateScene}
+              onClick={() => drawer.openCreate(state.scenes.length)}
               className="mt-5 inline-flex h-11 items-center justify-center rounded-2xl border border-border px-5 text-sm font-semibold text-foreground cursor-pointer"
             >
               Añadir escena
@@ -230,7 +202,7 @@ export function ScriptStep({
           <SceneCardList
             scenes={state.scenes}
             onEditScene={openEditorForIndex}
-            onAddScene={openCreateScene}
+            onAddScene={() => drawer.openCreate(state.scenes.length)}
           />
         )}
       </main>
@@ -300,21 +272,21 @@ export function ScriptStep({
       </div>
 
       <SceneEditDrawer
-        open={drawerMode !== null}
-        mode={drawerMode ?? 'edit'}
-        sceneIndex={editingIndex}
-        requiresRecording={editingScene?.requiresRecording ?? true}
-        title={editTitle}
-        spokenText={editSpoken}
-        recordingHint={editHint}
-        durationSec={editDuration}
+        open={drawer.open}
+        mode={drawer.mode}
+        sceneIndex={drawer.sceneIndex}
+        requiresRecording={drawer.requiresRecording}
+        title={drawer.title}
+        spokenText={drawer.spokenText}
+        recordingHint={drawer.recordingHint}
+        durationSec={drawer.durationSec}
         saving={savingScene}
-        onChangeTitle={setEditTitle}
-        onChangeSpokenText={setEditSpoken}
-        onChangeRecordingHint={setEditHint}
-        onChangeDurationSec={setEditDuration}
+        onChangeTitle={drawer.setTitle}
+        onChangeSpokenText={drawer.setSpokenText}
+        onChangeRecordingHint={drawer.setRecordingHint}
+        onChangeDurationSec={drawer.setDurationSec}
         onQuickRewrite={(style) => void handleSceneQuickRewrite(style)}
-        onCancel={closeDrawer}
+        onCancel={drawer.close}
         onConfirm={() => void handleSaveScene()}
       />
     </div>

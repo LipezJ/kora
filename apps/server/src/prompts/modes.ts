@@ -22,7 +22,8 @@ Required steps:
 3. For each scene:
    - Set \`requiresRecording: false\` if it only showcases delivered clips, and assign their exact \`deliveredClipIds\`.
    - Set \`requiresRecording: true\` if she needs to record a talking head, reaction, or walkthrough, and write a concrete \`recordingHint\` (framing, lighting, headroom when using \`text_behind\`, tone).
-   - Pick the best \`layout\` from: \`fullscreen\`, \`presenter_cutout\`, \`split_screen\`, \`pip_bubble\`, \`text_behind\`, \`reaction_top\`.
+   - Pick the best \`layout\` from: \`fullscreen\`, \`presenter_cutout\`, \`split_screen\`, \`pip_bubble\`, \`text_behind\`, \`reaction_top\`, \`collage_2x2\` (4 simultaneous grid cells), \`collage_3_stack\` (3 stacked horizontal strips), or \`montage_sequence\` (rapid sequential cuts across multiple clips in one scene).
+   - When a scene showcases multiple clips as a collage or rapid B-roll montage, list all relevant \`deliveredClipIds\` on that scene and choose \`collage_2x2\`, \`collage_3_stack\`, or \`montage_sequence\`.
    - Enable \`cutoutEnabled: true\` for \`presenter_cutout\` and \`text_behind\`.
    - Include a punchy \`hook\` config on scene 1 (2–3 s, \`layer: 'behind'\` or \`'front'\`).
 4. Persist via \`set_script_scenes\` and reply in 1–2 sentences summarizing the structure.
@@ -44,7 +45,7 @@ Required steps:
 1. Call \`get_timeline_state\` (and \`get_scene_transcripts\` if cutting silences/words or editing captions) before mutating.
 2. Combine only the minimal primitives needed:
    - Rhythm & camera: \`remove_silences\`, \`remove_words\`, \`split_or_trim_clip\`, \`set_clip_framing_or_zoom\` (for 100%->112% punch-ins or tutorial screen-recording focus zooms).
-   - Layouts & cutout: \`apply_scene_layout\`, \`toggle_person_cutout\`.
+   - Layouts, collages & cutout: \`apply_scene_layout\` (supports single layouts, simultaneous \`collage_2x2\` / \`collage_3_stack\` with \`assetIds\`, and \`montage_sequence\`), \`toggle_person_cutout\`.
    - Graphics, hooks & captions: \`place_graphic_or_hook\` (native/editorial/scrapbook HTML+SVG+GSAP, front or behind subject), \`set_captions\`.
    - Feel: \`add_transition\` (whip pan, flash, dissolve) + \`add_or_update_audio\` (synced SFX / music from \`search_library\`).
 3. Never lock into a preset if she asks for something custom; preserve everything she did not ask to change.

@@ -7,8 +7,19 @@ export const SceneLayoutIdSchema = z.enum([
   'pip_bubble',
   'text_behind',
   'reaction_top',
+  'collage_2x2',
+  'collage_3_stack',
+  'montage_sequence',
 ]);
 export type SceneLayoutId = z.infer<typeof SceneLayoutIdSchema>;
+
+export interface CollageCellBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  borderRadius?: number;
+}
 
 export interface SceneLayoutEngineSpec {
   id: SceneLayoutId;
@@ -19,6 +30,8 @@ export interface SceneLayoutEngineSpec {
     position?: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
     size?: 'small' | 'medium' | 'large';
   };
+  collageBoxes?: CollageCellBox[];
+  sequentialMontage?: boolean;
   personFront?: boolean;
   circularMask?: boolean;
 }
@@ -59,6 +72,33 @@ export const SCENE_LAYOUT_SPECS: Record<SceneLayoutId, SceneLayoutEngineSpec> = 
     label: 'Reacción arriba',
     defaultCutoutEnabled: false,
     pipLayout: { layout: 'split-bottom' },
+  },
+  collage_2x2: {
+    id: 'collage_2x2',
+    label: 'Collage 2×2',
+    defaultCutoutEnabled: false,
+    collageBoxes: [
+      { x: 0.02, y: 0.02, w: 0.47, h: 0.47, borderRadius: 10 },
+      { x: 0.51, y: 0.02, w: 0.47, h: 0.47, borderRadius: 10 },
+      { x: 0.02, y: 0.51, w: 0.47, h: 0.47, borderRadius: 10 },
+      { x: 0.51, y: 0.51, w: 0.47, h: 0.47, borderRadius: 10 },
+    ],
+  },
+  collage_3_stack: {
+    id: 'collage_3_stack',
+    label: 'Collage 3 franjas',
+    defaultCutoutEnabled: false,
+    collageBoxes: [
+      { x: 0.02, y: 0.02, w: 0.96, h: 0.305, borderRadius: 10 },
+      { x: 0.02, y: 0.347, w: 0.96, h: 0.305, borderRadius: 10 },
+      { x: 0.02, y: 0.675, w: 0.96, h: 0.305, borderRadius: 10 },
+    ],
+  },
+  montage_sequence: {
+    id: 'montage_sequence',
+    label: 'Montaje rápido',
+    defaultCutoutEnabled: false,
+    sequentialMontage: true,
   },
 };
 

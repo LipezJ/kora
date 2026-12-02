@@ -110,9 +110,9 @@ export function computeCanvasElementBounds(
     });
   }
 
-  // 2. Media overlay clip (PiP / B-roll)
-  if (frame.mediaOverlay) {
-    const c = frame.mediaOverlay.clip;
+  // 2. Media overlay clips (PiP / B-roll / Multi-cell collages)
+  for (const ov of frame.mediaOverlays) {
+    const c = ov.clip;
     const isLive = live?.kind === 'media' && live.clipId === c.id;
     const pip = c.pipLayout;
     const x = isLive && live.x !== undefined ? live.x : (pip?.x ?? 0.62);
@@ -353,8 +353,8 @@ export class WebCodecsPreviewEngine {
   private assets = new Map<string, AssetHandle>();
   private mainStream: VideoLayerStream = createEmptyVideoStream();
   private mainMatteStream: VideoLayerStream = createEmptyVideoStream();
-  private overlayStream: VideoLayerStream = createEmptyVideoStream();
-  private overlayMatteStream: VideoLayerStream = createEmptyVideoStream();
+  private overlayStreams = new Map<string, VideoLayerStream>();
+  private overlayMatteStreams = new Map<string, VideoLayerStream>();
   private cutoutCanvas: HTMLCanvasElement | null = null;
   private cutoutCtx: CanvasRenderingContext2D | null = null;
   private matteWorkCanvas: HTMLCanvasElement | null = null;
@@ -363,7 +363,7 @@ export class WebCodecsPreviewEngine {
   private audioCtx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private narrativeAudio: AudioStreamState = createEmptyAudioStream();
-  private overlayAudio: AudioStreamState = createEmptyAudioStream();
+  private overlayAudios = new Map<string, AudioStreamState>();
   private trackAudio: AudioStreamState = createEmptyAudioStream();
 
   constructor(canvas: HTMLCanvasElement, initialTimeline: ParsedTimeline) {
@@ -408,10 +408,10 @@ export class WebCodecsPreviewEngine {
     // `currentFrame` (avoids blank flicker on caption/text/transform edits!).
     this.cancelVideoGenerator(this.mainStream);
     this.cancelVideoGenerator(this.mainMatteStream);
-    this.cancelVideoGenerator(this.overlayStream);
-    this.cancelVideoGenerator(this.overlayMatteStream);
+    for (const s of this.overlayStreams.values()) this.cancelVideoGenerator(s);
+    for (const s of this.overlayMatteStreams.values()) this.cancelVideoGenerator(s);
     this.stopAudioStream(this.narrativeAudio);
-    this.stopAudioStream(this.overlayAudio);
+    for (const a of this.overlayAudios.values()) this.stopAudioStream(a);
     this.stopAudioStream(this.trackAudio);
     this.renderAt(this.currentSec);
   }
@@ -452,10 +452,10 @@ export class WebCodecsPreviewEngine {
     } else {
       this.cancelVideoGenerator(this.mainStream);
       this.cancelVideoGenerator(this.mainMatteStream);
-      this.cancelVideoGenerator(this.overlayStream);
-      this.cancelVideoGenerator(this.overlayMatteStream);
+      for (const s of this.overlayStreams.values()) this.cancelVideoGenerator(s);
+      for (const s of this.overlayMatteStreams.values()) this.cancelVideoGenerator(s);
       this.stopAudioStream(this.narrativeAudio);
-      this.stopAudioStream(this.overlayAudio);
+      for (const a of this.overlayAudios.values()) this.stopAudioStream(a);
       this.stopAudioStream(this.trackAudio);
       this.pauseAllFallbacks();
       // Snap cleanly to the exact paused frame
@@ -511,46 +511,86 @@ export class WebCodecsPreviewEngine {
       this.stopAudioStream(this.narrativeAudio);
     }
 
-    // 2. Update B-roll / PiP overlay video + audio layer
-    if (frame.mediaOverlay && frame.mediaOverlay.asset.kind === 'video' && frame.mediaOverlay.asset.url) {
-      const ovEnd = frame.mediaOverlay.clip.sourceOutSec > frame.mediaOverlay.clip.sourceInSec
-        ? frame.mediaOverlay.clip.sourceOutSec
-        : frame.mediaOverlay.clip.sourceInSec + frame.mediaOverlay.clip.durationSec;
+    // 2. Update ALL active B-roll / PiP / Collage overlay video + audio layers
+    const activeOverlayIds = new Set<string>();
+    for (const ov of frame.mediaOverlays) {
+      if (ov.asset.kind !== 'video' || !ov.asset.url) continue;
+      const cid = ov.clip.id;
+      activeOverlayIds.add(cid);
+
+      let vStream = this.overlayStreams.get(cid);
+      if (!vStream) {
+        vStream = createEmptyVideoStream();
+        this.overlayStreams.set(cid, vStream);
+      }
+      let aStream = this.overlayAudios.get(cid);
+      if (!aStream) {
+        aStream = createEmptyAudioStream();
+        this.overlayAudios.set(cid, aStream);
+      }
+
+      const ovEnd =
+        ov.clip.sourceOutSec > ov.clip.sourceInSec
+          ? ov.clip.sourceOutSec
+          : ov.clip.sourceInSec + ov.clip.durationSec;
+
       this.updateVideoStream(
-        this.overlayStream,
-        `${frame.mediaOverlay.clip.id}:${frame.mediaOverlay.asset.url}`,
-        frame.mediaOverlay.asset.url,
-        frame.mediaOverlay.sourceTimeSec,
+        vStream,
+        `${cid}:${ov.asset.url}`,
+        ov.asset.url,
+        ov.sourceTimeSec,
         ovEnd,
       );
       this.updateAudioForClip(
-        this.overlayAudio,
-        `${frame.mediaOverlay.clip.id}:${frame.mediaOverlay.asset.url}`,
-        frame.mediaOverlay.asset.url,
-        frame.mediaOverlay.sourceTimeSec,
+        aStream,
+        `${cid}:${ov.asset.url}`,
+        ov.asset.url,
+        ov.sourceTimeSec,
         ovEnd,
-        frame.mediaOverlay.clip.muted,
-        frame.mediaOverlay.clip.volume,
+        ov.clip.muted,
+        ov.clip.volume,
       );
-      if (frame.mediaOverlay.clip.personMatte && frame.mediaOverlay.asset.matteUrl) {
+
+      if (ov.clip.personMatte && ov.asset.matteUrl) {
+        let mStream = this.overlayMatteStreams.get(cid);
+        if (!mStream) {
+          mStream = createEmptyVideoStream();
+          this.overlayMatteStreams.set(cid, mStream);
+        }
         this.updateVideoStream(
-          this.overlayMatteStream,
-          `${frame.mediaOverlay.clip.id}:matte:${frame.mediaOverlay.asset.matteUrl}`,
-          frame.mediaOverlay.asset.matteUrl,
-          frame.mediaOverlay.sourceTimeSec,
+          mStream,
+          `${cid}:matte:${ov.asset.matteUrl}`,
+          ov.asset.matteUrl,
+          ov.sourceTimeSec,
           ovEnd,
         );
       } else {
-        this.cancelVideoGenerator(this.overlayMatteStream);
-        this.overlayMatteStream.clipKey = null;
-        this.overlayMatteStream.currentFrame = null;
+        const existingMatte = this.overlayMatteStreams.get(cid);
+        if (existingMatte) {
+          this.cancelVideoGenerator(existingMatte);
+          existingMatte.clipKey = null;
+          existingMatte.currentFrame = null;
+        }
       }
-    } else {
-      this.cancelVideoGenerator(this.overlayStream);
-      this.overlayStream.clipKey = null;
-      this.cancelVideoGenerator(this.overlayMatteStream);
-      this.overlayMatteStream.clipKey = null;
-      this.stopAudioStream(this.overlayAudio);
+    }
+
+    // Stop any overlay streams that are no longer active at this playhead timestamp
+    for (const [cid, vStream] of this.overlayStreams.entries()) {
+      if (!activeOverlayIds.has(cid)) {
+        this.cancelVideoGenerator(vStream);
+        vStream.clipKey = null;
+      }
+    }
+    for (const [cid, mStream] of this.overlayMatteStreams.entries()) {
+      if (!activeOverlayIds.has(cid)) {
+        this.cancelVideoGenerator(mStream);
+        mStream.clipKey = null;
+      }
+    }
+    for (const [cid, aStream] of this.overlayAudios.entries()) {
+      if (!activeOverlayIds.has(cid)) {
+        this.stopAudioStream(aStream);
+      }
     }
 
     // 3. Update background / voiceover audio track
@@ -582,10 +622,13 @@ export class WebCodecsPreviewEngine {
     this.deferredAssetTimers.clear();
     this.resetVideoStream(this.mainStream);
     this.resetVideoStream(this.mainMatteStream);
-    this.resetVideoStream(this.overlayStream);
-    this.resetVideoStream(this.overlayMatteStream);
+    for (const s of this.overlayStreams.values()) this.resetVideoStream(s);
+    this.overlayStreams.clear();
+    for (const s of this.overlayMatteStreams.values()) this.resetVideoStream(s);
+    this.overlayMatteStreams.clear();
     this.stopAudioStream(this.narrativeAudio);
-    this.stopAudioStream(this.overlayAudio);
+    for (const a of this.overlayAudios.values()) this.stopAudioStream(a);
+    this.overlayAudios.clear();
     this.stopAudioStream(this.trackAudio);
 
     for (const handle of this.assets.values()) {
@@ -605,7 +648,7 @@ export class WebCodecsPreviewEngine {
     const currentFrame = evaluatePlaybackFrame(timeline, this.currentSec);
     const immediateAssetIds = new Set<string>();
     if (currentFrame.narrative) immediateAssetIds.add(currentFrame.narrative.asset.id);
-    if (currentFrame.mediaOverlay) immediateAssetIds.add(currentFrame.mediaOverlay.asset.id);
+    for (const ov of currentFrame.mediaOverlays) immediateAssetIds.add(ov.asset.id);
     for (const a of currentFrame.audio) immediateAssetIds.add(a.asset.id);
 
     // Only load assets actually referenced by clips on the timeline (never unused takes!)
@@ -1386,14 +1429,15 @@ export class WebCodecsPreviewEngine {
       }
     }
 
-    // 2. Composite Media Overlay Layer (B-roll / Split-screen / PiP bubble / Cutout subject)
-    if (frame.mediaOverlay && frame.mediaOverlay.asset.url) {
+    // 2. Composite ALL Media Overlay Layers (B-roll / Split-screen / PiP / Multi-cell Collages / Cutout)
+    for (const ov of frame.mediaOverlays) {
+      if (!ov.asset.url) continue;
+      const cid = ov.clip.id;
       const liveOv =
-        this.liveTransform?.kind === 'media' &&
-        this.liveTransform.clipId === frame.mediaOverlay.clip.id
+        this.liveTransform?.kind === 'media' && this.liveTransform.clipId === cid
           ? this.liveTransform
           : null;
-      const pip = frame.mediaOverlay.clip.pipLayout;
+      const pip = ov.clip.pipLayout;
       const ox = (liveOv?.x ?? pip?.x ?? 0.62) * W;
       const oy = (liveOv?.y ?? pip?.y ?? 0.62) * H;
       const ow = (liveOv?.w ?? pip?.width ?? 0.32) * W;
@@ -1401,10 +1445,14 @@ export class WebCodecsPreviewEngine {
       const ovRot = liveOv?.rotation ?? pip?.rotation ?? 0;
       const radius = (pip?.borderRadius ?? 16) * 1.5;
 
+      const vStream = this.overlayStreams.get(cid);
+      const mStream = this.overlayMatteStreams.get(cid);
+      const ovHandle = this.assets.get(ov.asset.url);
+      const ovVideoCanvas =
+        vStream?.currentFrame?.canvas ??
+        (ovHandle?.kind === 'video' ? ovHandle.firstFrame?.canvas : null);
       const hasOverlayMatte = Boolean(
-        frame.mediaOverlay.clip.personMatte &&
-          this.overlayStream.currentFrame &&
-          this.overlayMatteStream.currentFrame,
+        ov.clip.personMatte && ovVideoCanvas && mStream?.currentFrame,
       );
 
       ctx.save();
@@ -1414,10 +1462,10 @@ export class WebCodecsPreviewEngine {
         ctx.translate(-(ox + ow / 2), -(oy + oh / 2));
       }
 
-      if (hasOverlayMatte && this.overlayStream.currentFrame && this.overlayMatteStream.currentFrame) {
+      if (hasOverlayMatte && ovVideoCanvas && mStream?.currentFrame) {
         const cut = this.composeMatteCutout(
-          this.overlayStream.currentFrame.canvas,
-          this.overlayMatteStream.currentFrame.canvas,
+          ovVideoCanvas,
+          mStream.currentFrame.canvas,
           Math.min(W, Math.max(120, Math.round(ow))),
           Math.min(H, Math.max(120, Math.round(oh))),
         );
@@ -1428,17 +1476,13 @@ export class WebCodecsPreviewEngine {
         drawRoundedRectPath(ctx, ox, oy, ow, oh, radius);
         ctx.clip();
 
-        const ovHandle = this.assets.get(frame.mediaOverlay.asset.url);
-        if (frame.mediaOverlay.asset.kind === 'video') {
-          const ovCanvas =
-            this.overlayStream.currentFrame?.canvas ??
-            (ovHandle?.kind === 'video' ? ovHandle.firstFrame?.canvas : null);
-          if (ovCanvas) {
+        if (ov.asset.kind === 'video') {
+          if (ovVideoCanvas) {
             drawCoverImage(
               ctx,
-              ovCanvas,
-              ovCanvas.width,
-              ovCanvas.height,
+              ovVideoCanvas,
+              ovVideoCanvas.width,
+              ovVideoCanvas.height,
               ox,
               oy,
               ow,

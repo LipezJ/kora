@@ -118,6 +118,7 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
     type: z.literal('set_clip_layout'),
     clipId: z.string().min(1),
     layout: SceneLayoutIdSchema,
+    assetIds: z.array(z.string().min(1)).optional(),
   }),
   z.object({
     type: z.literal('set_clip_cutout'),

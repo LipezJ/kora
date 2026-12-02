@@ -340,65 +340,177 @@ export class DocumentService {
             }
           }
 
-          // Register selected take
-          if (selectedTake && !doc.assets[selectedTake.assetId]) {
-            doc.assets[selectedTake.assetId] = {
+          // Register ALL takes for the scene so multi-take montages/collages work seamlessly
+          for (const tk of scene.takes) {
+            if (!doc.assets[tk.assetId]) {
+              doc.assets[tk.assetId] = {
+                id: tk.assetId,
+                kind: 'video',
+                label: `${scene.title} (toma)`,
+                locator: { remoteUrl: `/api/projects/${projectId}/${tk.filePath}` },
+                metadata: {
+                  durationSec: tk.durationSec,
+                  hasAudio: true,
+                  transcriptText: tk.transcriptText,
+                },
+              };
+            }
+          }
+
+          // Collect ordered pool of scene assets (selected take + delivered clips + any extra takes)
+          const sceneAssetPool: Array<{ id: string; durationSec: number }> = [];
+          const seenPool = new Set<string>();
+          if (selectedTake) {
+            sceneAssetPool.push({
               id: selectedTake.assetId,
-              kind: 'video',
-              label: `${scene.title} (toma)`,
-              locator: { remoteUrl: `/api/projects/${projectId}/${selectedTake.filePath}` },
-              metadata: {
-                durationSec: selectedTake.durationSec,
-                hasAudio: true,
-                transcriptText: selectedTake.transcriptText,
-              },
-            };
+              durationSec: selectedTake.durationSec || sceneDurationSec,
+            });
+            seenPool.add(selectedTake.assetId);
+          }
+          for (const att of delivered) {
+            if (!seenPool.has(att.id)) {
+              sceneAssetPool.push({
+                id: att.id,
+                durationSec: att.durationSec || sceneDurationSec,
+              });
+              seenPool.add(att.id);
+            }
+          }
+          for (const tk of scene.takes) {
+            if (!seenPool.has(tk.assetId)) {
+              sceneAssetPool.push({
+                id: tk.assetId,
+                durationSec: tk.durationSec || sceneDurationSec,
+              });
+              seenPool.add(tk.assetId);
+            }
           }
 
-          // Place primary clip (either creator take or delivered clip)
-          const primaryAssetId = selectedTake?.assetId ?? delivered[0]?.id;
-          if (primaryAssetId) {
-            const clipId = `clip_${scene.id}_main`;
-            const clip: NarrativeTimelineClip = {
-              id: clipId,
-              kind: 'narrative',
-              assetId: primaryAssetId,
-              startFrame: sceneStartFrame,
-              durationFrames: sceneDurationFrames,
-              sourceInSec: 0,
-              sourceOutSec: sceneDurationSec,
-              enabled: true,
-              properties: {
-                treatment: 'full',
-                ...(useCutout ? { personMatte: true } : {}),
-              },
-            };
-            primaryTrack.clips.push(clip);
-            sceneClipIds.push(clipId);
-            sceneClipCount += 1;
-          }
+          const isSimultaneousCollage = Boolean(layoutSpec.collageBoxes?.length);
+          const isSequentialMontage =
+            Boolean(layoutSpec.sequentialMontage) ||
+            (!scene.requiresRecording && !isSimultaneousCollage && delivered.length > 1);
 
-          // If composite layout (presenter_cutout, split_screen, pip_bubble, reaction_top) with both delivered + take
-          if (selectedTake && delivered[0] && layoutSpec.pipLayout) {
-            const overlayClipId = `clip_${scene.id}_delivered`;
-            const overlayClip: MediaTimelineClip = {
-              id: overlayClipId,
-              kind: 'media',
-              assetId: delivered[0].id,
-              startFrame: sceneStartFrame,
-              durationFrames: sceneDurationFrames,
-              sourceInSec: 0,
-              sourceOutSec: Math.min(sceneDurationSec, delivered[0].durationSec || sceneDurationSec),
-              enabled: true,
-              pipLayout: layoutSpec.pipLayout,
-              video: {
-                treatment: 'full',
-                audioMuted: true,
-                ...(useCutout ? { personMatte: true } : {}),
-              },
-            };
-            brollTrack.clips.push(overlayClip);
-            sceneClipIds.push(overlayClipId);
+          if (isSequentialMontage && sceneAssetPool.length > 1) {
+            // Sequential montage: divide sceneDurationFrames across all scene clips back-to-back
+            const segCount = sceneAssetPool.length;
+            let segCursor = sceneStartFrame;
+            sceneAssetPool.forEach((item, segIdx) => {
+              const isLast = segIdx === segCount - 1;
+              const segFrames = isLast
+                ? Math.max(1, sceneStartFrame + sceneDurationFrames - segCursor)
+                : Math.max(1, Math.round(sceneDurationFrames / segCount));
+              const segDurSec = framesToSec(segFrames, fps);
+              const clipId = segIdx === 0 ? `clip_${scene.id}_main` : `clip_${scene.id}_seg_${segIdx}`;
+              const clip: NarrativeTimelineClip = {
+                id: clipId,
+                kind: 'narrative',
+                assetId: item.id,
+                startFrame: segCursor,
+                durationFrames: segFrames,
+                sourceInSec: 0,
+                sourceOutSec: Math.min(segDurSec, item.durationSec || segDurSec),
+                enabled: true,
+                properties: {
+                  treatment: 'full',
+                  ...(useCutout ? { personMatte: true } : {}),
+                },
+              };
+              primaryTrack.clips.push(clip);
+              sceneClipIds.push(clipId);
+              sceneClipCount += 1;
+              segCursor += segFrames;
+            });
+          } else {
+            // Place primary clip (either creator take or delivered clip)
+            const primaryAssetId = selectedTake?.assetId ?? delivered[0]?.id;
+            if (primaryAssetId) {
+              const clipId = `clip_${scene.id}_main`;
+              const clip: NarrativeTimelineClip = {
+                id: clipId,
+                kind: 'narrative',
+                assetId: primaryAssetId,
+                startFrame: sceneStartFrame,
+                durationFrames: sceneDurationFrames,
+                sourceInSec: 0,
+                sourceOutSec: sceneDurationSec,
+                enabled: true,
+                properties: {
+                  treatment: 'full',
+                  ...(useCutout ? { personMatte: true } : {}),
+                },
+              };
+              primaryTrack.clips.push(clip);
+              sceneClipIds.push(clipId);
+              sceneClipCount += 1;
+            }
+
+            if (isSimultaneousCollage && layoutSpec.collageBoxes && sceneAssetPool.length > 0) {
+              // Simultaneous multi-cell collage (2x2 or 3-stack): place each cell on its own broll track
+              layoutSpec.collageBoxes.forEach((cellBox, cellIdx) => {
+                const chosen = sceneAssetPool[cellIdx % sceneAssetPool.length]!;
+                const cellTrackId = cellIdx === 0 ? brollTrack.id : `track_broll_cell_${cellIdx + 1}`;
+                let cellTrack = doc.timeline.tracks.find((t) => t.id === cellTrackId);
+                if (!cellTrack) {
+                  cellTrack = {
+                    id: cellTrackId,
+                    type: 'visual',
+                    role: 'broll',
+                    name: `Collage ${cellIdx + 1}`,
+                    stackOrder: 10 + cellIdx,
+                    muted: false,
+                    hidden: false,
+                    locked: false,
+                    syncLocked: true,
+                    clips: [],
+                  };
+                  doc.timeline.tracks.push(cellTrack);
+                }
+                const cellClipId = `clip_${scene.id}_cell_${cellIdx}`;
+                const cellClip: MediaTimelineClip = {
+                  id: cellClipId,
+                  kind: 'media',
+                  assetId: chosen.id,
+                  startFrame: sceneStartFrame,
+                  durationFrames: sceneDurationFrames,
+                  sourceInSec: 0,
+                  sourceOutSec: Math.min(sceneDurationSec, chosen.durationSec || sceneDurationSec),
+                  enabled: true,
+                  box: { x: cellBox.x, y: cellBox.y, w: cellBox.w, h: cellBox.h },
+                  pipLayout: {
+                    layout: 'inset',
+                    borderRadius: cellBox.borderRadius ?? 10,
+                  } as unknown as MediaTimelineClip['pipLayout'],
+                  video: {
+                    treatment: 'full',
+                    audioMuted: true,
+                  },
+                };
+                cellTrack.clips.push(cellClip);
+                sceneClipIds.push(cellClipId);
+              });
+            } else if (selectedTake && delivered[0] && layoutSpec.pipLayout) {
+              // Composite 2-layer layout (presenter_cutout, split_screen, pip_bubble, reaction_top)
+              const overlayClipId = `clip_${scene.id}_delivered`;
+              const overlayClip: MediaTimelineClip = {
+                id: overlayClipId,
+                kind: 'media',
+                assetId: delivered[0].id,
+                startFrame: sceneStartFrame,
+                durationFrames: sceneDurationFrames,
+                sourceInSec: 0,
+                sourceOutSec: Math.min(sceneDurationSec, delivered[0].durationSec || sceneDurationSec),
+                enabled: true,
+                pipLayout: layoutSpec.pipLayout,
+                video: {
+                  treatment: 'full',
+                  audioMuted: true,
+                  ...(useCutout ? { personMatte: true } : {}),
+                },
+              };
+              brollTrack.clips.push(overlayClip);
+              sceneClipIds.push(overlayClipId);
+            }
           }
 
           // Text-behind-person global flag
@@ -980,7 +1092,7 @@ export class DocumentService {
             break;
           }
           case 'set_clip_layout': {
-            this.applyLayoutToClip(doc, cmd.clipId, cmd.layout);
+            this.applyLayoutToClip(doc, cmd.clipId, cmd.layout, cmd.assetIds);
             card = {
               id: nanoid(6),
               icon: 'layout',
@@ -1386,22 +1498,100 @@ export class DocumentService {
     });
   }
 
-  private applyLayoutToClip(doc: EditorDocumentV2, clipId: string, layout: SceneLayoutId): void {
+  private applyLayoutToClip(
+    doc: EditorDocumentV2,
+    clipId: string,
+    layout: SceneLayoutId,
+    extraAssetIds?: string[],
+  ): void {
     const spec = SCENE_LAYOUT_SPECS[layout];
+    const fps = doc.canvas.fps || DEFAULT_FPS;
     if (spec.personFront) {
       doc.appearance.personFx = { ...(doc.appearance.personFx ?? {}), personFront: true };
     }
+
+    let anchorClip: NarrativeTimelineClip | MediaTimelineClip | null = null;
     for (const track of doc.timeline.tracks) {
       const clip = track.clips.find((c) => c.id === clipId);
       if (!clip) continue;
       if (clip.kind === 'narrative') {
         clip.properties.personMatte = spec.defaultCutoutEnabled;
+        anchorClip = clip;
       } else if (clip.kind === 'media') {
         clip.pipLayout = spec.pipLayout;
         clip.video = {
           ...(clip.video ?? { treatment: 'full' }),
           personMatte: spec.defaultCutoutEnabled,
         };
+        anchorClip = clip;
+      }
+    }
+
+    // If collage layout (collage_2x2 / collage_3_stack), arrange overlapping overlays or extraAssetIds into grid cells
+    if (anchorClip && spec.collageBoxes && spec.collageBoxes.length > 0) {
+      const startF = anchorClip.startFrame;
+      const endF = startF + anchorClip.durationFrames;
+      const durSec = framesToSec(anchorClip.durationFrames, fps);
+
+      // Find existing media clips overlapping this time window
+      const overlappingMedia: MediaTimelineClip[] = [];
+      for (const track of doc.timeline.tracks) {
+        if (track.role !== 'broll') continue;
+        for (const c of track.clips) {
+          if (c.kind === 'media' && c.startFrame < endF && c.startFrame + c.durationFrames > startF) {
+            overlappingMedia.push(c);
+          }
+        }
+      }
+
+      if (extraAssetIds && extraAssetIds.length > 0) {
+        const pool = [anchorClip.assetId, ...extraAssetIds.filter((id) => id !== anchorClip.assetId)];
+        spec.collageBoxes.forEach((cellBox, cellIdx) => {
+          const assetId = pool[cellIdx % pool.length]!;
+          const cellTrackId = cellIdx === 0 ? 'track_broll' : `track_broll_cell_${cellIdx + 1}`;
+          let cellTrack = doc.timeline.tracks.find((t) => t.id === cellTrackId);
+          if (!cellTrack) {
+            cellTrack = {
+              id: cellTrackId,
+              type: 'visual',
+              role: 'broll',
+              name: `Collage ${cellIdx + 1}`,
+              stackOrder: 10 + cellIdx,
+              muted: false,
+              hidden: false,
+              locked: false,
+              syncLocked: true,
+              clips: [],
+            };
+            doc.timeline.tracks.push(cellTrack);
+          }
+          // Replace any clip overlapping this window on the cell track
+          cellTrack.clips = cellTrack.clips.filter(
+            (c) => c.startFrame >= endF || c.startFrame + c.durationFrames <= startF,
+          );
+          const cellClip: MediaTimelineClip = {
+            id: `collage_${nanoid(5)}_${cellIdx}`,
+            kind: 'media',
+            assetId,
+            startFrame: startF,
+            durationFrames: anchorClip.durationFrames,
+            sourceInSec: 0,
+            sourceOutSec: durSec,
+            enabled: true,
+            box: { x: cellBox.x, y: cellBox.y, w: cellBox.w, h: cellBox.h },
+            pipLayout: {
+              layout: 'inset',
+              borderRadius: cellBox.borderRadius ?? 10,
+            } as unknown as MediaTimelineClip['pipLayout'],
+            video: { treatment: 'full', audioMuted: true },
+          };
+          cellTrack.clips.push(cellClip);
+        });
+      } else if (overlappingMedia.length > 0) {
+        overlappingMedia.forEach((c, idx) => {
+          const cellBox = spec.collageBoxes![idx % spec.collageBoxes!.length]!;
+          c.box = { x: cellBox.x, y: cellBox.y, w: cellBox.w, h: cellBox.h };
+        });
       }
     }
   }

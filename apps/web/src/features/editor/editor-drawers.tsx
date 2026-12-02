@@ -52,6 +52,9 @@ const LAYOUT_IDS: SceneLayoutId[] = [
   'pip_bubble',
   'text_behind',
   'reaction_top',
+  'collage_2x2',
+  'collage_3_stack',
+  'montage_sequence',
 ];
 
 const HOOK_STYLES = [
@@ -198,7 +201,7 @@ export function EditorDrawers({
     (selectedClip?.kind === 'media'
       ? timeline.mediaOverlayClips.find((c) => c.id === selectedClip.id)
       : undefined) ??
-    activeFrame.mediaOverlay?.clip ??
+    activeFrame.mediaOverlays[0]?.clip ??
     timeline.mediaOverlayClips[0] ??
     null;
 

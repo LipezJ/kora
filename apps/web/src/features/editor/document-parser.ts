@@ -165,7 +165,7 @@ export interface ActivePlaybackFrame {
   captionStyleId: string;
   captionTransform: ParsedCaptionTransform;
   narrative: { clip: ParsedVideoClip; asset: ParsedAsset; sourceTimeSec: number } | null;
-  mediaOverlay: { clip: ParsedMediaOverlayClip; asset: ParsedAsset; sourceTimeSec: number } | null;
+  mediaOverlays: Array<{ clip: ParsedMediaOverlayClip; asset: ParsedAsset; sourceTimeSec: number }>;
   graphics: ParsedGraphicClip[];
   caption: ParsedCaptionClip | null;
   audio: Array<{ clip: ParsedAudioClip; asset: ParsedAsset; sourceTimeSec: number }>;
@@ -533,15 +533,18 @@ export function evaluatePlaybackFrame(
         }
       : null;
 
-  const ovClip = timeline.mediaOverlayClips.find((c) => t >= c.startSec && t < c.endSec);
-  const mediaOverlay =
-    ovClip && timeline.assets[ovClip.assetId]
-      ? {
-          clip: ovClip,
-          asset: timeline.assets[ovClip.assetId]!,
-          sourceTimeSec: ovClip.sourceInSec + Math.max(0, t - ovClip.startSec),
-        }
-      : null;
+  const mediaOverlays = timeline.mediaOverlayClips
+    .filter((c) => t >= c.startSec && t < c.endSec)
+    .map((ovClip) => {
+      const asset = timeline.assets[ovClip.assetId];
+      if (!asset) return null;
+      return {
+        clip: ovClip,
+        asset,
+        sourceTimeSec: ovClip.sourceInSec + Math.max(0, t - ovClip.startSec),
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
 
   const graphics = timeline.graphicClips.filter((c) => t >= c.startSec && t < c.endSec);
   const caption = timeline.captionClips.find((c) => t >= c.startSec && t < c.endSec) ?? null;
@@ -578,7 +581,7 @@ export function evaluatePlaybackFrame(
     captionStyleId: timeline.captionStyleId,
     captionTransform: timeline.captionTransform,
     narrative,
-    mediaOverlay,
+    mediaOverlays,
     graphics,
     caption,
     audio,

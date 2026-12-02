@@ -85,7 +85,7 @@ describe('@kora/shared contracts', () => {
     });
   });
 
-  it('maps all 6 SceneLayoutIds cleanly to @pireel/studio-engine specs', () => {
+  it('maps all 9 SceneLayoutIds cleanly to @pireel/studio-engine specs', () => {
     expect(Object.keys(SCENE_LAYOUT_SPECS)).toEqual([
       'fullscreen',
       'presenter_cutout',
@@ -93,7 +93,13 @@ describe('@kora/shared contracts', () => {
       'pip_bubble',
       'text_behind',
       'reaction_top',
+      'collage_2x2',
+      'collage_3_stack',
+      'montage_sequence',
     ]);
+    expect(SCENE_LAYOUT_SPECS.collage_2x2.collageBoxes).toHaveLength(4);
+    expect(SCENE_LAYOUT_SPECS.collage_3_stack.collageBoxes).toHaveLength(3);
+    expect(SCENE_LAYOUT_SPECS.montage_sequence.sequentialMontage).toBe(true);
     expect(SCENE_LAYOUT_SPECS.presenter_cutout.defaultCutoutEnabled).toBe(true);
     expect(SCENE_LAYOUT_SPECS.presenter_cutout.pipLayout?.layout).toBe('presenter');
     expect(SCENE_LAYOUT_SPECS.text_behind.personFront).toBe(true);

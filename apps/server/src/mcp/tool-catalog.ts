@@ -129,11 +129,15 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
   apply_scene_layout: {
     name: 'apply_scene_layout',
     description:
-      'Apply one of the 6 supported layouts (fullscreen, presenter_cutout, split_screen, pip_bubble, text_behind, reaction_top) to a clip, automatically configuring pipLayout and personMatte/personFront.',
+      'Apply any of the 9 Kora layouts (fullscreen, presenter_cutout, split_screen, pip_bubble, text_behind, reaction_top, collage_2x2, collage_3_stack, montage_sequence) to a clip. For simultaneous collages (collage_2x2, collage_3_stack), pass optional assetIds to populate all collage cells automatically.',
     inputShape: {
       projectId: z.string().optional(),
       clipId: z.string().min(1).describe('Exact clipId from get_timeline_state.'),
-      layout: SceneLayoutIdSchema.describe('One of the 6 Kora SceneLayoutId values.'),
+      layout: SceneLayoutIdSchema.describe('One of the 9 Kora SceneLayoutId values.'),
+      assetIds: z
+        .array(z.string().min(1))
+        .optional()
+        .describe('Optional additional assetIds to populate cells in collage_2x2 or collage_3_stack.'),
     },
   },
   toggle_person_cutout: {

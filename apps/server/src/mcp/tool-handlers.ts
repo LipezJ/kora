@@ -282,14 +282,17 @@ export class KoraMcpToolExecutor {
       case 'apply_scene_layout': {
         const clipId = String(args.clipId ?? '');
         const layout = SceneLayoutIdSchema.parse(args.layout);
+        const assetIds = Array.isArray(args.assetIds)
+          ? args.assetIds.map((id) => String(id)).filter(Boolean)
+          : undefined;
         const res = await this.docs.applyManualCommand(
           projectId,
-          { type: 'set_clip_layout', clipId, layout },
+          { type: 'set_clip_layout', clipId, layout, assetIds },
           'agent',
           undoGroupId,
         );
         this.emitCard(ctx, res.card);
-        return { ok: true, data: { layout }, card: res.card };
+        return { ok: true, data: { layout, assetIds }, card: res.card };
       }
 
       case 'toggle_person_cutout': {

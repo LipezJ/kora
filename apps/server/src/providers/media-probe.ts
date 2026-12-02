@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { extractText } from 'unpdf';
+import { resolveFfmpegBin, resolveFfprobeBin } from './ffmpeg-bin';
 
 const execFileAsync = promisify(execFile);
 
@@ -12,8 +13,8 @@ export interface MediaProbeResult {
   hasAudio?: boolean;
 }
 
-const ffprobeBin = () => process.env.FFPROBE_PATH || 'ffprobe';
-const ffmpegBin = () => process.env.FFMPEG_PATH || 'ffmpeg';
+const ffprobeBin = () => resolveFfprobeBin();
+const ffmpegBin = () => resolveFfmpegBin();
 
 export async function probeMediaFile(filePath: string): Promise<MediaProbeResult> {
   try {

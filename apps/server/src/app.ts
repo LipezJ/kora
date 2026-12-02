@@ -5,8 +5,15 @@ import { CodexAppServerAdapter, type AgentAdapter } from './agent/codex-adapter'
 import { DocumentService } from './engine/document-service';
 import { KoraMcpToolExecutor } from './mcp/tool-handlers';
 import { GroqWhisperAsrProvider, type AsrProvider } from './providers/asr-groq';
+import {
+  CutoutService,
+  FalRvmCutoutProvider,
+  LocalCommandCutoutProvider,
+  type CutoutProvider,
+} from './providers/cutout-provider';
 import { createEditorRoutes } from './routes/editor';
 import { createLibraryRoutes } from './routes/library';
+import { createMediaJobsRoutes } from './routes/media-jobs';
 import { createProjectRoutes } from './routes/projects';
 import { LocalFsStore } from './storage/fs-store';
 import { ProjectWsHub } from './ws/hub';
@@ -16,6 +23,7 @@ export interface CreateAppOptions {
   asr?: AsrProvider;
   ws?: ProjectWsHub;
   agent?: AgentAdapter;
+  cutoutProvider?: CutoutProvider;
 }
 
 export interface KoraServerInstance {
@@ -34,6 +42,10 @@ export async function createApp(opts: CreateAppOptions): Promise<KoraServerInsta
   const docs = new DocumentService(store, ws);
   const mcpExecutor = new KoraMcpToolExecutor(store, docs, ws);
   const agent = opts.agent ?? new CodexAppServerAdapter(ws, { dataDir: store.rootDir });
+  const cutoutProvider =
+    opts.cutoutProvider ??
+    (process.env.KORA_LOCAL_RVM_CMD ? new LocalCommandCutoutProvider() : new FalRvmCutoutProvider());
+  const cutout = new CutoutService(cutoutProvider);
 
   const app = new Hono();
   app.use('*', cors());
@@ -49,6 +61,7 @@ export async function createApp(opts: CreateAppOptions): Promise<KoraServerInsta
   app.get('/api/health', (c) => c.json({ ok: true, service: 'kora-server' }));
   app.route('/', createProjectRoutes({ store, asr, ws }));
   app.route('/', createEditorRoutes({ store, docs, agent, asr, ws }));
+  app.route('/', createMediaJobsRoutes({ store, docs, cutout, ws }));
   app.route('/', createLibraryRoutes(store));
 
   return { app, store, docs, mcpExecutor, ws };

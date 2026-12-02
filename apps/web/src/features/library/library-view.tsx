@@ -1,7 +1,6 @@
 import type { LibraryCategory, LibraryItem } from '@kora/shared';
 import {
   AudioWaveform,
-  Bookmark,
   Columns2,
   Plus,
   Search,
@@ -10,6 +9,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import {
+  HooksEmptyIcon,
+  SavedSoundsEmptyIcon,
+  SearchEmptyIcon,
+} from '@/components/ui/empty-state-icons';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 
@@ -184,9 +188,7 @@ export function LibraryView() {
       {!loading && items.length === 0 ? (
         searchOpen && query.trim() ? (
           <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-            <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-full border border-white/80 text-white">
-              <Search className="size-6" />
-            </div>
+            <SearchEmptyIcon />
             <h2 className="text-[18px] font-bold leading-snug">
               Sin resultados para «{query.trim()}»
             </h2>
@@ -203,9 +205,7 @@ export function LibraryView() {
           </section>
         ) : category === 'sound' ? (
           <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-            <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full border border-white/80 text-white">
-              <Bookmark className="size-7" strokeWidth={1.75} />
-            </div>
+            <SavedSoundsEmptyIcon />
             <h2 className="text-[19px] font-bold">Nada guardado aún</h2>
             <p className="mt-2 max-w-[270px] text-[13.5px] leading-relaxed text-muted-foreground">
               Toca el marcador en cualquier sonido para tenerlo a mano en tus proyectos.
@@ -213,12 +213,7 @@ export function LibraryView() {
           </section>
         ) : (
           <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-            <div className="relative mb-6 flex h-20 w-24 items-center justify-center">
-              <div className="absolute left-3 h-18 w-12 rounded-xl border border-white/15 bg-card" />
-              <div className="relative ml-4 flex h-18 w-12 items-center justify-center rounded-xl border border-white/85 bg-background">
-                <Zap className="size-5 fill-[#ff7833] text-[#ff7833]" />
-              </div>
-            </div>
+            <HooksEmptyIcon />
             <h2 className="text-[19px] font-bold">
               {category === 'hook' ? 'Aún no tienes hooks propios' : 'Aún no tienes fondos guardados'}
             </h2>

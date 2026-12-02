@@ -1,5 +1,6 @@
-import { ArrowUpDown, Check, Plus, Search, Sparkles } from 'lucide-react';
+import { ArrowUpDown, Check, Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { ProjectsEmptyIcon } from '@/components/ui/empty-state-icons';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 
@@ -137,16 +138,7 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
       {/* Empty State (Page 19 exact) */}
       {!state.projectsLoading && !hasAnyProjects ? (
         <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <div className="relative mb-6 flex h-24 w-24 items-center justify-center">
-            <div className="absolute h-20 w-14 -rotate-6 rounded-2xl border border-white/12 bg-card" />
-            <div className="absolute h-20 w-14 rotate-6 rounded-2xl border border-white/12 bg-card" />
-            <div className="relative flex h-20 w-14 items-center justify-center rounded-2xl border border-white/80 bg-background">
-              <Plus className="size-6 text-white" strokeWidth={1.75} />
-            </div>
-            <span className="absolute -bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-[#b9a6ff] text-[#14101d]">
-              <Sparkles className="size-3.5" />
-            </span>
-          </div>
+          <ProjectsEmptyIcon />
 
           <h2 className="max-w-[260px] text-[19px] font-bold leading-snug tracking-tight">
             Tu primer video empieza con un brief

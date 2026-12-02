@@ -1,5 +1,6 @@
 import { FileText, Link2, Plus, StickyNote } from 'lucide-react';
 import { useState } from 'react';
+import { IdeasEmptyIcon } from '@/components/ui/empty-state-icons';
 import { cn } from '@/lib/utils';
 
 type IdeaCategory = 'briefs' | 'scripts' | 'references';
@@ -65,14 +66,7 @@ export function IdeasView({ onNewProject }: IdeasViewProps) {
 
       {/* Empty State (Page 20 exact) */}
       <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-        <div className="relative mb-6 flex h-20 w-24 items-center justify-center">
-          <div className="absolute left-3 h-14 w-12 -rotate-6 rounded-xl bg-[#4b424c]" />
-          <div className="relative flex h-15 w-15 flex-col justify-center gap-1.5 rounded-xl bg-[var(--note-yellow)] px-3">
-            <span className="h-[2.5px] w-7 rounded-full bg-[#8f7d3a]" />
-            <span className="h-[2.5px] w-5 rounded-full bg-[#8f7d3a]" />
-            <span className="h-[2.5px] w-6 rounded-full bg-[#8f7d3a]" />
-          </div>
-        </div>
+        <IdeasEmptyIcon />
 
         <h2 className="max-w-[260px] text-[19px] font-bold leading-snug tracking-tight">
           Guarda ideas para tu próximo video

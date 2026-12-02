@@ -7,3 +7,6 @@ dist/
 .env.local
 data/
 coverage/
+
+# Local HTTPS dev certs
+.certs/

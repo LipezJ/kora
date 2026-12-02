@@ -22,6 +22,9 @@ export interface ParsedVideoClip {
   personMatte: boolean;
   muted: boolean;
   volume: number;
+  volumeDb: number;
+  fadeInSec: number;
+  fadeOutSec: number;
 }
 
 export interface ParsedMediaOverlayClip {
@@ -32,6 +35,7 @@ export interface ParsedMediaOverlayClip {
   endSec: number;
   durationSec: number;
   sourceInSec: number;
+  sourceOutSec: number;
   pipLayout?: {
     x?: number;
     y?: number;
@@ -74,6 +78,9 @@ export interface ParsedAudioClip {
   durationSec: number;
   sourceInSec: number;
   volume: number;
+  volumeDb: number;
+  fadeInSec: number;
+  fadeOutSec: number;
   muted: boolean;
 }
 
@@ -84,9 +91,16 @@ export interface ParsedTransition {
   effect: string;
 }
 
+export interface ParsedTrackMeta {
+  id: string;
+  hidden: boolean;
+  muted: boolean;
+}
+
 export interface ParsedTimeline {
   fps: number;
   totalDurationSec: number;
+  captionStyleId: string;
   assets: Record<string, ParsedAsset>;
   narrativeClips: ParsedVideoClip[];
   mediaOverlayClips: ParsedMediaOverlayClip[];
@@ -96,20 +110,34 @@ export interface ParsedTimeline {
   transitions: ParsedTransition[];
   trackIds: {
     narrative?: string;
+    broll?: string;
     graphics?: string;
     captions?: string;
     audio?: string;
+  };
+  trackMeta: {
+    narrative?: ParsedTrackMeta;
+    broll?: ParsedTrackMeta;
+    graphics?: ParsedTrackMeta;
+    captions?: ParsedTrackMeta;
+    audio?: ParsedTrackMeta;
   };
 }
 
 export interface ActivePlaybackFrame {
   currentSec: number;
+  captionStyleId: string;
   narrative: { clip: ParsedVideoClip; asset: ParsedAsset; sourceTimeSec: number } | null;
   mediaOverlay: { clip: ParsedMediaOverlayClip; asset: ParsedAsset; sourceTimeSec: number } | null;
   graphics: ParsedGraphicClip[];
   caption: ParsedCaptionClip | null;
   audio: Array<{ clip: ParsedAudioClip; asset: ParsedAsset; sourceTimeSec: number }>;
   transition: { effect: string; progress: number } | null;
+}
+
+function dbToLinear(db: number): number {
+  if (db <= -60) return 0;
+  return Math.min(2, Math.max(0, Math.pow(10, db / 20)));
 }
 
 function asRecord(v: unknown): Record<string, unknown> | null {
@@ -124,6 +152,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
   const empty: ParsedTimeline = {
     fps: 30,
     totalDurationSec: 0,
+    captionStyleId: 'classic',
     assets: {},
     narrativeClips: [],
     mediaOverlayClips: [],
@@ -132,12 +161,21 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
     audioClips: [],
     transitions: [],
     trackIds: {},
+    trackMeta: {},
   };
 
   if (!rawDoc) return empty;
 
   const timeline = asRecord(rawDoc.timeline);
-  const fps = Math.max(1, asNumber(timeline?.fps, 30));
+  const canvas = asRecord(rawDoc.canvas);
+  const appearance = asRecord(rawDoc.appearance);
+  const captionStyle = asRecord(appearance?.captionStyle);
+  const captionStyleId =
+    typeof captionStyle?.preset === 'string' && captionStyle.preset.trim()
+      ? captionStyle.preset
+      : 'classic';
+
+  const fps = Math.max(1, asNumber(timeline?.fps, asNumber(canvas?.fps, 30)));
   const rawAssets = asRecord(rawDoc.assets) ?? {};
   const assets: Record<string, ParsedAsset> = {};
 
@@ -165,6 +203,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
   const captionClips: ParsedCaptionClip[] = [];
   const audioClips: ParsedAudioClip[] = [];
   const trackIds: ParsedTimeline['trackIds'] = {};
+  const trackMeta: ParsedTimeline['trackMeta'] = {};
 
   const rawTracks = Array.isArray(timeline?.tracks) ? timeline.tracks : [];
   let maxEndSec = 0;
@@ -174,13 +213,27 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
     if (!track) continue;
     const trackId = String(track.id ?? '');
     const role = String(track.role ?? '');
-    const trackHidden = track.visible === false;
+    const trackType = String(track.type ?? '');
+    const trackHidden = track.hidden === true || track.visible === false;
     const trackMuted = track.muted === true;
+    const metaEntry: ParsedTrackMeta = { id: trackId, hidden: trackHidden, muted: trackMuted };
 
-    if (role === 'primaryNarrative') trackIds.narrative = trackId;
-    if (role === 'graphics') trackIds.graphics = trackId;
-    if (role === 'managedCaptions') trackIds.captions = trackId;
-    if (role === 'audio') trackIds.audio = trackId;
+    if (role === 'primaryNarrative') {
+      trackIds.narrative = trackId;
+      trackMeta.narrative = metaEntry;
+    } else if (role === 'broll') {
+      trackIds.broll = trackId;
+      trackMeta.broll = metaEntry;
+    } else if (role === 'graphics') {
+      trackIds.graphics = trackId;
+      trackMeta.graphics = metaEntry;
+    } else if (role === 'managedCaptions') {
+      trackIds.captions = trackId;
+      trackMeta.captions = metaEntry;
+    } else if (role === 'audio' || role === 'music' || trackType === 'audio') {
+      trackIds.audio = trackId;
+      trackMeta.audio = metaEntry;
+    }
 
     const clips = Array.isArray(track.clips) ? track.clips : [];
     for (const rawClip of clips) {
@@ -200,6 +253,11 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
       if (kind === 'narrative' && !trackHidden) {
         const props = asRecord(clip.properties);
         const framing = asRecord(props?.framing);
+        const volumeDb = asNumber(props?.volumeDb, 0);
+        const volume =
+          typeof props?.volumeDb === 'number'
+            ? dbToLinear(volumeDb)
+            : asNumber(props?.volume, 1);
         narrativeClips.push({
           id,
           trackId,
@@ -214,11 +272,32 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
           offsetY: asNumber(framing?.y, 0),
           personMatte: Boolean(props?.personMatte),
           muted: trackMuted || Boolean(props?.audioMuted),
-          volume: asNumber(props?.volume, 1),
+          volume,
+          volumeDb,
+          fadeInSec: asNumber(props?.audioFadeInSec, 0),
+          fadeOutSec: asNumber(props?.audioFadeOutSec, 0),
         });
       } else if (kind === 'media' && !trackHidden) {
         const video = asRecord(clip.video);
         const pip = asRecord(clip.pipLayout);
+        const box = asRecord(clip.box);
+        const resolvedPip = box
+          ? {
+              x: typeof box.x === 'number' ? box.x : undefined,
+              y: typeof box.y === 'number' ? box.y : undefined,
+              width: typeof box.w === 'number' ? box.w : undefined,
+              height: typeof box.h === 'number' ? box.h : undefined,
+              borderRadius: typeof pip?.borderRadius === 'number' ? pip.borderRadius : 16,
+            }
+          : pip
+            ? {
+                x: typeof pip.x === 'number' ? pip.x : undefined,
+                y: typeof pip.y === 'number' ? pip.y : undefined,
+                width: typeof pip.width === 'number' ? pip.width : undefined,
+                height: typeof pip.height === 'number' ? pip.height : undefined,
+                borderRadius: typeof pip.borderRadius === 'number' ? pip.borderRadius : undefined,
+              }
+            : undefined;
         mediaOverlayClips.push({
           id,
           trackId,
@@ -227,15 +306,8 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
           endSec,
           durationSec,
           sourceInSec: asNumber(clip.sourceInSec, 0),
-          pipLayout: pip
-            ? {
-                x: typeof pip.x === 'number' ? pip.x : undefined,
-                y: typeof pip.y === 'number' ? pip.y : undefined,
-                width: typeof pip.width === 'number' ? pip.width : undefined,
-                height: typeof pip.height === 'number' ? pip.height : undefined,
-                borderRadius: typeof pip.borderRadius === 'number' ? pip.borderRadius : undefined,
-              }
-            : undefined,
+          sourceOutSec: asNumber(clip.sourceOutSec, durationSec),
+          pipLayout: resolvedPip,
           personMatte: Boolean(video?.personMatte),
           muted: trackMuted || video?.audioMuted !== false,
         });
@@ -271,6 +343,12 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
         }
       } else if (kind === 'audio') {
         const assetId = String(clip.assetId ?? '');
+        const props = asRecord(clip.properties);
+        const volumeDb = asNumber(props?.volumeDb, -6);
+        const volume =
+          typeof props?.volumeDb === 'number'
+            ? dbToLinear(volumeDb)
+            : asNumber(clip.volume, 0.8);
         audioClips.push({
           id,
           trackId,
@@ -280,7 +358,10 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
           endSec,
           durationSec,
           sourceInSec: asNumber(clip.sourceInSec, 0),
-          volume: asNumber(clip.volume, 0.8),
+          volume,
+          volumeDb,
+          fadeInSec: asNumber(props?.fadeInSec, 0),
+          fadeOutSec: asNumber(props?.fadeOutSec, 0),
           muted: trackMuted || Boolean(clip.muted),
         });
       }
@@ -310,6 +391,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
   return {
     fps,
     totalDurationSec: Number(maxEndSec.toFixed(2)),
+    captionStyleId,
     assets,
     narrativeClips,
     mediaOverlayClips,
@@ -318,6 +400,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
     audioClips,
     transitions,
     trackIds,
+    trackMeta,
   };
 }
 
@@ -384,6 +467,7 @@ export function evaluatePlaybackFrame(
 
   return {
     currentSec: t,
+    captionStyleId: timeline.captionStyleId,
     narrative,
     mediaOverlay,
     graphics,

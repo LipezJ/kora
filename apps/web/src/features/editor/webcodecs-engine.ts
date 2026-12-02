@@ -1008,7 +1008,7 @@ export class WebCodecsPreviewEngine {
 
     // 5. Managed Captions Overlay
     if (frame.caption && frame.caption.text.trim()) {
-      this.drawCaption(ctx, frame.caption.text, W, H);
+      this.drawCaption(ctx, frame.caption.text, frame.captionStyleId, W, H);
     }
 
     ctx.restore();
@@ -1083,9 +1083,21 @@ export class WebCodecsPreviewEngine {
     return startY + blockHeight;
   }
 
-  private drawCaption(ctx: CanvasRenderingContext2D, text: string, W: number, H: number): void {
+  private drawCaption(
+    ctx: CanvasRenderingContext2D,
+    rawText: string,
+    styleId: string,
+    W: number,
+    H: number,
+  ): void {
+    const text = styleId === 'pop_yellow' || styleId === 'karaoke' ? rawText.toUpperCase() : rawText;
     ctx.save();
-    ctx.font = '700 26px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+    ctx.font =
+      styleId === 'minimal'
+        ? '600 24px -apple-system, BlinkMacSystemFont, "Inter", sans-serif'
+        : styleId === 'pop_yellow' || styleId === 'karaoke'
+          ? '900 28px -apple-system, BlinkMacSystemFont, "Inter", sans-serif'
+          : '700 26px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
@@ -1096,7 +1108,7 @@ export class WebCodecsPreviewEngine {
       return;
     }
 
-    const lineHeight = 34;
+    const lineHeight = styleId === 'pop_yellow' || styleId === 'karaoke' ? 38 : 34;
     const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width));
     const padX = 24;
     const padY = 14;
@@ -1105,15 +1117,44 @@ export class WebCodecsPreviewEngine {
     const boxX = (W - boxW) / 2;
     const boxY = H - 72 - boxH;
 
-    ctx.fillStyle = 'rgba(0,0,0,0.72)';
-    drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, 18);
-    ctx.fill();
+    if (styleId === 'minimal') {
+      ctx.shadowColor = 'rgba(0,0,0,0.85)';
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = '#ffffff';
+      lines.forEach((line, idx) => {
+        const y = boxY + padY + lineHeight / 2 + idx * lineHeight;
+        ctx.fillText(line, W / 2, y);
+      });
+    } else if (styleId === 'pop_yellow') {
+      ctx.fillStyle = '#fce588';
+      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, 16);
+      ctx.fill();
+      ctx.fillStyle = '#0b0b0e';
+      lines.forEach((line, idx) => {
+        const y = boxY + padY + lineHeight / 2 + idx * lineHeight;
+        ctx.fillText(line, W / 2, y);
+      });
+    } else if (styleId === 'karaoke') {
+      ctx.fillStyle = 'rgba(123, 75, 255, 0.92)';
+      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, 18);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      lines.forEach((line, idx) => {
+        const y = boxY + padY + lineHeight / 2 + idx * lineHeight;
+        ctx.fillText(line, W / 2, y);
+      });
+    } else {
+      ctx.fillStyle = 'rgba(0,0,0,0.72)';
+      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, 18);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      lines.forEach((line, idx) => {
+        const y = boxY + padY + lineHeight / 2 + idx * lineHeight;
+        ctx.fillText(line, W / 2, y);
+      });
+    }
 
-    ctx.fillStyle = '#ffffff';
-    lines.forEach((line, idx) => {
-      const y = boxY + padY + lineHeight / 2 + idx * lineHeight;
-      ctx.fillText(line, W / 2, y);
-    });
     ctx.restore();
   }
 }

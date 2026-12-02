@@ -1,0 +1,937 @@
+import {
+  type LibraryItem,
+  type ManualEditorCommand,
+  SCENE_LAYOUT_SPECS,
+  type SceneLayoutId,
+} from '@kora/shared';
+import {
+  Check,
+  Microphone as Mic,
+  MusicNotes as Music,
+  Sparkle as Sparkles,
+  Trash,
+  UploadSimple,
+  Waveform,
+} from '@phosphor-icons/react';
+import { useEffect, useState } from 'react';
+import { DrawerActionHeader } from '@/components/ui/drawer';
+import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
+import { Sheet, SheetContent } from '@/components/ui/sheet';
+import { Switch } from '@/components/ui/switch';
+import { toast } from '@/components/ui/toaster';
+import type { PlaybackClock } from '@/hooks/use-playback-clock';
+import { formatTimecode } from '@/lib/format';
+import { cn } from '@/lib/utils';
+import { useStudio } from '@/store/studio-context';
+import { evaluatePlaybackFrame, type ParsedTimeline } from './document-parser';
+import type { SelectedClipRef } from './editor-timeline';
+
+export type EditorToolSheet =
+  | null
+  | 'copilot'
+  | 'layout'
+  | 'hook'
+  | 'audio'
+  | 'voice'
+  | 'captions'
+  | 'overlay'
+  | 'cutout';
+
+const LAYOUT_IDS: SceneLayoutId[] = [
+  'fullscreen',
+  'presenter_cutout',
+  'split_screen',
+  'pip_bubble',
+  'text_behind',
+  'reaction_top',
+];
+
+const HOOK_STYLES = [
+  { id: 'bold', sample: 'BOLD', className: 'font-black tracking-tight text-[#d97706] dark:text-[#fce588]' },
+  { id: 'editorial', sample: 'Editorial', className: 'font-serif italic text-foreground' },
+  {
+    id: 'pop',
+    sample: 'POP',
+    className: 'rounded-md bg-[#ff7833] px-2 py-0.5 text-xs font-black text-[#0b0b0e] -rotate-3',
+  },
+  {
+    id: 'outline',
+    sample: 'OUT',
+    className: 'font-black tracking-wide text-transparent [-webkit-text-stroke:1.2px_currentColor]',
+  },
+  { id: 'caps', sample: 'CAPS', className: 'font-extrabold tracking-widest text-foreground' },
+] as const;
+
+const CAPTION_STYLES = [
+  { id: 'classic', label: 'Clásico', preview: 'bg-black/80 text-white' },
+  { id: 'pop_yellow', label: 'Pop Amarillo', preview: 'bg-[#fce588] text-[#0b0b0e] font-black' },
+  { id: 'karaoke', label: 'Karaoke', preview: 'bg-[#7b4bff] text-white font-black' },
+  { id: 'minimal', label: 'Minimal', preview: 'bg-secondary text-foreground font-semibold' },
+] as const;
+
+const FADE_OPTIONS = [0, 0.5, 1, 2] as const;
+
+const OVERLAY_PRESETS = [
+  { id: 'pip_br', label: 'Esquina inferior', box: { x: 0.62, y: 0.62, w: 0.32, h: 0.28 } },
+  { id: 'pip_tr', label: 'Esquina superior', box: { x: 0.62, y: 0.1, w: 0.32, h: 0.28 } },
+  { id: 'split_top', label: 'Mitad superior', box: { x: 0.04, y: 0.04, w: 0.92, h: 0.44 } },
+  { id: 'full', label: 'Pantalla completa', box: { x: 0, y: 0, w: 1, h: 1 } },
+] as const;
+
+export interface EditorDrawersProps {
+  sheet: EditorToolSheet;
+  onClose: () => void;
+  timeline: ParsedTimeline;
+  clock: PlaybackClock;
+  selectedClip: SelectedClipRef | null;
+  hookText: string;
+  hookLayer: 'front' | 'behind';
+  hookStyle: string;
+  onHookTextChange: (v: string) => void;
+  onHookLayerChange: (v: 'front' | 'behind') => void;
+  onHookStyleChange: (v: string) => void;
+  onDispatchCommand: (cmd: ManualEditorCommand) => Promise<void>;
+  onOpenLibrary: () => void;
+}
+
+export function EditorDrawers({
+  sheet,
+  onClose,
+  timeline,
+  clock,
+  selectedClip,
+  hookText,
+  hookLayer,
+  hookStyle,
+  onHookTextChange,
+  onHookLayerChange,
+  onHookStyleChange,
+  onDispatchCommand,
+  onOpenLibrary,
+}: EditorDrawersProps) {
+  const { api, state, openProject } = useStudio();
+  const projectId = state.summary?.id ?? null;
+
+  const [layout, setLayout] = useState<SceneLayoutId>('presenter_cutout');
+  const [autoCutout, setAutoCutout] = useState(true);
+
+  const [volumeDb, setVolumeDb] = useState(-6);
+  const [fadeInSec, setFadeInSec] = useState(0);
+  const [fadeOutSec, setFadeOutSec] = useState(0);
+
+  const [voiceVolumeDb, setVoiceVolumeDb] = useState(0);
+  const [busyJob, setBusyJob] = useState<string | null>(null);
+
+  const [editingCaptionId, setEditingCaptionId] = useState<string | null>(null);
+  const [editingCaptionText, setEditingCaptionText] = useState('');
+
+  const [libraryItems, setLibraryItems] = useState<LibraryItem[]>([]);
+
+  const currentSec = clock.getCurrentSec();
+  const activeFrame = evaluatePlaybackFrame(timeline, currentSec);
+  const targetNarrativeClip =
+    (selectedClip?.kind === 'narrative'
+      ? timeline.narrativeClips.find((c) => c.id === selectedClip.id)
+      : undefined) ??
+    activeFrame.narrative?.clip ??
+    timeline.narrativeClips[0] ??
+    null;
+
+  const targetAudioClip =
+    (selectedClip?.kind === 'audio'
+      ? timeline.audioClips.find((c) => c.id === selectedClip.id)
+      : undefined) ??
+    activeFrame.audio[0]?.clip ??
+    timeline.audioClips[0] ??
+    null;
+
+  const targetOverlayClip =
+    (selectedClip?.kind === 'media'
+      ? timeline.mediaOverlayClips.find((c) => c.id === selectedClip.id)
+      : undefined) ??
+    activeFrame.mediaOverlay?.clip ??
+    timeline.mediaOverlayClips[0] ??
+    null;
+
+  const targetGraphicClip =
+    selectedClip?.kind === 'graphic'
+      ? timeline.graphicClips.find((c) => c.id === selectedClip.id) ?? null
+      : null;
+
+  // Sync local drawer state when opening a specific tool sheet
+  useEffect(() => {
+    if (sheet === 'layout' || sheet === 'cutout') {
+      setAutoCutout(targetNarrativeClip?.personMatte ?? false);
+    }
+    if (sheet === 'audio') {
+      setVolumeDb(targetAudioClip?.volumeDb ?? -8);
+      setFadeInSec(targetAudioClip?.fadeInSec ?? 0);
+      setFadeOutSec(targetAudioClip?.fadeOutSec ?? 0);
+      void api
+        .listLibrary({ category: 'sound' })
+        .then((res) => setLibraryItems(res.items))
+        .catch(() => setLibraryItems([]));
+    }
+    if (sheet === 'voice') {
+      setVoiceVolumeDb(targetNarrativeClip?.volumeDb ?? 0);
+    }
+    if (sheet === 'overlay') {
+      void api
+        .listLibrary({ category: 'background' })
+        .then((res) => setLibraryItems(res.items))
+        .catch(() => setLibraryItems([]));
+    }
+    if (sheet === 'hook' && targetGraphicClip) {
+      onHookTextChange(targetGraphicClip.text);
+      onHookLayerChange(targetGraphicClip.personLayer);
+      onHookStyleChange(targetGraphicClip.styleId);
+    }
+    if (sheet === 'captions') {
+      const cap =
+        selectedClip?.kind === 'caption'
+          ? timeline.captionClips.find((c) => c.id === selectedClip.id)
+          : activeFrame.caption;
+      if (cap) {
+        setEditingCaptionId(cap.id);
+        setEditingCaptionText(cap.text);
+      } else {
+        setEditingCaptionId(null);
+        setEditingCaptionText('');
+      }
+    }
+  }, [sheet]);
+
+  const handleSaveLayout = async () => {
+    if (!targetNarrativeClip) {
+      onClose();
+      return;
+    }
+    try {
+      await onDispatchCommand({
+        type: 'set_clip_layout',
+        clipId: targetNarrativeClip.id,
+        layout,
+      });
+      await onDispatchCommand({
+        type: 'set_clip_cutout',
+        clipId: targetNarrativeClip.id,
+        cutoutEnabled: autoCutout,
+      });
+      onClose();
+      toast.success('Layout actualizado');
+    } catch (err) {
+      toast.error('No se pudo actualizar el layout', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleSaveHook = async () => {
+    const clean = hookText.trim();
+    if (!clean) {
+      onClose();
+      return;
+    }
+    try {
+      if (targetGraphicClip) {
+        await onDispatchCommand({
+          type: 'update_text_block',
+          clipId: targetGraphicClip.id,
+          text: clean,
+          styleId: hookStyle,
+        });
+      } else {
+        await onDispatchCommand({
+          type: 'set_hook_config',
+          text: clean,
+          layer: hookLayer,
+          styleId: hookStyle,
+        });
+      }
+      onHookTextChange('');
+      onClose();
+      toast.success('Texto actualizado en el timeline');
+    } catch (err) {
+      toast.error('No se pudo guardar el texto', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleSaveAudio = async () => {
+    if (!targetAudioClip) {
+      onClose();
+      return;
+    }
+    try {
+      await onDispatchCommand({
+        type: 'set_audio_volume',
+        clipId: targetAudioClip.id,
+        volumeDb,
+      });
+      await onDispatchCommand({
+        type: 'set_audio_fade',
+        clipId: targetAudioClip.id,
+        fadeInSec,
+        fadeOutSec,
+      });
+      onClose();
+      toast.success('Audio actualizado');
+    } catch (err) {
+      toast.error('No se pudo actualizar el audio', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleSaveVoice = async () => {
+    if (!targetNarrativeClip) {
+      onClose();
+      return;
+    }
+    try {
+      await onDispatchCommand({
+        type: 'set_audio_volume',
+        clipId: targetNarrativeClip.id,
+        volumeDb: voiceVolumeDb,
+      });
+      onClose();
+      toast.success('Nivel de voz actualizado');
+    } catch (err) {
+      toast.error('No se pudo ajustar la voz', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleRunDenoise = async () => {
+    if (!projectId || !targetNarrativeClip) return;
+    setBusyJob('denoise');
+    try {
+      await api.runDenoise(projectId, { clipId: targetNarrativeClip.id });
+      await openProject(projectId);
+      toast.success('Ruido de fondo reducido');
+    } catch (err) {
+      toast.error('Error al limpiar audio', err instanceof Error ? err.message : undefined);
+    } finally {
+      setBusyJob(null);
+    }
+  };
+
+  const handleUploadVoiceover = async (file: File | undefined) => {
+    if (!file || !projectId) return;
+    setBusyJob('voiceover');
+    try {
+      await api.uploadVoiceover(projectId, file, clock.getCurrentSec());
+      await openProject(projectId);
+      toast.success('Voz en off añadida al timeline');
+    } catch (err) {
+      toast.error('No se pudo subir la voz en off', err instanceof Error ? err.message : undefined);
+    } finally {
+      setBusyJob(null);
+    }
+  };
+
+  const handleSaveCaptionEdit = async () => {
+    if (!editingCaptionId) {
+      onClose();
+      return;
+    }
+    const clip = timeline.captionClips.find((c) => c.id === editingCaptionId);
+    const nextWords = editingCaptionText.trim().split(/\s+/).filter(Boolean);
+    if (!clip || nextWords.length === 0) {
+      onClose();
+      return;
+    }
+    const prevWords = clip.text.trim().split(/\s+/);
+    try {
+      // Update each changed word via edit_caption_word
+      const count = Math.min(prevWords.length, nextWords.length);
+      for (let i = 0; i < count; i++) {
+        const nextWord = i === count - 1 && nextWords.length > prevWords.length
+          ? nextWords.slice(i).join(' ')
+          : nextWords[i]!;
+        if (nextWord !== prevWords[i]) {
+          await onDispatchCommand({
+            type: 'edit_caption_word',
+            clipId: clip.id,
+            wordIndex: i,
+            text: nextWord,
+          });
+        }
+      }
+      toast.success('Subtítulo actualizado');
+      onClose();
+    } catch (err) {
+      toast.error('No se pudo editar el subtítulo', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleSaveCutout = async () => {
+    if (!targetNarrativeClip) {
+      onClose();
+      return;
+    }
+    try {
+      await onDispatchCommand({
+        type: 'set_clip_cutout',
+        clipId: targetNarrativeClip.id,
+        cutoutEnabled: autoCutout,
+      });
+      onClose();
+      toast.success(autoCutout ? 'Recorte activado' : 'Recorte desactivado');
+    } catch (err) {
+      toast.error('No se pudo actualizar el recorte', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleRunCutoutJob = async () => {
+    if (!projectId || !targetNarrativeClip) return;
+    setBusyJob('cutout');
+    try {
+      await api.runCutout(projectId, { clipId: targetNarrativeClip.id });
+      await onDispatchCommand({
+        type: 'set_clip_cutout',
+        clipId: targetNarrativeClip.id,
+        cutoutEnabled: true,
+      });
+      setAutoCutout(true);
+      toast.success('Máscara de persona generada');
+    } catch (err) {
+      toast.error('Error al generar recorte', err instanceof Error ? err.message : undefined);
+    } finally {
+      setBusyJob(null);
+    }
+  };
+
+  const captionsEnabled = !timeline.trackMeta.captions?.hidden;
+  const narrativeMuted = Boolean(timeline.trackMeta.narrative?.muted);
+  const projectVideoAssets = Object.values(timeline.assets).filter(
+    (a) => a.kind === 'video' || a.kind === 'image',
+  );
+
+  return (
+    <>
+      {/* Sheet: Layout */}
+      <Sheet open={sheet === 'layout'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader
+            title="Layout"
+            onCancel={onClose}
+            onConfirm={() => void handleSaveLayout()}
+          />
+
+          <div className="grid grid-cols-2 gap-2.5">
+            {LAYOUT_IDS.map((id) => {
+              const active = layout === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setLayout(id)}
+                  className={cn(
+                    'flex flex-col items-center gap-2 rounded-2xl border p-3 text-center transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer',
+                    active
+                      ? 'border-foreground bg-secondary text-foreground'
+                      : 'border-border bg-secondary/40 text-foreground/85',
+                  )}
+                >
+                  <div className="flex h-9 w-6 items-center justify-center rounded-md border border-border bg-[#262030]">
+                    <div className="h-3 w-3 rounded-full bg-[#d8a788]" />
+                  </div>
+                  <span className="text-xs font-medium">{SCENE_LAYOUT_SPECS[id].label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between rounded-2xl bg-secondary/50 px-3.5 py-3">
+            <span className="text-sm font-medium">Quitar fondo automáticamente</span>
+            <Switch checked={autoCutout} onCheckedChange={setAutoCutout} />
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Hook / Texto */}
+      <Sheet open={sheet === 'hook'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader
+            title={targetGraphicClip ? 'Editar texto' : 'Hook y texto'}
+            onCancel={onClose}
+            onConfirm={() => void handleSaveHook()}
+          />
+
+          <div className="flex items-center gap-2 rounded-2xl border border-border bg-background px-3.5 py-2">
+            <input
+              value={hookText}
+              onChange={(e) => onHookTextChange(e.target.value)}
+              placeholder="Texto del hook..."
+              className="min-w-0 flex-1 bg-transparent text-[16px] font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!hookText.trim()) return;
+                void onDispatchCommand({
+                  type: 'add_text_block',
+                  text: hookText.trim(),
+                  startSec: Number(clock.getCurrentSec().toFixed(2)),
+                  durationSec: 3,
+                  styleId: hookStyle,
+                }).then(() => {
+                  onHookTextChange('');
+                  onClose();
+                  toast.success('Texto añadido en el punto actual');
+                });
+              }}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-[var(--ai-border)] bg-ai-surface px-3 text-xs font-semibold text-ai active:scale-[0.96] cursor-pointer"
+            >
+              <Sparkles className="size-3.5" weight="fill" />
+              Aquí
+            </button>
+          </div>
+
+          <SegmentedControl
+            value={hookLayer}
+            onValueChange={(next) => {
+              if (next) onHookLayerChange(next);
+            }}
+            className="w-full"
+          >
+            <SegmentedControlItem value="front">Delante de ti</SegmentedControlItem>
+            <SegmentedControlItem value="behind">Detrás de ti</SegmentedControlItem>
+          </SegmentedControl>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-muted-foreground">Estilo</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenLibrary();
+                }}
+                className="text-xs font-semibold text-ai cursor-pointer"
+              >
+                Librería
+              </button>
+            </div>
+            <div className="no-scrollbar -mx-1.5 -my-1.5 flex gap-2 overflow-x-auto p-1.5">
+              {HOOK_STYLES.map((st) => {
+                const active = hookStyle === st.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => onHookStyleChange(st.id)}
+                    className={cn(
+                      'flex h-16 w-[76px] shrink-0 items-center justify-center rounded-2xl border bg-background transition-[transform,border-color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
+                      active ? 'border-foreground ring-1 ring-foreground' : 'border-border',
+                    )}
+                  >
+                    <span className={cn('text-sm', st.className)}>{st.sample}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Audio / Música */}
+      <Sheet open={sheet === 'audio'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader
+            title="Audio y música"
+            onCancel={onClose}
+            onConfirm={() => void handleSaveAudio()}
+          />
+
+          {targetAudioClip ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between rounded-2xl border border-border bg-secondary/40 px-3.5 py-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Music className="size-4 shrink-0 text-ai" />
+                  <span className="truncate text-sm font-semibold">{targetAudioClip.label}</span>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Eliminar pista de audio"
+                  onClick={() => {
+                    void onDispatchCommand({ type: 'remove_audio', clipId: targetAudioClip.id });
+                    toast.success('Audio eliminado');
+                  }}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-destructive hover:bg-destructive/10 cursor-pointer"
+                >
+                  <Trash className="size-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-1.5 rounded-2xl bg-secondary/40 px-3.5 py-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-muted-foreground">Volumen</span>
+                  <span className="font-semibold tabular-nums text-foreground">{volumeDb} dB</span>
+                </div>
+                <input
+                  type="range"
+                  min={-24}
+                  max={6}
+                  step={1}
+                  value={volumeDb}
+                  onChange={(e) => setVolumeDb(Number(e.target.value))}
+                  className="w-full accent-foreground"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="flex flex-col gap-1.5 rounded-2xl bg-secondary/40 p-3">
+                  <span className="text-xs font-medium text-muted-foreground">Fade In</span>
+                  <div className="flex flex-wrap gap-1">
+                    {FADE_OPTIONS.map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => setFadeInSec(sec)}
+                        className={cn(
+                          'rounded-lg px-2 py-1 text-xs font-semibold cursor-pointer',
+                          fadeInSec === sec
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-background text-foreground',
+                        )}
+                      >
+                        {sec}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1.5 rounded-2xl bg-secondary/40 p-3">
+                  <span className="text-xs font-medium text-muted-foreground">Fade Out</span>
+                  <div className="flex flex-wrap gap-1">
+                    {FADE_OPTIONS.map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => setFadeOutSec(sec)}
+                        className={cn(
+                          'rounded-lg px-2 py-1 text-xs font-semibold cursor-pointer',
+                          fadeOutSec === sec
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-background text-foreground',
+                        )}
+                      >
+                        {sec}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+              No hay música en el timeline todavía. Añade una pista desde tu librería.
+            </div>
+          )}
+
+          {libraryItems.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-medium text-muted-foreground">Desde tu librería</span>
+              <div className="flex max-h-36 flex-col gap-1.5 overflow-y-auto">
+                {libraryItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      void onDispatchCommand({
+                        type: 'add_audio_from_library',
+                        libraryItemId: item.id,
+                        startSec: Number(clock.getCurrentSec().toFixed(2)),
+                        volumeDb: -10,
+                      }).then(() => toast.success(`"${item.name}" añadido`));
+                    }}
+                    className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-left text-xs font-medium hover:bg-secondary/60 cursor-pointer"
+                  >
+                    <span className="truncate">{item.name}</span>
+                    <span className="text-ai font-semibold">Añadir</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Voz */}
+      <Sheet open={sheet === 'voice'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader
+            title="Voz y limpieza"
+            onCancel={onClose}
+            onConfirm={() => void handleSaveVoice()}
+          />
+
+          <div className="flex items-center justify-between rounded-2xl bg-secondary/50 px-3.5 py-3">
+            <span className="text-sm font-medium">Silenciar voz original</span>
+            <Switch
+              checked={narrativeMuted}
+              onCheckedChange={(muted) => {
+                if (!timeline.trackIds.narrative) return;
+                void onDispatchCommand({
+                  type: 'toggle_track_mute',
+                  trackId: timeline.trackIds.narrative,
+                  muted,
+                });
+              }}
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5 rounded-2xl bg-secondary/40 px-3.5 py-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-muted-foreground">Ganancia del clip actual</span>
+              <span className="font-semibold tabular-nums text-foreground">{voiceVolumeDb} dB</span>
+            </div>
+            <input
+              type="range"
+              min={-12}
+              max={6}
+              step={1}
+              value={voiceVolumeDb}
+              onChange={(e) => setVoiceVolumeDb(Number(e.target.value))}
+              className="w-full accent-foreground"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={!targetNarrativeClip || busyJob === 'denoise'}
+              onClick={() => void handleRunDenoise()}
+              className="flex items-center justify-center gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface px-3.5 py-3 text-xs font-semibold text-ai disabled:opacity-40 active:scale-[0.97] cursor-pointer"
+            >
+              <Waveform className="size-4" />
+              {busyJob === 'denoise' ? 'Limpiando...' : 'Limpiar ruido'}
+            </button>
+
+            <label className="flex items-center justify-center gap-2 rounded-2xl border border-border bg-secondary px-3.5 py-3 text-xs font-semibold text-foreground active:scale-[0.97] cursor-pointer">
+              <UploadSimple className="size-4" />
+              {busyJob === 'voiceover' ? 'Subiendo...' : 'Subir voz en off'}
+              <input
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  void handleUploadVoiceover(file);
+                }}
+              />
+            </label>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Subtítulos */}
+      <Sheet open={sheet === 'captions'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader
+            title="Subtítulos"
+            onCancel={onClose}
+            onConfirm={() => void handleSaveCaptionEdit()}
+          />
+
+          <div className="flex items-center justify-between rounded-2xl bg-secondary/50 px-3.5 py-3">
+            <span className="text-sm font-medium">Mostrar subtítulos</span>
+            <Switch
+              checked={captionsEnabled}
+              onCheckedChange={(enabled) =>
+                void onDispatchCommand({ type: 'toggle_captions', enabled })
+              }
+            />
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-medium text-muted-foreground">Estilo</span>
+            <div className="no-scrollbar -mx-1.5 -my-1.5 flex gap-2 overflow-x-auto p-1.5">
+              {CAPTION_STYLES.map((st) => {
+                const active = timeline.captionStyleId === st.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() =>
+                      void onDispatchCommand({ type: 'set_caption_style', styleId: st.id })
+                    }
+                    className={cn(
+                      'flex shrink-0 flex-col items-center gap-1.5 rounded-2xl border bg-background px-3 py-2.5 transition-[transform,border-color] active:scale-[0.96] cursor-pointer',
+                      active ? 'border-foreground ring-1 ring-foreground' : 'border-border',
+                    )}
+                  >
+                    <span className={cn('rounded-lg px-2 py-0.5 text-[11px]', st.preview)}>
+                      Hola
+                    </span>
+                    <span className="text-[11px] font-medium text-foreground">{st.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {timeline.captionClips.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-medium text-muted-foreground">Frases en el timeline</span>
+              <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto">
+                {timeline.captionClips.map((cap) => {
+                  const isEditing = editingCaptionId === cap.id;
+                  return (
+                    <div
+                      key={cap.id}
+                      className={cn(
+                        'flex flex-col gap-1.5 rounded-xl border p-2.5',
+                        isEditing ? 'border-foreground bg-secondary/60' : 'border-border bg-background',
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clock.seek(cap.startSec + 0.05);
+                          setEditingCaptionId(cap.id);
+                          setEditingCaptionText(cap.text);
+                        }}
+                        className="flex items-center justify-between gap-2 text-left cursor-pointer"
+                      >
+                        <span className="truncate text-xs font-semibold text-foreground">
+                          {cap.text}
+                        </span>
+                        <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                          {formatTimecode(cap.startSec)}
+                        </span>
+                      </button>
+                      {isEditing ? (
+                        <input
+                          value={editingCaptionText}
+                          onChange={(e) => setEditingCaptionText(e.target.value)}
+                          className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-[16px] text-foreground focus:outline-none"
+                        />
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
+              Regenera el borrador desde Tomas para generar subtítulos del guión.
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Overlay / B-roll */}
+      <Sheet open={sheet === 'overlay'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader title="Overlay y B-roll" onCancel={onClose} onConfirm={onClose} />
+
+          {targetOverlayClip ? (
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-medium text-muted-foreground">
+                Posición del overlay activo
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                {OVERLAY_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      void onDispatchCommand({
+                        type: 'update_overlay_transform',
+                        clipId: targetOverlayClip.id,
+                        box: preset.box,
+                      }).then(() => toast.success(`Posición: ${preset.label}`));
+                    }}
+                    className="flex items-center justify-between rounded-xl border border-border bg-secondary/40 px-3 py-2.5 text-xs font-medium text-foreground active:scale-[0.97] cursor-pointer"
+                  >
+                    <span>{preset.label}</span>
+                    <Check className="size-3.5 text-muted-foreground" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-medium text-muted-foreground">
+              Añadir clip del proyecto como overlay aquí ({formatTimecode(currentSec)})
+            </span>
+            <div className="flex max-h-36 flex-col gap-1.5 overflow-y-auto">
+              {projectVideoAssets.map((asset) => (
+                <button
+                  key={asset.id}
+                  type="button"
+                  onClick={() => {
+                    void onDispatchCommand({
+                      type: 'add_overlay_media',
+                      assetId: asset.id,
+                      startSec: Number(clock.getCurrentSec().toFixed(2)),
+                      durationSec: Math.min(4, Math.max(1.5, asset.durationSec || 3)),
+                    }).then(() => {
+                      onClose();
+                      toast.success('Overlay añadido');
+                    });
+                  }}
+                  className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-left text-xs font-medium hover:bg-secondary/60 cursor-pointer"
+                >
+                  <span className="truncate">{asset.label}</span>
+                  <span className="font-semibold text-ai">Añadir</span>
+                </button>
+              ))}
+              {libraryItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    void onDispatchCommand({
+                      type: 'add_overlay_from_library',
+                      libraryItemId: item.id,
+                      startSec: Number(clock.getCurrentSec().toFixed(2)),
+                      durationSec: 3,
+                    }).then(() => {
+                      onClose();
+                      toast.success(`"${item.name}" añadido`);
+                    });
+                  }}
+                  className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-left text-xs font-medium hover:bg-secondary/60 cursor-pointer"
+                >
+                  <span className="truncate">{item.name}</span>
+                  <span className="font-semibold text-ai">Librería</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Recorte de persona */}
+      <Sheet open={sheet === 'cutout'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader
+            title="Recorte de persona"
+            onCancel={onClose}
+            onConfirm={() => void handleSaveCutout()}
+          />
+
+          <div className="flex items-center justify-between rounded-2xl bg-secondary/50 px-3.5 py-3">
+            <div className="flex flex-col">
+              <span className="text-sm font-medium">Quitar fondo automáticamente</span>
+              <span className="text-xs text-muted-foreground">
+                Permite poner texto y gráficos detrás de ti
+              </span>
+            </div>
+            <Switch checked={autoCutout} onCheckedChange={setAutoCutout} />
+          </div>
+
+          <button
+            type="button"
+            disabled={!targetNarrativeClip || busyJob === 'cutout'}
+            onClick={() => void handleRunCutoutJob()}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface px-4 py-3 text-sm font-semibold text-ai disabled:opacity-40 active:scale-[0.98] cursor-pointer"
+          >
+            <Mic className="hidden" />
+            <Sparkles className="size-4" weight="fill" />
+            {busyJob === 'cutout' ? 'Procesando máscara...' : 'Generar máscara de recorte ahora'}
+          </button>
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}

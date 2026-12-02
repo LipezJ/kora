@@ -65,6 +65,7 @@ interface ClipDragState {
   assetId?: string;
   startX: number;
   startY: number;
+  initialClockSec: number;
   pointerX: number;
   pointerY: number;
   offsetX: number;
@@ -385,9 +386,14 @@ export function EditorTimeline({
   };
 
   const resolveTargetTrackAtY = (clientY: number, clip: SelectedClipRef): string => {
+    // Primary narrative clips stay locked on the bottom primary magnetic spine (reorder only, like Edits)
+    if (clip.kind === 'narrative') {
+      return clip.trackId;
+    }
+
     const compatibleRoles = new Set<ParsedTrackLane['role']>(
-      clip.kind === 'narrative' || clip.kind === 'media'
-        ? ['narrative', 'broll']
+      clip.kind === 'media'
+        ? ['broll']
         : clip.kind === 'graphic'
           ? ['graphics']
           : clip.kind === 'caption'
@@ -395,7 +401,7 @@ export function EditorTimeline({
             : ['audio'],
     );
 
-    // 1. Check if pointer is inside an existing compatible lane
+    // 1. Check if pointer is inside an existing compatible secondary lane
     for (const lane of visibleLanes) {
       if (!compatibleRoles.has(lane.role) || lane.id.startsWith('__placeholder_')) continue;
       const rect = laneRowRefs.current.get(lane.id)?.getBoundingClientRect();
@@ -404,12 +410,10 @@ export function EditorTimeline({
       }
     }
 
-    // 2. Only create a new lane when dragged deliberately (>28px) outside any compatible existing lane
+    // 2. Only create a new secondary lane when dragged deliberately (>28px) outside any compatible existing lane
     const ownRect = laneRowRefs.current.get(clip.trackId)?.getBoundingClientRect();
     if (ownRect && (clientY < ownRect.top - 28 || clientY > ownRect.bottom + 28)) {
-      return clip.kind === 'narrative' || clip.kind === 'media'
-        ? '__new_overlay__'
-        : '__new_track__';
+      return clip.kind === 'media' ? '__new_overlay__' : '__new_track__';
     }
 
     return clip.trackId;
@@ -464,6 +468,7 @@ export function EditorTimeline({
         assetId: pending.assetId,
         startX: pending.startX,
         startY: pending.startY,
+        initialClockSec: clock.getCurrentSec(),
         pointerX: pending.startX,
         pointerY: pending.startY,
         offsetX: pending.startX - pending.rect.left,
@@ -493,44 +498,57 @@ export function EditorTimeline({
     if (!clipDrag?.active) return;
     e.stopPropagation();
 
-    const dx = e.clientX - clipDrag.startX;
-    const rawStart = Math.max(0, clipDrag.clip.startSec + dx / pxPerSec);
-    const targetTrackId = resolveTargetTrackAtY(e.clientY, clipDrag.clip);
-    const targetLane = visibleLanes.find((l) => l.id === targetTrackId);
+    const computeDragPosition = (
+      pointerX: number,
+      pointerY: number,
+      drag: ClipDragState,
+    ) => {
+      const dx = pointerX - drag.startX;
+      const clockDeltaSec = clock.getCurrentSec() - drag.initialClockSec;
+      const rawStart = Math.max(0, drag.clip.startSec + dx / pxPerSec + clockDeltaSec);
+      const targetTrackId = resolveTargetTrackAtY(pointerY, drag.clip);
+      const targetLane = visibleLanes.find((l) => l.id === targetTrackId);
 
-    let finalStart = rawStart;
-    let snappedAnchorSec: number | null = null;
+      let finalStart = rawStart;
+      let snappedAnchorSec: number | null = null;
 
-    if (targetLane?.role === 'narrative') {
-      // Snap to nearest narrative clip cut boundary so user sees the exact insertion slot
-      const navClips = timeline.narrativeClips.filter((c) => c.id !== clipDrag.clip.id);
-      const cutPoints = [0, ...navClips.map((c) => c.endSec)];
-      let bestCut = 0;
-      let bestDist = Infinity;
-      for (const cut of cutPoints) {
-        const d = Math.abs(rawStart - cut);
-        if (d < bestDist) {
-          bestDist = d;
-          bestCut = cut;
+      if (targetLane?.role === 'narrative') {
+        const navClips = timeline.narrativeClips.filter((c) => c.id !== drag.clip.id);
+        const cutPoints = [0, ...navClips.map((c) => c.endSec)];
+        let bestCut = 0;
+        let bestDist = Infinity;
+        for (const cut of cutPoints) {
+          const d = Math.abs(rawStart - cut);
+          if (d < bestDist) {
+            bestDist = d;
+            bestCut = cut;
+          }
         }
+        finalStart = bestCut;
+        snappedAnchorSec = bestCut;
+      } else {
+        const snapped = snapToAnchor(
+          rawStart,
+          drag.clip.durationSec,
+          drag.clip.startSec,
+          drag.clip.endSec,
+        );
+        snappedAnchorSec = snapped.anchorSec;
+        finalStart = resolveNonOverlap(
+          snapped.startSec,
+          drag.clip.durationSec,
+          targetTrackId,
+          drag.clip.id,
+        );
       }
-      finalStart = bestCut;
-      snappedAnchorSec = bestCut;
-    } else {
-      const snapped = snapToAnchor(
-        rawStart,
-        clipDrag.clip.durationSec,
-        clipDrag.clip.startSec,
-        clipDrag.clip.endSec,
-      );
-      snappedAnchorSec = snapped.anchorSec;
-      finalStart = resolveNonOverlap(
-        snapped.startSec,
-        clipDrag.clip.durationSec,
-        targetTrackId,
-        clipDrag.clip.id,
-      );
-    }
+      return { finalStart, targetTrackId, snappedAnchorSec };
+    };
+
+    const { finalStart, targetTrackId, snappedAnchorSec } = computeDragPosition(
+      e.clientX,
+      e.clientY,
+      clipDrag,
+    );
 
     if (snappedAnchorSec !== null && snappedAnchorSec !== clipDrag.snappedAnchorSec) {
       triggerHaptic(6);
@@ -549,6 +567,76 @@ export function EditorTimeline({
         : null,
     );
   };
+
+  // Edge auto-scroll while dragging a clip near the left or right edge of the viewport
+  const clipDragRef = useRef<ClipDragState | null>(null);
+  clipDragRef.current = clipDrag;
+
+  useEffect(() => {
+    if (!clipDrag?.active) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const EDGE_ZONE_PX = 56;
+    const MAX_SCROLL_SEC_PER_SEC = 5.5;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      const drag = clipDragRef.current;
+      if (!drag?.active) return;
+
+      const vw = window.innerWidth;
+      let velocity = 0;
+      if (drag.pointerX < EDGE_ZONE_PX) {
+        velocity = -((EDGE_ZONE_PX - drag.pointerX) / EDGE_ZONE_PX) * MAX_SCROLL_SEC_PER_SEC;
+      } else if (drag.pointerX > vw - EDGE_ZONE_PX) {
+        velocity =
+          ((drag.pointerX - (vw - EDGE_ZONE_PX)) / EDGE_ZONE_PX) * MAX_SCROLL_SEC_PER_SEC;
+      }
+
+      if (velocity !== 0) {
+        const cur = clock.getCurrentSec();
+        const maxSec = Math.max(timeline.totalDurationSec + 1.5, 4);
+        const nextSec = Math.min(maxSec, Math.max(0, cur + velocity * dt));
+        if (Math.abs(nextSec - cur) > 0.0005) {
+          clock.seek(nextSec);
+          const dx = drag.pointerX - drag.startX;
+          const rawStart = Math.max(
+            0,
+            drag.clip.startSec + dx / pxPerSec + (nextSec - drag.initialClockSec),
+          );
+          const targetLane = visibleLanes.find((l) => l.id === drag.targetTrackId);
+          let nextStart = rawStart;
+          if (targetLane?.role === 'narrative') {
+            const navClips = timeline.narrativeClips.filter((c) => c.id !== drag.clip.id);
+            const cutPoints = [0, ...navClips.map((c) => c.endSec)];
+            let bestCut = 0;
+            let bestDist = Infinity;
+            for (const cut of cutPoints) {
+              const d = Math.abs(rawStart - cut);
+              if (d < bestDist) {
+                bestDist = d;
+                bestCut = cut;
+              }
+            }
+            nextStart = bestCut;
+          } else {
+            nextStart = resolveNonOverlap(
+              rawStart,
+              drag.clip.durationSec,
+              drag.targetTrackId,
+              drag.clip.id,
+            );
+          }
+          setClipDrag((prev) => (prev ? { ...prev, currentStartSec: nextStart } : null));
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [clipDrag?.active, clock, pxPerSec, timeline.totalDurationSec, timeline.narrativeClips, visibleLanes]);
 
   const handleClipPointerUp = (e: React.PointerEvent<HTMLElement>, clip: SelectedClipRef) => {
     e.stopPropagation();

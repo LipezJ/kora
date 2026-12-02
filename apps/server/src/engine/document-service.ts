@@ -59,6 +59,68 @@ function ensureTrack(
  * Priority 1: Real word-level timestamps from Whisper ASR (`selectedTake.words`).
  * Priority 2: Character-weighted pacing across the clip's real `sceneDurationSec`.
  */
+/**
+ * Keeps managedCaptions locked to their spoken primaryNarrative clips whenever primary clips
+ * are reordered, trimmed, sped up, or deleted so captions NEVER drift or break.
+ */
+function resyncCaptionsWithPrimaryClips(
+  doc: EditorDocumentV2,
+  prevPrimary: Array<{ id: string; startFrame: number; endFrame: number }>,
+): void {
+  const capTrack = doc.timeline.tracks.find((t) => t.role === 'managedCaptions');
+  const navTrack = doc.timeline.tracks.find((t) => t.role === 'primaryNarrative');
+  if (!capTrack || !navTrack || prevPrimary.length === 0) return;
+
+  const nextById = new Map<string, { startFrame: number; endFrame: number }>();
+  for (const c of navTrack.clips) {
+    nextById.set(c.id, { startFrame: c.startFrame, endFrame: c.startFrame + c.durationFrames });
+  }
+
+  const nextCaptions: typeof capTrack.clips = [];
+  for (const cap of capTrack.clips) {
+    if (cap.kind !== 'caption') {
+      nextCaptions.push(cap);
+      continue;
+    }
+    // Find the primary clip that owned this caption before the edit:
+    // 1. Match sceneId prefix (cap_<sceneId>_* -> clip_<sceneId>_*)
+    let owner: { id: string; startFrame: number; endFrame: number } | undefined;
+    const capSceneMatch = cap.id.match(/^cap_([^_]+)_/);
+    if (capSceneMatch) {
+      owner = prevPrimary.find((p) => p.id.startsWith(`clip_${capSceneMatch[1]}_`));
+    }
+    // 2. Fallback: find primary clip whose old interval contained the caption start
+    if (!owner) {
+      const capMid = cap.startFrame + Math.floor(cap.durationFrames / 2);
+      owner = prevPrimary.find((p) => capMid >= p.startFrame && capMid < p.endFrame);
+    }
+    if (!owner) {
+      nextCaptions.push(cap);
+      continue;
+    }
+
+    const updatedOwner = nextById.get(owner.id);
+    if (!updatedOwner) {
+      // Owner primary clip was deleted -> drop its orphaned managed caption
+      continue;
+    }
+
+    const delta = updatedOwner.startFrame - owner.startFrame;
+    const shiftedStart = Math.max(updatedOwner.startFrame, cap.startFrame + delta);
+    if (shiftedStart >= updatedOwner.endFrame) {
+      // Caption fell outside trimmed clip end
+      continue;
+    }
+    const maxDur = Math.max(1, updatedOwner.endFrame - shiftedStart);
+    cap.startFrame = shiftedStart;
+    cap.durationFrames = Math.min(cap.durationFrames, maxDur);
+    nextCaptions.push(cap);
+  }
+
+  nextCaptions.sort((a, b) => a.startFrame - b.startFrame);
+  capTrack.clips = nextCaptions;
+}
+
 function buildSceneCaptionClips(
   scene: Scene,
   selectedTake: Scene['takes'][number] | undefined,
@@ -931,6 +993,14 @@ export class DocumentService {
             for (const track of doc.timeline.tracks) {
               const idx = track.clips.findIndex((c) => c.id === cmd.clipId);
               if (idx === -1) continue;
+              const prevPrimary =
+                track.role === 'primaryNarrative'
+                  ? track.clips.map((c) => ({
+                      id: c.id,
+                      startFrame: c.startFrame,
+                      endFrame: c.startFrame + c.durationFrames,
+                    }))
+                  : [];
               const removed = track.clips.splice(idx, 1)[0]!;
               if (cmd.ripple) {
                 for (let i = idx; i < track.clips.length; i++) {
@@ -939,6 +1009,9 @@ export class DocumentService {
                     track.clips[i]!.startFrame - removed.durationFrames,
                   );
                 }
+              }
+              if (track.role === 'primaryNarrative') {
+                resyncCaptionsWithPrimaryClips(doc, prevPrimary);
               }
               card = {
                 id: nanoid(6),
@@ -963,16 +1036,26 @@ export class DocumentService {
             }
             if (!sourceTrack || sourceIdx === -1) break;
 
+            const navBefore = doc.timeline.tracks
+              .find((t) => t.role === 'primaryNarrative')
+              ?.clips.map((c) => ({
+                id: c.id,
+                startFrame: c.startFrame,
+                endFrame: c.startFrame + c.durationFrames,
+              })) ?? [];
+
             const clip = sourceTrack.clips[sourceIdx]!;
             const targetStartFrame = secToStartFrame(cmd.startSec, fps);
 
-            // Determine destination track (same track, explicit existing track, or create a new track)
+            // Strict Edits track model:
+            // - Primary narrative clips ONLY reorder horizontally on primaryNarrative (never extracted to overlays).
+            // - Secondary overlay (media) clips ONLY move across broll lanes or create a new broll lane (never into primaryNarrative).
             let destTrack = sourceTrack;
-            if (cmd.trackId === '__new_track__' || cmd.trackId === '__new_overlay__') {
-              const isOverlayConversion =
-                cmd.trackId === '__new_overlay__' || sourceTrack.role === 'primaryNarrative';
-              const newRole = isOverlayConversion ? 'broll' : sourceTrack.role;
-              const newType = isOverlayConversion ? 'visual' : sourceTrack.type;
+            if (sourceTrack.role === 'primaryNarrative') {
+              destTrack = sourceTrack;
+            } else if (cmd.trackId === '__new_track__' || cmd.trackId === '__new_overlay__') {
+              const newRole = cmd.trackId === '__new_overlay__' ? 'broll' : sourceTrack.role;
+              const newType = cmd.trackId === '__new_overlay__' ? 'visual' : sourceTrack.type;
               const sameRoleCount = doc.timeline.tracks.filter((t) => t.role === newRole).length;
               const newTrack: EditorTrack = {
                 id: `trk_${newRole}_${nanoid(4)}`,
@@ -990,61 +1073,15 @@ export class DocumentService {
               destTrack = newTrack;
             } else if (cmd.trackId && cmd.trackId !== sourceTrack.id) {
               const found = doc.timeline.tracks.find((t) => t.id === cmd.trackId);
-              if (found) destTrack = found;
+              if (found && found.role !== 'primaryNarrative') {
+                destTrack = found;
+              }
             }
 
             // Remove from source track
             sourceTrack.clips.splice(sourceIdx, 1);
 
-            // If leaving primaryNarrative, ripple remaining primaryNarrative clips tightly
-            if (sourceTrack.role === 'primaryNarrative' && destTrack !== sourceTrack) {
-              let cursor = 0;
-              for (const c of sourceTrack.clips) {
-                c.startFrame = cursor;
-                cursor += c.durationFrames;
-              }
-            }
-
-            // Bidirectional conversion between primary narrative video clip and broll overlay clip
-            let movedClip = clip;
-            if (clip.kind === 'narrative' && destTrack.role !== 'primaryNarrative') {
-              const prevProps = clip.properties as Record<string, unknown> | undefined;
-              movedClip = {
-                id: clip.id,
-                kind: 'media',
-                assetId: clip.assetId,
-                startFrame: targetStartFrame,
-                durationFrames: clip.durationFrames,
-                sourceInSec: clip.sourceInSec,
-                sourceOutSec: clip.sourceOutSec,
-                enabled: clip.enabled,
-                video: {
-                  treatment: 'full',
-                  audioMuted: Boolean(prevProps?.audioMuted),
-                  ...(typeof prevProps?.volumeDb === 'number'
-                    ? { volumeDb: prevProps.volumeDb }
-                    : {}),
-                },
-              };
-            } else if (clip.kind === 'media' && destTrack.role === 'primaryNarrative') {
-              movedClip = {
-                id: clip.id,
-                kind: 'narrative',
-                assetId: clip.assetId,
-                startFrame: targetStartFrame,
-                durationFrames: clip.durationFrames,
-                sourceInSec: clip.sourceInSec,
-                sourceOutSec: clip.sourceOutSec,
-                enabled: clip.enabled,
-                properties: {
-                  treatment: 'full',
-                  ...(clip.video?.audioMuted ? { audioMuted: true } : {}),
-                  ...(typeof clip.video?.volumeDb === 'number'
-                    ? { volumeDb: clip.video.volumeDb }
-                    : {}),
-                },
-              };
-            }
+            const movedClip = clip;
 
             if (destTrack.role === 'primaryNarrative') {
               // Reorder cleanly inside primaryNarrative: when landing on an exact cut point,
@@ -1062,6 +1099,7 @@ export class DocumentService {
                 c.startFrame = cursor;
                 cursor += c.durationFrames;
               }
+              resyncCaptionsWithPrimaryClips(doc, navBefore);
             } else {
               // Non-overlapping placement matching client preview (nearest free edge + 1-frame rounding tolerance)
               const others = [...destTrack.clips].sort((a, b) => a.startFrame - b.startFrame);

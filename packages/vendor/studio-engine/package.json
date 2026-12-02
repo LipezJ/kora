@@ -6,8 +6,10 @@
   "type": "module",
   "exports": {
     "./video-edit": "./src/video-edit/index.ts",
-    "./*": "./src/*.ts",
-    "./prompts": "./src/prompts/index.ts"
+    "./prompts": "./src/prompts/index.ts",
+    "./prompts/presets": "./src/prompts/presets/index.ts",
+    "./prompts/*": "./src/prompts/*.ts",
+    "./*": "./src/*.ts"
   },
   "sideEffects": [
     "**/templates.ts",

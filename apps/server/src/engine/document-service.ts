@@ -1,0 +1,794 @@
+import fastJsonPatch, { type Operation } from 'fast-json-patch';
+import { nanoid } from 'nanoid';
+import { emptyEditorDocumentV2 } from '@pireel/studio-engine/editor-document/create';
+import type {
+  AudioTimelineClip,
+  CaptionTimelineClip,
+  EditorDocumentV2,
+  EditorTrack,
+  GraphicTimelineClip,
+  MediaTimelineClip,
+  NarrativeTimelineClip,
+} from '@pireel/studio-engine/editor-document/types';
+import {
+  SCENE_LAYOUT_SPECS,
+  type CopilotChangeCard,
+  type ManualEditorCommand,
+  type SceneLayoutId,
+} from '@kora/shared';
+import type { LocalFsStore } from '../storage/fs-store';
+import type { ProjectWsHub } from '../ws/hub';
+
+const DEFAULT_FPS = 30;
+const CANVAS_W = 1080;
+const CANVAS_H = 1920;
+
+const secToFrames = (sec: number, fps = DEFAULT_FPS) => Math.max(1, Math.round(sec * fps));
+const framesToSec = (frames: number, fps = DEFAULT_FPS) => Number((frames / fps).toFixed(2));
+
+function ensureTrack(
+  doc: EditorDocumentV2,
+  role: NonNullable<EditorTrack['role']>,
+  type: EditorTrack['type'],
+  name: string,
+  stackOrder: number,
+): EditorTrack {
+  let track = doc.timeline.tracks.find((t) => t.role === role);
+  if (!track) {
+    track = {
+      id: `track_${role}`,
+      type,
+      role,
+      name,
+      muted: false,
+      hidden: false,
+      locked: false,
+      syncLocked: true,
+      stackOrder,
+      clips: [],
+    };
+    doc.timeline.tracks.push(track);
+  }
+  return track;
+}
+
+export interface TimelineSummary {
+  fps: number;
+  width: number;
+  height: number;
+  totalDurationSec: number;
+  personFront: boolean;
+  tracks: Array<{
+    id: string;
+    role?: string;
+    type: string;
+    hidden: boolean;
+    muted: boolean;
+    clipCount: number;
+    clips: Array<{
+      id: string;
+      kind: string;
+      startSec: number;
+      durationSec: number;
+      assetId?: string;
+      personMatte?: boolean;
+      pipLayout?: string;
+      text?: string;
+    }>;
+  }>;
+}
+
+export class DocumentService {
+  constructor(
+    private readonly store: LocalFsStore,
+    private readonly ws: ProjectWsHub,
+  ) {}
+
+  async ensureDocument(projectId: string): Promise<EditorDocumentV2> {
+    const existing = await this.store.getDocument<EditorDocumentV2>(projectId);
+    if (existing) return existing;
+    const doc = emptyEditorDocumentV2({ width: CANVAS_W, height: CANVAS_H, fps: DEFAULT_FPS });
+    doc.canvas.configured = true;
+    await this.store.saveDocument(projectId, doc);
+    return doc;
+  }
+
+  async commitMutation(
+    projectId: string,
+    label: string,
+    source: 'manual' | 'agent',
+    mutator: (doc: EditorDocumentV2) => void,
+    undoGroupId?: string,
+  ): Promise<{ document: EditorDocumentV2; canUndo: boolean; canRedo: boolean; undoId: string }> {
+    const before = await this.ensureDocument(projectId);
+    const after = structuredClone(before);
+    mutator(after);
+
+    const patches = fastJsonPatch.compare(before, after);
+    const inversePatches = fastJsonPatch.compare(after, before);
+    const undoId = undoGroupId ?? nanoid(8);
+
+    const stack = await this.store.getUndoStack(projectId);
+    if (patches.length > 0) {
+      const last = stack.past[stack.past.length - 1];
+      if (undoGroupId && last && last.id === undoGroupId) {
+        // Merge into the same agent turn's single undo group
+        last.patches.push(...patches);
+        last.inversePatches = [...inversePatches, ...last.inversePatches];
+      } else {
+        stack.past.push({ id: undoId, label, patches, inversePatches });
+        if (stack.past.length > 50) stack.past.shift();
+      }
+      stack.future = [];
+      await this.store.saveUndoStack(projectId, stack);
+    }
+
+    await this.store.saveDocument(projectId, after);
+    const canUndo = stack.past.length > 0;
+    const canRedo = stack.future.length > 0;
+    this.ws.emit(projectId, {
+      event: 'document:updated',
+      payload: { document: after, canUndo, canRedo, source },
+    });
+    return { document: after, canUndo, canRedo, undoId };
+  }
+
+  async undo(projectId: string, targetGroupId?: string): Promise<{
+    document: EditorDocumentV2;
+    canUndo: boolean;
+    canRedo: boolean;
+    undoneId?: string;
+  }> {
+    const doc = await this.ensureDocument(projectId);
+    const stack = await this.store.getUndoStack(projectId);
+    if (stack.past.length === 0) {
+      return { document: doc, canUndo: false, canRedo: stack.future.length > 0 };
+    }
+
+    let current = structuredClone(doc);
+    let undoneId: string | undefined;
+
+    while (stack.past.length > 0) {
+      const entry = stack.past.pop()!;
+      current = fastJsonPatch.applyPatch(current, entry.inversePatches as Operation[], false, false)
+        .newDocument;
+      stack.future.push(entry);
+      undoneId = entry.id;
+      if (!targetGroupId || entry.id === targetGroupId) break;
+    }
+
+    await this.store.saveUndoStack(projectId, stack);
+    await this.store.saveDocument(projectId, current);
+    const canUndo = stack.past.length > 0;
+    const canRedo = stack.future.length > 0;
+    this.ws.emit(projectId, {
+      event: 'document:updated',
+      payload: { document: current, canUndo, canRedo, source: 'manual' },
+    });
+    return { document: current, canUndo, canRedo, undoneId };
+  }
+
+  async redo(projectId: string): Promise<{
+    document: EditorDocumentV2;
+    canUndo: boolean;
+    canRedo: boolean;
+  }> {
+    const doc = await this.ensureDocument(projectId);
+    const stack = await this.store.getUndoStack(projectId);
+    const entry = stack.future.pop();
+    if (!entry) {
+      return { document: doc, canUndo: stack.past.length > 0, canRedo: false };
+    }
+    const next = fastJsonPatch.applyPatch(
+      structuredClone(doc),
+      entry.patches as Operation[],
+      false,
+      false,
+    ).newDocument;
+    stack.past.push(entry);
+    await this.store.saveUndoStack(projectId, stack);
+    await this.store.saveDocument(projectId, next);
+    const canUndo = stack.past.length > 0;
+    const canRedo = stack.future.length > 0;
+    this.ws.emit(projectId, {
+      event: 'document:updated',
+      payload: { document: next, canUndo, canRedo, source: 'manual' },
+    });
+    return { document: next, canUndo, canRedo };
+  }
+
+  async assembleDraftFromScenes(
+    projectId: string,
+    opts?: { removeSilences?: boolean; silenceThresholdSec?: number },
+    undoGroupId?: string,
+  ): Promise<{ document: EditorDocumentV2; sceneClipCount: number; undoId: string }> {
+    const meta = await this.store.getProjectMeta(projectId);
+    if (!meta) throw new Error('Project not found');
+
+    let sceneClipCount = 0;
+    const res = await this.commitMutation(
+      projectId,
+      'Generar borrador desde escenas',
+      'agent',
+      (doc) => {
+        const fps = doc.canvas.fps || DEFAULT_FPS;
+        doc.canvas.width = CANVAS_W;
+        doc.canvas.height = CANVAS_H;
+        doc.canvas.configured = true;
+
+        // Reset tracks to a clean draft built from scenes
+        const primaryTrack = ensureTrack(doc, 'primaryNarrative', 'visual', 'Video principal', 0);
+        primaryTrack.clips = [];
+        const brollTrack = ensureTrack(doc, 'broll', 'visual', 'Overlay / B-roll', 10);
+        brollTrack.clips = [];
+        const graphicsTrack = ensureTrack(doc, 'graphics', 'graphics', 'Hooks y texto', 20);
+        graphicsTrack.clips = [];
+        const captionsTrack = ensureTrack(doc, 'managedCaptions', 'caption', 'Subtítulos', 30);
+        captionsTrack.clips = [];
+
+        doc.semantics.scenes = [];
+        doc.semantics.managedCaptionTrackId = captionsTrack.id;
+
+        const attachmentsById = new Map(meta.brief.attachments.map((a) => [a.id, a]));
+        let cursorFrame = 0;
+
+        for (const scene of [...meta.scenes].sort((a, b) => a.order - b.order)) {
+          const selectedTake = scene.takes.find((t) => t.selected);
+          const delivered = scene.deliveredClipIds
+            .map((id) => attachmentsById.get(id))
+            .filter((a): a is NonNullable<typeof a> => Boolean(a));
+
+          const layoutSpec = SCENE_LAYOUT_SPECS[scene.layout];
+          const useCutout = scene.cutoutEnabled || layoutSpec.defaultCutoutEnabled;
+          const sceneStartFrame = cursorFrame;
+          const sceneDurationSec = Math.max(
+            0.5,
+            selectedTake?.durationSec || delivered[0]?.durationSec || scene.targetDurationSec,
+          );
+          const sceneDurationFrames = secToFrames(sceneDurationSec, fps);
+          const sceneClipIds: string[] = [];
+
+          // Register delivered clips
+          for (const att of delivered) {
+            if (!doc.assets[att.id]) {
+              doc.assets[att.id] = {
+                id: att.id,
+                kind: att.kind === 'image' ? 'image' : 'video',
+                label: att.label,
+                locator: { remoteUrl: `/api/projects/${projectId}/${att.filePath}` },
+                metadata: {
+                  durationSec: att.durationSec,
+                  width: att.width,
+                  height: att.height,
+                  hasAudio: att.kind === 'video',
+                },
+              };
+            }
+          }
+
+          // Register selected take
+          if (selectedTake && !doc.assets[selectedTake.assetId]) {
+            doc.assets[selectedTake.assetId] = {
+              id: selectedTake.assetId,
+              kind: 'video',
+              label: `${scene.title} (toma)`,
+              locator: { remoteUrl: `/api/projects/${projectId}/${selectedTake.filePath}` },
+              metadata: {
+                durationSec: selectedTake.durationSec,
+                hasAudio: true,
+                transcriptText: selectedTake.transcriptText,
+              },
+            };
+          }
+
+          // Place primary clip (either creator take or delivered clip)
+          const primaryAssetId = selectedTake?.assetId ?? delivered[0]?.id;
+          if (primaryAssetId) {
+            const clipId = `clip_${scene.id}_main`;
+            const clip: NarrativeTimelineClip = {
+              id: clipId,
+              kind: 'narrative',
+              assetId: primaryAssetId,
+              startFrame: sceneStartFrame,
+              durationFrames: sceneDurationFrames,
+              sourceInSec: 0,
+              sourceOutSec: sceneDurationSec,
+              enabled: true,
+              properties: {
+                treatment: 'full',
+                ...(useCutout ? { personMatte: true } : {}),
+              },
+            };
+            primaryTrack.clips.push(clip);
+            sceneClipIds.push(clipId);
+            sceneClipCount += 1;
+          }
+
+          // If composite layout (presenter_cutout, split_screen, pip_bubble, reaction_top) with both delivered + take
+          if (selectedTake && delivered[0] && layoutSpec.pipLayout) {
+            const overlayClipId = `clip_${scene.id}_delivered`;
+            const overlayClip: MediaTimelineClip = {
+              id: overlayClipId,
+              kind: 'media',
+              assetId: delivered[0].id,
+              startFrame: sceneStartFrame,
+              durationFrames: sceneDurationFrames,
+              sourceInSec: 0,
+              sourceOutSec: Math.min(sceneDurationSec, delivered[0].durationSec || sceneDurationSec),
+              enabled: true,
+              pipLayout: layoutSpec.pipLayout,
+              video: {
+                treatment: 'full',
+                audioMuted: true,
+                ...(useCutout ? { personMatte: true } : {}),
+              },
+            };
+            brollTrack.clips.push(overlayClip);
+            sceneClipIds.push(overlayClipId);
+          }
+
+          // Text-behind-person global flag
+          if (layoutSpec.personFront || scene.hook?.layer === 'behind') {
+            doc.appearance.personFx = {
+              ...(doc.appearance.personFx ?? {}),
+              personFront: true,
+            };
+          }
+
+          // Hook graphic overlay
+          if (scene.hook?.text) {
+            const hookClipId = `clip_${scene.id}_hook`;
+            const hookClip: GraphicTimelineClip = {
+              id: hookClipId,
+              kind: 'graphic',
+              startFrame: sceneStartFrame,
+              durationFrames: Math.min(sceneDurationFrames, secToFrames(3, fps)),
+              enabled: true,
+              anchor: { type: 'timeline' },
+              block: {
+                text: scene.hook.text,
+                style: scene.hook.styleId,
+                personLayer: scene.hook.layer === 'behind' ? 'behind' : 'front',
+              } as unknown as GraphicTimelineClip['block'],
+            };
+            graphicsTrack.clips.push(hookClip);
+            sceneClipIds.push(hookClipId);
+          }
+
+          // Captions from selected take word timestamps
+          if (scene.captionsEnabled && selectedTake?.words && selectedTake.words.length > 0) {
+            const chunkSize = 4;
+            for (let i = 0; i < selectedTake.words.length; i += chunkSize) {
+              const chunk = selectedTake.words.slice(i, i + chunkSize);
+              const startSec = chunk[0]!.startSec;
+              const endSec = Math.max(startSec + 0.2, chunk[chunk.length - 1]!.endSec);
+              const capClip: CaptionTimelineClip = {
+                id: `cap_${scene.id}_${i}`,
+                kind: 'caption',
+                startFrame: sceneStartFrame + secToFrames(startSec, fps),
+                durationFrames: secToFrames(endSec - startSec, fps),
+                enabled: true,
+                managed: true,
+                anchor: { type: 'timeline' },
+                block: {
+                  text: chunk.map((w) => w.word).join(' '),
+                } as unknown as CaptionTimelineClip['block'],
+              };
+              captionsTrack.clips.push(capClip);
+            }
+          }
+
+          doc.semantics.scenes.push({
+            id: scene.id,
+            clipIds: sceneClipIds,
+            label: scene.title,
+            purpose: scene.recordingHint,
+          });
+
+          cursorFrame += sceneDurationFrames;
+        }
+
+        // Optional silence trimming pass on primary narrative clips
+        if (opts?.removeSilences) {
+          this.removeSilencesInPlace(doc, meta.scenes, opts.silenceThresholdSec ?? 0.6);
+        }
+      },
+      undoGroupId,
+    );
+
+    if (meta.status !== 'editing' && meta.status !== 'exported') {
+      meta.status = 'editing';
+      await this.store.saveProjectMeta(meta);
+    }
+
+    return { document: res.document, sceneClipCount, undoId: res.undoId };
+  }
+
+  private removeSilencesInPlace(
+    doc: EditorDocumentV2,
+    scenes: Array<{ id: string; takes: Array<{ assetId: string; selected: boolean; words?: Array<{ startSec: number; endSec: number }> }> }>,
+    thresholdSec: number,
+  ): number {
+    const fps = doc.canvas.fps || DEFAULT_FPS;
+    const primary = doc.timeline.tracks.find((t) => t.id === doc.semantics.primaryNarrativeTrackId);
+    if (!primary) return 0;
+
+    const wordsByAsset = new Map<string, Array<{ startSec: number; endSec: number }>>();
+    for (const s of scenes) {
+      const t = s.takes.find((x) => x.selected);
+      if (t?.words && t.words.length > 0) wordsByAsset.set(t.assetId, t.words);
+    }
+
+    let trimmedCount = 0;
+    let cursor = 0;
+    for (const clip of primary.clips) {
+      if (clip.kind === 'narrative') {
+        const words = wordsByAsset.get(clip.assetId);
+        if (words && words.length > 0) {
+          const leadIn = words[0]!.startSec;
+          const tailOut = words[words.length - 1]!.endSec;
+          if (leadIn > thresholdSec) {
+            clip.sourceInSec = Math.max(0, Number((leadIn - 0.1).toFixed(2)));
+            trimmedCount += 1;
+          }
+          if (clip.sourceOutSec - tailOut > thresholdSec) {
+            clip.sourceOutSec = Number((tailOut + 0.15).toFixed(2));
+            trimmedCount += 1;
+          }
+          clip.durationFrames = secToFrames(Math.max(0.2, clip.sourceOutSec - clip.sourceInSec), fps);
+        }
+      }
+      clip.startFrame = cursor;
+      cursor += clip.durationFrames;
+    }
+    return trimmedCount;
+  }
+
+  async applyManualCommand(
+    projectId: string,
+    cmd: ManualEditorCommand,
+    source: 'manual' | 'agent' = 'manual',
+    undoGroupId?: string,
+  ): Promise<{
+    document: EditorDocumentV2;
+    canUndo: boolean;
+    canRedo: boolean;
+    card?: CopilotChangeCard;
+  }> {
+    let card: CopilotChangeCard | undefined;
+
+    const res = await this.commitMutation(
+      projectId,
+      `cmd:${cmd.type}`,
+      source,
+      (doc) => {
+        const fps = doc.canvas.fps || DEFAULT_FPS;
+
+        switch (cmd.type) {
+          case 'toggle_track_visibility': {
+            const track = doc.timeline.tracks.find((t) => t.id === cmd.trackId);
+            if (track) track.hidden = cmd.hidden;
+            break;
+          }
+          case 'toggle_track_mute': {
+            const track = doc.timeline.tracks.find((t) => t.id === cmd.trackId);
+            if (track) track.muted = cmd.muted;
+            break;
+          }
+          case 'trim_clip': {
+            for (const track of doc.timeline.tracks) {
+              const clip = track.clips.find((c) => c.id === cmd.clipId);
+              if (clip && (clip.kind === 'narrative' || clip.kind === 'media')) {
+                const prevDur = framesToSec(clip.durationFrames, fps);
+                if (cmd.sourceInSec !== undefined) clip.sourceInSec = cmd.sourceInSec;
+                if (cmd.sourceOutSec !== undefined) clip.sourceOutSec = cmd.sourceOutSec;
+                const nextDur = Math.max(0.2, clip.sourceOutSec - clip.sourceInSec);
+                clip.durationFrames = secToFrames(nextDur, fps);
+                card = {
+                  id: nanoid(6),
+                  icon: 'cut',
+                  title: 'Clip recortado',
+                  detail: `${prevDur} s → ${nextDur.toFixed(1)} s`,
+                  jumpToSec: framesToSec(clip.startFrame, fps),
+                };
+              }
+            }
+            break;
+          }
+          case 'split_clip': {
+            const splitFrame = secToFrames(cmd.atSec, fps);
+            for (const track of doc.timeline.tracks) {
+              const idx = track.clips.findIndex((c) => c.id === cmd.clipId);
+              if (idx === -1) continue;
+              const clip = track.clips[idx]!;
+              if (
+                (clip.kind === 'narrative' || clip.kind === 'media') &&
+                splitFrame > clip.startFrame &&
+                splitFrame < clip.startFrame + clip.durationFrames
+              ) {
+                const leftFrames = splitFrame - clip.startFrame;
+                const rightFrames = clip.durationFrames - leftFrames;
+                const splitSourceSec = clip.sourceInSec + leftFrames / fps;
+                const rightClip = structuredClone(clip);
+                rightClip.id = `${clip.id}_b_${nanoid(4)}`;
+                rightClip.startFrame = splitFrame;
+                rightClip.durationFrames = rightFrames;
+                rightClip.sourceInSec = Number(splitSourceSec.toFixed(3));
+                clip.durationFrames = leftFrames;
+                clip.sourceOutSec = Number(splitSourceSec.toFixed(3));
+                track.clips.splice(idx + 1, 0, rightClip);
+                card = {
+                  id: nanoid(6),
+                  icon: 'cut',
+                  title: 'Clip dividido',
+                  detail: `Corte en ${cmd.atSec.toFixed(1)} s`,
+                  jumpToSec: cmd.atSec,
+                };
+              }
+            }
+            break;
+          }
+          case 'delete_clip': {
+            for (const track of doc.timeline.tracks) {
+              const idx = track.clips.findIndex((c) => c.id === cmd.clipId);
+              if (idx === -1) continue;
+              const removed = track.clips.splice(idx, 1)[0]!;
+              if (cmd.ripple) {
+                for (let i = idx; i < track.clips.length; i++) {
+                  track.clips[i]!.startFrame = Math.max(
+                    0,
+                    track.clips[i]!.startFrame - removed.durationFrames,
+                  );
+                }
+              }
+              card = {
+                id: nanoid(6),
+                icon: 'cut',
+                title: 'Clip eliminado',
+                detail: `${framesToSec(removed.durationFrames, fps)} s removidos`,
+                jumpToSec: framesToSec(removed.startFrame, fps),
+              };
+            }
+            break;
+          }
+          case 'move_clip': {
+            for (const track of doc.timeline.tracks) {
+              const clip = track.clips.find((c) => c.id === cmd.clipId);
+              if (clip) {
+                clip.startFrame = secToFrames(cmd.startSec, fps);
+              }
+            }
+            break;
+          }
+          case 'set_clip_layout': {
+            this.applyLayoutToClip(doc, cmd.clipId, cmd.layout);
+            card = {
+              id: nanoid(6),
+              icon: 'layout',
+              title: 'Layout actualizado',
+              detail: SCENE_LAYOUT_SPECS[cmd.layout].label,
+              jumpToSec: 0,
+            };
+            break;
+          }
+          case 'set_clip_cutout': {
+            for (const track of doc.timeline.tracks) {
+              const clip = track.clips.find((c) => c.id === cmd.clipId);
+              if (clip?.kind === 'narrative') {
+                clip.properties.personMatte = cmd.cutoutEnabled;
+                card = {
+                  id: nanoid(6),
+                  icon: 'cutout',
+                  title: cmd.cutoutEnabled ? 'Recorte activado' : 'Recorte desactivado',
+                  detail: 'Quitar fondo automáticamente',
+                  jumpToSec: framesToSec(clip.startFrame, fps),
+                };
+              } else if (clip?.kind === 'media') {
+                clip.video = { ...(clip.video ?? { treatment: 'full' }), personMatte: cmd.cutoutEnabled };
+              }
+            }
+            break;
+          }
+          case 'set_hook_config': {
+            const graphics = ensureTrack(doc, 'graphics', 'graphics', 'Hooks y texto', 20);
+            const existing = cmd.clipId
+              ? graphics.clips.find((c) => c.id === cmd.clipId && c.kind === 'graphic')
+              : graphics.clips.find((c) => c.kind === 'graphic');
+            if (cmd.layer === 'behind') {
+              doc.appearance.personFx = { ...(doc.appearance.personFx ?? {}), personFront: true };
+            }
+            if (existing && existing.kind === 'graphic') {
+              (existing.block as Record<string, unknown>).text = cmd.text;
+              (existing.block as Record<string, unknown>).style = cmd.styleId;
+              (existing.block as Record<string, unknown>).personLayer = cmd.layer;
+            } else {
+              const hookClip: GraphicTimelineClip = {
+                id: `hook_${nanoid(6)}`,
+                kind: 'graphic',
+                startFrame: 0,
+                durationFrames: secToFrames(3, fps),
+                enabled: true,
+                anchor: { type: 'timeline' },
+                block: {
+                  text: cmd.text,
+                  style: cmd.styleId,
+                  personLayer: cmd.layer,
+                } as unknown as GraphicTimelineClip['block'],
+              };
+              graphics.clips.push(hookClip);
+            }
+            card = {
+              id: nanoid(6),
+              icon: 'hook',
+              title: 'Hook actualizado',
+              detail: `"${cmd.text}" · ${cmd.layer === 'behind' ? 'Detrás de ti' : 'Delante de ti'}`,
+              jumpToSec: 0,
+            };
+            break;
+          }
+          case 'add_text_block': {
+            const graphics = ensureTrack(doc, 'graphics', 'graphics', 'Hooks y texto', 20);
+            const clip: GraphicTimelineClip = {
+              id: `txt_${nanoid(6)}`,
+              kind: 'graphic',
+              startFrame: secToFrames(cmd.startSec, fps),
+              durationFrames: secToFrames(cmd.durationSec, fps),
+              enabled: true,
+              anchor: { type: 'timeline' },
+              block: { text: cmd.text, style: cmd.styleId ?? 'bold' } as unknown as GraphicTimelineClip['block'],
+            };
+            graphics.clips.push(clip);
+            card = {
+              id: nanoid(6),
+              icon: 'text',
+              title: 'Texto añadido',
+              detail: `"${cmd.text}"`,
+              jumpToSec: cmd.startSec,
+            };
+            break;
+          }
+          case 'update_text_block': {
+            for (const track of doc.timeline.tracks) {
+              const clip = track.clips.find((c) => c.id === cmd.clipId && c.kind === 'graphic');
+              if (clip && clip.kind === 'graphic') {
+                const block = clip.block as Record<string, unknown>;
+                if (cmd.text !== undefined) block.text = cmd.text;
+                if (cmd.styleId !== undefined) block.style = cmd.styleId;
+                if (cmd.fontSizePt !== undefined) block.fontSizePt = cmd.fontSizePt;
+                card = {
+                  id: nanoid(6),
+                  icon: 'text',
+                  title: 'Texto actualizado',
+                  detail: cmd.fontSizePt ? `${cmd.fontSizePt} pt` : (cmd.text ?? 'Estilo actualizado'),
+                  jumpToSec: framesToSec(clip.startFrame, fps),
+                };
+              }
+            }
+            break;
+          }
+          case 'toggle_captions': {
+            const capTrack = doc.timeline.tracks.find((t) => t.role === 'managedCaptions');
+            if (capTrack) capTrack.hidden = !cmd.enabled;
+            break;
+          }
+          case 'edit_caption_word': {
+            const capTrack = doc.timeline.tracks.find((t) => t.role === 'managedCaptions');
+            const clip = capTrack?.clips.find((c) => c.id === cmd.clipId && c.kind === 'caption');
+            if (clip && clip.kind === 'caption') {
+              const block = clip.block as Record<string, unknown>;
+              const words = String(block.text ?? '').split(' ');
+              if (cmd.wordIndex >= 0 && cmd.wordIndex < words.length) {
+                words[cmd.wordIndex] = cmd.text;
+                block.text = words.join(' ');
+              }
+            }
+            break;
+          }
+          case 'add_audio_from_library': {
+            const audioTrack = ensureTrack(doc, 'music', 'audio', 'Música / SFX', 40);
+            const clip: AudioTimelineClip = {
+              id: `aud_${nanoid(6)}`,
+              kind: 'audio',
+              assetId: cmd.libraryItemId,
+              startFrame: secToFrames(cmd.startSec, fps),
+              durationFrames: secToFrames(30, fps),
+              sourceInSec: 0,
+              enabled: true,
+              anchor: { type: 'timeline' },
+              properties: { volumeDb: cmd.volumeDb } as unknown as AudioTimelineClip['properties'],
+            };
+            audioTrack.clips.push(clip);
+            card = {
+              id: nanoid(6),
+              icon: 'audio',
+              title: 'Audio añadido',
+              detail: `Desde librería (${cmd.volumeDb} dB)`,
+              jumpToSec: cmd.startSec,
+            };
+            break;
+          }
+          case 'remove_audio': {
+            for (const track of doc.timeline.tracks) {
+              if (track.type === 'audio') {
+                track.clips = track.clips.filter((c) => c.id !== cmd.clipId);
+              }
+            }
+            break;
+          }
+          default:
+            break;
+        }
+      },
+      undoGroupId,
+    );
+
+    return { ...res, card };
+  }
+
+  private applyLayoutToClip(doc: EditorDocumentV2, clipId: string, layout: SceneLayoutId): void {
+    const spec = SCENE_LAYOUT_SPECS[layout];
+    if (spec.personFront) {
+      doc.appearance.personFx = { ...(doc.appearance.personFx ?? {}), personFront: true };
+    }
+    for (const track of doc.timeline.tracks) {
+      const clip = track.clips.find((c) => c.id === clipId);
+      if (!clip) continue;
+      if (clip.kind === 'narrative') {
+        clip.properties.personMatte = spec.defaultCutoutEnabled;
+      } else if (clip.kind === 'media') {
+        clip.pipLayout = spec.pipLayout;
+        clip.video = {
+          ...(clip.video ?? { treatment: 'full' }),
+          personMatte: spec.defaultCutoutEnabled,
+        };
+      }
+    }
+  }
+
+  summarizeTimeline(doc: EditorDocumentV2): TimelineSummary {
+    const fps = doc.canvas.fps || DEFAULT_FPS;
+    let maxEndFrame = 0;
+    const tracks = doc.timeline.tracks.map((track) => {
+      const clips = track.clips.map((clip) => {
+        const end = clip.startFrame + clip.durationFrames;
+        if (end > maxEndFrame) maxEndFrame = end;
+        return {
+          id: clip.id,
+          kind: clip.kind,
+          startSec: framesToSec(clip.startFrame, fps),
+          durationSec: framesToSec(clip.durationFrames, fps),
+          assetId: 'assetId' in clip ? clip.assetId : undefined,
+          personMatte:
+            clip.kind === 'narrative'
+              ? clip.properties.personMatte
+              : clip.kind === 'media'
+                ? clip.video?.personMatte
+                : undefined,
+          pipLayout: clip.kind === 'media' ? clip.pipLayout?.layout : undefined,
+          text:
+            clip.kind === 'graphic' || clip.kind === 'caption'
+              ? String((clip.block as Record<string, unknown>).text ?? '')
+              : undefined,
+        };
+      });
+      return {
+        id: track.id,
+        role: track.role,
+        type: track.type,
+        hidden: track.hidden,
+        muted: track.muted,
+        clipCount: clips.length,
+        clips,
+      };
+    });
+
+    return {
+      fps,
+      width: doc.canvas.width,
+      height: doc.canvas.height,
+      totalDurationSec: framesToSec(maxEndFrame, fps),
+      personFront: Boolean(doc.appearance.personFx?.personFront),
+      tracks,
+    };
+  }
+}

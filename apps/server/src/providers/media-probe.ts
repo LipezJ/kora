@@ -34,8 +34,18 @@ export async function probeMediaFile(filePath: string): Promise<MediaProbeResult
     const videoStream = data.streams?.find((s) => s.codec_type === 'video');
     const audioStream = data.streams?.find((s) => s.codec_type === 'audio');
     const rawDuration = data.format?.duration ? Number.parseFloat(data.format.duration) : undefined;
+    let durationSec =
+      rawDuration !== undefined && Number.isFinite(rawDuration) && rawDuration > 0
+        ? Number(rawDuration.toFixed(2))
+        : undefined;
+
+    // Fallback for MediaRecorder WebM/MP4 files whose container header omits format.duration
+    if (durationSec === undefined) {
+      durationSec = await probeDurationViaFfmpeg(filePath);
+    }
+
     return {
-      durationSec: Number.isFinite(rawDuration) ? Number(rawDuration!.toFixed(2)) : undefined,
+      durationSec,
       width: videoStream?.width,
       height: videoStream?.height,
       hasAudio: Boolean(audioStream),
@@ -43,6 +53,19 @@ export async function probeMediaFile(filePath: string): Promise<MediaProbeResult
   } catch {
     // Graceful fallback when ffprobe is not installed or file is synthetic in tests
     return {};
+  }
+}
+
+async function probeDurationViaFfmpeg(filePath: string): Promise<number | undefined> {
+  try {
+    const { stderr } = await execFileAsync(ffmpegBin(), ['-i', filePath, '-f', 'null', '-']);
+    const matches = [...stderr.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)];
+    const last = matches[matches.length - 1];
+    if (!last) return undefined;
+    const sec = Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]);
+    return Number.isFinite(sec) && sec > 0 ? Number(sec.toFixed(2)) : undefined;
+  } catch {
+    return undefined;
   }
 }
 

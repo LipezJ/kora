@@ -25,6 +25,7 @@ export interface ParsedVideoClip {
   volumeDb: number;
   fadeInSec: number;
   fadeOutSec: number;
+  speed: number;
 }
 
 export interface ParsedMediaOverlayClip {
@@ -299,6 +300,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
           volumeDb,
           fadeInSec: asNumber(props?.audioFadeInSec, 0),
           fadeOutSec: asNumber(props?.audioFadeOutSec, 0),
+          speed: Math.min(4, Math.max(0.25, asNumber(props?.speed, 1))),
         });
       } else if (kind === 'media' && !trackHidden) {
         const video = asRecord(clip.video);
@@ -465,7 +467,7 @@ export function evaluatePlaybackFrame(
       ? {
           clip: navClip,
           asset: timeline.assets[navClip.assetId]!,
-          sourceTimeSec: navClip.sourceInSec + Math.max(0, t - navClip.startSec),
+          sourceTimeSec: navClip.sourceInSec + Math.max(0, t - navClip.startSec) * navClip.speed,
         }
       : null;
 

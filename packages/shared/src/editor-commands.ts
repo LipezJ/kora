@@ -52,6 +52,40 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
     clipId: z.string().min(1),
     sourceInSec: z.number().nonnegative().optional(),
     sourceOutSec: z.number().positive().optional(),
+    startSec: z.number().nonnegative().optional(),
+    durationSec: z.number().positive().optional(),
+  }),
+  z.object({
+    type: z.literal('duplicate_clip'),
+    clipId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal('replace_clip_asset'),
+    clipId: z.string().min(1),
+    assetId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal('set_clip_speed'),
+    clipId: z.string().min(1),
+    speed: z.number().min(0.25).max(4),
+  }),
+  z.object({
+    type: z.literal('set_clip_framing'),
+    clipId: z.string().min(1),
+    zoom: z.number().min(0.5).max(3).optional(),
+    x: z.number().min(-100).max(100).optional(),
+    y: z.number().min(-100).max(100).optional(),
+  }),
+  z.object({
+    type: z.literal('set_clip_mute'),
+    clipId: z.string().min(1),
+    muted: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('set_transition'),
+    atSec: z.number().nonnegative(),
+    effect: z.enum(['none', 'dissolve', 'flash', 'zoom', 'whip_pan']),
+    durationSec: z.number().min(0.1).max(2).optional(),
   }),
   z.object({
     type: z.literal('split_clip'),

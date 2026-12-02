@@ -1,7 +1,10 @@
 import {
+  ArrowsLeftRight,
   CaretDown as ChevronDown,
-  CaretLeft,
   ClosedCaptioning as Captions,
+  CopySimple,
+  Crop,
+  Gauge,
   Layout as LayoutPanelTop,
   Microphone as Mic,
   MusicNotes as Music,
@@ -9,6 +12,8 @@ import {
   Plus,
   Scissors,
   Sparkle as Sparkles,
+  SpeakerHigh as Volume2,
+  SpeakerSlash,
   Stack as SquareStack,
   TextAa as Type,
   Trash,
@@ -61,6 +66,7 @@ export function EditorView({
   const { api, state, dispatchCommand, undoDocument, redoDocument } = useStudio();
   const [sheet, setSheet] = useState<EditorToolSheet>(null);
   const [selectedClip, setSelectedClip] = useState<SelectedClipRef | null>(null);
+  const [transitionAtSec, setTransitionAtSec] = useState<number | null>(null);
   const [hookText, setHookText] = useState('');
   const [hookLayer, setHookLayer] = useState<'front' | 'behind'>('behind');
   const [hookStyle, setHookStyle] = useState<string>('bold');
@@ -116,6 +122,23 @@ export function EditorView({
     setSelectedClip(null);
   };
 
+  const handleDuplicateSelected = () => {
+    if (!selectedClip) return;
+    void dispatchCommand({ type: 'duplicate_clip', clipId: selectedClip.id });
+    setSelectedClip(null);
+  };
+
+  const handleToggleClipMute = () => {
+    if (!selectedClip) return;
+    const nextMuted = !selectedClip.muted;
+    void dispatchCommand({
+      type: 'set_clip_mute',
+      clipId: selectedClip.id,
+      muted: nextMuted,
+    });
+    setSelectedClip({ ...selectedClip, muted: nextMuted });
+  };
+
   const selectedClipTools = useMemo(() => {
     if (!selectedClip) return [];
     const actions: Array<{
@@ -124,42 +147,76 @@ export function EditorView({
       icon: typeof Scissors;
       destructive?: boolean;
       onClick: () => void;
-    }> = [];
+    }> = [
+      {
+        id: 'deselect',
+        label: 'Cerrar',
+        icon: X,
+        onClick: () => setSelectedClip(null),
+      },
+    ];
 
     if (selectedClip.kind === 'narrative') {
       actions.push(
         { id: 'split', label: 'Dividir', icon: Scissors, onClick: handleSplitSelected },
+        { id: 'speed', label: 'Velocidad', icon: Gauge, onClick: () => setSheet('speed') },
+        { id: 'framing', label: 'Encuadre', icon: Crop, onClick: () => setSheet('framing') },
+        { id: 'voice', label: 'Volumen', icon: Volume2, onClick: () => setSheet('voice') },
+        {
+          id: 'mute',
+          label: selectedClip.muted ? 'Activar' : 'Silenciar',
+          icon: selectedClip.muted ? Volume2 : SpeakerSlash,
+          onClick: handleToggleClipMute,
+        },
+        { id: 'duplicate', label: 'Duplicar', icon: CopySimple, onClick: handleDuplicateSelected },
+        {
+          id: 'replace',
+          label: 'Reemplazar',
+          icon: ArrowsLeftRight,
+          onClick: () => setSheet('replace'),
+        },
         { id: 'layout', label: 'Layout', icon: LayoutPanelTop, onClick: () => setSheet('layout') },
         { id: 'cutout', label: 'Recorte', icon: ScanFace, onClick: () => setSheet('cutout') },
-        { id: 'voice', label: 'Voz', icon: Mic, onClick: () => setSheet('voice') },
       );
     } else if (selectedClip.kind === 'media') {
       actions.push(
         { id: 'split', label: 'Dividir', icon: Scissors, onClick: handleSplitSelected },
         { id: 'overlay', label: 'Posición', icon: SquareStack, onClick: () => setSheet('overlay') },
+        { id: 'duplicate', label: 'Duplicar', icon: CopySimple, onClick: handleDuplicateSelected },
+        {
+          id: 'replace',
+          label: 'Reemplazar',
+          icon: ArrowsLeftRight,
+          onClick: () => setSheet('replace'),
+        },
         { id: 'cutout', label: 'Recorte', icon: ScanFace, onClick: () => setSheet('cutout') },
       );
     } else if (selectedClip.kind === 'graphic') {
-      actions.push({
-        id: 'edit-hook',
-        label: 'Editar',
-        icon: PencilSimple,
-        onClick: () => setSheet('hook'),
-      });
+      actions.push(
+        { id: 'edit-hook', label: 'Editar', icon: PencilSimple, onClick: () => setSheet('hook') },
+        { id: 'duplicate', label: 'Duplicar', icon: CopySimple, onClick: handleDuplicateSelected },
+      );
     } else if (selectedClip.kind === 'caption') {
-      actions.push({
-        id: 'edit-caption',
-        label: 'Editar',
-        icon: PencilSimple,
-        onClick: () => setSheet('captions'),
-      });
+      actions.push(
+        {
+          id: 'edit-caption',
+          label: 'Editar',
+          icon: PencilSimple,
+          onClick: () => setSheet('captions'),
+        },
+        { id: 'duplicate', label: 'Duplicar', icon: CopySimple, onClick: handleDuplicateSelected },
+      );
     } else if (selectedClip.kind === 'audio') {
-      actions.push({
-        id: 'edit-audio',
-        label: 'Volumen',
-        icon: Music,
-        onClick: () => setSheet('audio'),
-      });
+      actions.push(
+        { id: 'edit-audio', label: 'Volumen', icon: Music, onClick: () => setSheet('audio') },
+        {
+          id: 'mute-audio',
+          label: selectedClip.muted ? 'Activar' : 'Silenciar',
+          icon: selectedClip.muted ? Volume2 : SpeakerSlash,
+          onClick: handleToggleClipMute,
+        },
+        { id: 'duplicate', label: 'Duplicar', icon: CopySimple, onClick: handleDuplicateSelected },
+      );
     }
 
     actions.push({
@@ -260,6 +317,10 @@ export function EditorView({
         assetThumbnails={assetThumbnails}
         selectedClip={selectedClip}
         onSelectClip={setSelectedClip}
+        onSelectTransition={(atSec) => {
+          setTransitionAtSec(atSec);
+          setSheet('transition');
+        }}
         onTogglePlay={handleTogglePlay}
         onUndo={() => void undoDocument()}
         onRedo={() => void redoDocument()}
@@ -267,48 +328,26 @@ export function EditorView({
         onAddClip={() => onNavigateWizardStep(3)}
       />
 
-      {/* Bottom Tool Rail: Default Tools vs Clip-Specific Contextual Tools */}
+      {/* Bottom Tool Rail: Smooth Emil ease-out cross-fade between Default and Clip-Selected modes (zero layout shift) */}
       <footer className="w-full shrink-0 bg-background pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] pt-2">
-        {selectedClip ? (
-          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3 sm:justify-center sm:px-6">
-            <button
-              type="button"
-              aria-label="Volver a herramientas"
-              onClick={() => setSelectedClip(null)}
-              className="flex min-w-[52px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-border bg-secondary/70 py-1.5 text-[11px] font-medium text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
-            >
-              <CaretLeft className="size-5" weight="bold" />
-              <span>Listo</span>
-            </button>
-
-            <span className="mx-1 h-7 w-px shrink-0 bg-border" />
-
-            {selectedClipTools.map((tool) => {
-              const Icon = tool.icon;
-              return (
-                <button
-                  key={tool.id}
-                  type="button"
-                  onClick={tool.onClick}
-                  className={cn(
-                    'flex min-w-[64px] shrink-0 flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer',
-                    tool.destructive ? 'text-destructive' : 'text-foreground/85',
-                  )}
-                >
-                  <Icon className="size-5" weight="bold" />
-                  <span>{tool.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3 sm:justify-center sm:px-6">
+        <div className="relative h-[54px] w-full overflow-hidden">
+          {/* Default Project Tools */}
+          <div
+            aria-hidden={Boolean(selectedClip)}
+            className={cn(
+              'no-scrollbar absolute inset-0 flex items-center gap-1 overflow-x-auto px-3 transition-[opacity,transform] duration-200 ease-[var(--ease-out)] sm:justify-center sm:px-6',
+              selectedClip
+                ? 'pointer-events-none -translate-y-1.5 opacity-0'
+                : 'translate-y-0 opacity-100',
+            )}
+          >
             {TOOL_RAIL.map((tool) => {
               const Icon = tool.icon;
               return (
                 <button
                   key={tool.id}
                   type="button"
+                  tabIndex={selectedClip ? -1 : 0}
                   onClick={() => setSheet(tool.id)}
                   className="flex min-w-[60px] shrink-0 flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-medium text-foreground/85 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
                 >
@@ -321,7 +360,37 @@ export function EditorView({
               );
             })}
           </div>
-        )}
+
+          {/* Clip-Selected Contextual Tools */}
+          <div
+            aria-hidden={!selectedClip}
+            className={cn(
+              'no-scrollbar absolute inset-0 flex items-center gap-1 overflow-x-auto px-3 transition-[opacity,transform] duration-200 ease-[var(--ease-out)] sm:justify-center sm:px-6',
+              selectedClip
+                ? 'translate-y-0 opacity-100'
+                : 'pointer-events-none translate-y-1.5 opacity-0',
+            )}
+          >
+            {selectedClipTools.map((tool) => {
+              const Icon = tool.icon;
+              return (
+                <button
+                  key={tool.id}
+                  type="button"
+                  tabIndex={selectedClip ? 0 : -1}
+                  onClick={tool.onClick}
+                  className={cn(
+                    'flex min-w-[60px] shrink-0 flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer',
+                    tool.destructive ? 'text-destructive' : 'text-foreground/85',
+                  )}
+                >
+                  <Icon className="size-5" weight="bold" />
+                  <span>{tool.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </footer>
 
       {/* Sheet: Copiloto (Fase 7 will wire live streaming chat + change cards) */}
@@ -369,9 +438,10 @@ export function EditorView({
         </SheetContent>
       </Sheet>
 
-      {/* All Manual Editor Drawers (Layout, Texto/Hook, Audio, Voz, Subtítulos, Overlay, Recorte) */}
+      {/* All Manual Editor Drawers */}
       <EditorDrawers
         sheet={sheet}
+        transitionAtSec={transitionAtSec}
         onClose={() => setSheet(null)}
         timeline={timeline}
         clock={clock}

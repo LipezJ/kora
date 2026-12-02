@@ -505,14 +505,135 @@ export class DocumentService {
               const idx = track.clips.findIndex((c) => c.id === cmd.clipId);
               if (idx === -1) continue;
               const clip = track.clips[idx]!;
+              const prevDur = framesToSec(clip.durationFrames, fps);
+              const prevDurationFrames = clip.durationFrames;
+
               if (clip.kind === 'narrative' || clip.kind === 'media') {
-                const prevDur = framesToSec(clip.durationFrames, fps);
-                const prevDurationFrames = clip.durationFrames;
                 if (cmd.sourceInSec !== undefined) clip.sourceInSec = cmd.sourceInSec;
                 if (cmd.sourceOutSec !== undefined) clip.sourceOutSec = cmd.sourceOutSec;
-                const nextDur = Math.max(0.2, clip.sourceOutSec - clip.sourceInSec);
+                const speed =
+                  clip.kind === 'narrative'
+                    ? Number((clip.properties as Record<string, unknown>).speed ?? 1) || 1
+                    : 1;
+                const nextDur =
+                  cmd.durationSec !== undefined
+                    ? Math.max(0.2, cmd.durationSec)
+                    : Math.max(0.2, (clip.sourceOutSec - clip.sourceInSec) / speed);
                 clip.durationFrames = secToFrames(nextDur, fps);
-                // Magnetic ripple on primaryNarrative so clips always stay snapped back-to-back
+                if (track.role === 'primaryNarrative') {
+                  const frameDelta = clip.durationFrames - prevDurationFrames;
+                  for (let i = idx + 1; i < track.clips.length; i++) {
+                    track.clips[i]!.startFrame = Math.max(
+                      0,
+                      track.clips[i]!.startFrame + frameDelta,
+                    );
+                  }
+                } else if (cmd.startSec !== undefined) {
+                  clip.startFrame = Math.max(0, secToFrames(cmd.startSec, fps));
+                }
+                card = {
+                  id: nanoid(6),
+                  icon: 'cut',
+                  title: 'Clip recortado',
+                  detail: `${prevDur} s a ${nextDur.toFixed(1)} s`,
+                  jumpToSec: framesToSec(clip.startFrame, fps),
+                };
+              } else {
+                // Universal trim for graphic, caption, and audio clips
+                if (cmd.startSec !== undefined) {
+                  clip.startFrame = Math.max(0, secToFrames(cmd.startSec, fps));
+                }
+                if (cmd.durationSec !== undefined) {
+                  clip.durationFrames = Math.max(
+                    secToFrames(0.2, fps),
+                    secToFrames(cmd.durationSec, fps),
+                  );
+                }
+                if (clip.kind === 'audio' && cmd.sourceInSec !== undefined) {
+                  clip.sourceInSec = Math.max(0, cmd.sourceInSec);
+                }
+                card = {
+                  id: nanoid(6),
+                  icon: 'cut',
+                  title: 'Duración ajustada',
+                  detail: `${prevDur} s a ${framesToSec(clip.durationFrames, fps).toFixed(1)} s`,
+                  jumpToSec: framesToSec(clip.startFrame, fps),
+                };
+              }
+            }
+            break;
+          }
+          case 'duplicate_clip': {
+            for (const track of doc.timeline.tracks) {
+              const idx = track.clips.findIndex((c) => c.id === cmd.clipId);
+              if (idx === -1) continue;
+              const orig = track.clips[idx]!;
+              const clone = structuredClone(orig);
+              clone.id = `${orig.id}_dup_${nanoid(4)}`;
+              clone.startFrame = orig.startFrame + orig.durationFrames;
+
+              if (track.role === 'primaryNarrative') {
+                track.clips.splice(idx + 1, 0, clone);
+                let cursor = 0;
+                for (const c of track.clips) {
+                  c.startFrame = cursor;
+                  cursor += c.durationFrames;
+                }
+              } else {
+                // Ensure non-overlap on secondary tracks
+                const others = [...track.clips].sort((a, b) => a.startFrame - b.startFrame);
+                let candidate = clone.startFrame;
+                for (const other of others) {
+                  const otherEnd = other.startFrame + other.durationFrames;
+                  if (candidate < otherEnd && candidate + clone.durationFrames > other.startFrame) {
+                    candidate = otherEnd;
+                  }
+                }
+                clone.startFrame = candidate;
+                track.clips.push(clone);
+                track.clips.sort((a, b) => a.startFrame - b.startFrame);
+              }
+              card = {
+                id: nanoid(6),
+                icon: 'layout',
+                title: 'Clip duplicado',
+                detail: `${framesToSec(clone.durationFrames, fps).toFixed(1)} s`,
+                jumpToSec: framesToSec(clone.startFrame, fps),
+              };
+              break;
+            }
+            break;
+          }
+          case 'replace_clip_asset': {
+            for (const track of doc.timeline.tracks) {
+              const clip = track.clips.find((c) => c.id === cmd.clipId);
+              if (clip && (clip.kind === 'narrative' || clip.kind === 'media')) {
+                clip.assetId = cmd.assetId;
+                clip.sourceInSec = 0;
+                clip.sourceOutSec = framesToSec(clip.durationFrames, fps);
+                card = {
+                  id: nanoid(6),
+                  icon: 'layout',
+                  title: 'Clip reemplazado',
+                  detail: doc.assets[cmd.assetId]?.label ?? cmd.assetId,
+                  jumpToSec: framesToSec(clip.startFrame, fps),
+                };
+                break;
+              }
+            }
+            break;
+          }
+          case 'set_clip_speed': {
+            for (const track of doc.timeline.tracks) {
+              const idx = track.clips.findIndex((c) => c.id === cmd.clipId);
+              if (idx === -1) continue;
+              const clip = track.clips[idx]!;
+              if (clip.kind === 'narrative') {
+                const prevDurationFrames = clip.durationFrames;
+                (clip.properties as Record<string, unknown>).speed = cmd.speed;
+                const sourceSpan = Math.max(0.2, clip.sourceOutSec - clip.sourceInSec);
+                const nextDurSec = Math.max(0.2, sourceSpan / cmd.speed);
+                clip.durationFrames = secToFrames(nextDurSec, fps);
                 if (track.role === 'primaryNarrative') {
                   const frameDelta = clip.durationFrames - prevDurationFrames;
                   for (let i = idx + 1; i < track.clips.length; i++) {
@@ -525,12 +646,86 @@ export class DocumentService {
                 card = {
                   id: nanoid(6),
                   icon: 'cut',
-                  title: 'Clip recortado',
-                  detail: `${prevDur} s a ${nextDur.toFixed(1)} s`,
+                  title: 'Velocidad ajustada',
+                  detail: `${cmd.speed}x`,
                   jumpToSec: framesToSec(clip.startFrame, fps),
                 };
+                break;
               }
             }
+            break;
+          }
+          case 'set_clip_framing': {
+            for (const track of doc.timeline.tracks) {
+              const clip = track.clips.find((c) => c.id === cmd.clipId);
+              if (clip?.kind === 'narrative') {
+                const props = clip.properties as Record<string, unknown>;
+                const prev = (props.framing as Record<string, number> | undefined) ?? {
+                  zoom: 1,
+                  x: 0,
+                  y: 0,
+                };
+                props.framing = {
+                  zoom: cmd.zoom ?? prev.zoom ?? 1,
+                  x: cmd.x ?? prev.x ?? 0,
+                  y: cmd.y ?? prev.y ?? 0,
+                };
+                card = {
+                  id: nanoid(6),
+                  icon: 'layout',
+                  title: 'Encuadre actualizado',
+                  detail: `${Math.round(((props.framing as { zoom: number }).zoom ?? 1) * 100)}%`,
+                  jumpToSec: framesToSec(clip.startFrame, fps),
+                };
+                break;
+              }
+            }
+            break;
+          }
+          case 'set_clip_mute': {
+            for (const track of doc.timeline.tracks) {
+              const clip = track.clips.find((c) => c.id === cmd.clipId);
+              if (!clip) continue;
+              if (clip.kind === 'narrative') {
+                (clip.properties as Record<string, unknown>).audioMuted = cmd.muted;
+              } else if (clip.kind === 'media') {
+                clip.video = { ...(clip.video ?? { treatment: 'full' }), audioMuted: cmd.muted };
+              } else if (clip.kind === 'audio') {
+                (clip as unknown as Record<string, unknown>).muted = cmd.muted;
+              }
+              card = {
+                id: nanoid(6),
+                icon: 'audio',
+                title: cmd.muted ? 'Clip silenciado' : 'Sonido activado',
+                detail: 'Audio individual',
+                jumpToSec: framesToSec(clip.startFrame, fps),
+              };
+              break;
+            }
+            break;
+          }
+          case 'set_transition': {
+            const timelineAny = doc.timeline as unknown as {
+              transitions?: Array<{ id: string; atSec: number; durationSec: number; effect: string }>;
+            };
+            const list = Array.isArray(timelineAny.transitions) ? [...timelineAny.transitions] : [];
+            const filtered = list.filter((t) => Math.abs(t.atSec - cmd.atSec) > 0.12);
+            if (cmd.effect !== 'none') {
+              filtered.push({
+                id: `tr_${nanoid(5)}`,
+                atSec: Number(cmd.atSec.toFixed(2)),
+                durationSec: cmd.durationSec ?? 0.35,
+                effect: cmd.effect,
+              });
+            }
+            timelineAny.transitions = filtered;
+            card = {
+              id: nanoid(6),
+              icon: 'layout',
+              title: cmd.effect === 'none' ? 'Transición eliminada' : 'Transición aplicada',
+              detail: cmd.effect === 'none' ? 'Corte directo' : cmd.effect,
+              jumpToSec: cmd.atSec,
+            };
             break;
           }
           case 'split_clip': {

@@ -35,7 +35,11 @@ export type EditorToolSheet =
   | 'voice'
   | 'captions'
   | 'overlay'
-  | 'cutout';
+  | 'cutout'
+  | 'speed'
+  | 'framing'
+  | 'replace'
+  | 'transition';
 
 const LAYOUT_IDS: SceneLayoutId[] = [
   'fullscreen',
@@ -78,8 +82,19 @@ const OVERLAY_PRESETS = [
   { id: 'full', label: 'Pantalla completa', box: { x: 0, y: 0, w: 1, h: 1 } },
 ] as const;
 
+const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+
+const TRANSITION_EFFECTS = [
+  { id: 'none', label: 'Corte directo' },
+  { id: 'dissolve', label: 'Disolver' },
+  { id: 'flash', label: 'Flash' },
+  { id: 'zoom', label: 'Zoom' },
+  { id: 'whip_pan', label: 'Whip Pan' },
+] as const;
+
 export interface EditorDrawersProps {
   sheet: EditorToolSheet;
+  transitionAtSec?: number | null;
   onClose: () => void;
   timeline: ParsedTimeline;
   clock: PlaybackClock;
@@ -96,6 +111,7 @@ export interface EditorDrawersProps {
 
 export function EditorDrawers({
   sheet,
+  transitionAtSec,
   onClose,
   timeline,
   clock,
@@ -124,6 +140,14 @@ export function EditorDrawers({
 
   const [editingCaptionId, setEditingCaptionId] = useState<string | null>(null);
   const [editingCaptionText, setEditingCaptionText] = useState('');
+
+  const [speedValue, setSpeedValue] = useState(1);
+  const [framingZoom, setFramingZoom] = useState(1);
+  const [framingX, setFramingX] = useState(0);
+  const [framingY, setFramingY] = useState(0);
+  const [transitionEffect, setTransitionEffect] =
+    useState<(typeof TRANSITION_EFFECTS)[number]['id']>('dissolve');
+  const [transitionDur, setTransitionDur] = useState(0.35);
 
   const [libraryItems, setLibraryItems] = useState<LibraryItem[]>([]);
 
@@ -174,6 +198,21 @@ export function EditorDrawers({
     }
     if (sheet === 'voice') {
       setVoiceVolumeDb(targetNarrativeClip?.volumeDb ?? 0);
+    }
+    if (sheet === 'speed') {
+      setSpeedValue(targetNarrativeClip?.speed ?? 1);
+    }
+    if (sheet === 'framing') {
+      setFramingZoom(targetNarrativeClip?.zoom ?? 1);
+      setFramingX(targetNarrativeClip?.offsetX ?? 0);
+      setFramingY(targetNarrativeClip?.offsetY ?? 0);
+    }
+    if (sheet === 'transition' && transitionAtSec != null) {
+      const existing = timeline.transitions.find((t) => Math.abs(t.atSec - transitionAtSec) < 0.15);
+      setTransitionEffect(
+        (existing?.effect as (typeof TRANSITION_EFFECTS)[number]['id'] | undefined) ?? 'none',
+      );
+      setTransitionDur(existing?.durationSec ?? 0.35);
     }
     if (sheet === 'overlay') {
       void api
@@ -930,6 +969,253 @@ export function EditorDrawers({
             <Sparkles className="size-4" weight="fill" />
             {busyJob === 'cutout' ? 'Procesando máscara...' : 'Generar máscara de recorte ahora'}
           </button>
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Velocidad (Speed) */}
+      <Sheet open={sheet === 'speed'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader
+            title="Velocidad"
+            onCancel={onClose}
+            onConfirm={() => {
+              if (!targetNarrativeClip) {
+                onClose();
+                return;
+              }
+              void onDispatchCommand({
+                type: 'set_clip_speed',
+                clipId: targetNarrativeClip.id,
+                speed: speedValue,
+              }).then(() => {
+                onClose();
+                toast.success(`Velocidad ${speedValue}x aplicada`);
+              });
+            }}
+          />
+
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-muted-foreground">Multiplicador</span>
+              <span className="font-mono text-sm font-bold tabular-nums text-foreground">
+                {speedValue.toFixed(2).replace(/\.00$/, '')}x
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.5}
+              max={2}
+              step={0.05}
+              value={speedValue}
+              onChange={(e) => setSpeedValue(Number(e.target.value))}
+              className="w-full accent-foreground"
+            />
+            <div className="grid grid-cols-6 gap-1.5">
+              {SPEED_PRESETS.map((sp) => (
+                <button
+                  key={sp}
+                  type="button"
+                  onClick={() => setSpeedValue(sp)}
+                  className={cn(
+                    'h-9 rounded-xl border text-xs font-semibold tabular-nums transition-colors cursor-pointer',
+                    Math.abs(speedValue - sp) < 0.01
+                      ? 'border-foreground bg-primary text-primary-foreground'
+                      : 'border-border bg-secondary/40 text-foreground',
+                  )}
+                >
+                  {sp}x
+                </button>
+              ))}
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Encuadre / Recorte (Crop & Framing) */}
+      <Sheet open={sheet === 'framing'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader
+            title="Encuadre"
+            onCancel={onClose}
+            onConfirm={() => {
+              if (!targetNarrativeClip) {
+                onClose();
+                return;
+              }
+              void onDispatchCommand({
+                type: 'set_clip_framing',
+                clipId: targetNarrativeClip.id,
+                zoom: framingZoom,
+                x: framingX,
+                y: framingY,
+              }).then(() => {
+                onClose();
+                toast.success('Encuadre actualizado');
+              });
+            }}
+          />
+
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5 rounded-2xl bg-secondary/40 px-3.5 py-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-muted-foreground">Zoom</span>
+                <span className="font-semibold tabular-nums text-foreground">
+                  {Math.round(framingZoom * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={2.2}
+                step={0.05}
+                value={framingZoom}
+                onChange={(e) => setFramingZoom(Number(e.target.value))}
+                className="w-full accent-foreground"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="flex flex-col gap-1.5 rounded-2xl bg-secondary/40 px-3.5 py-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">Horizontal</span>
+                  <span className="font-semibold tabular-nums">{framingX}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={-40}
+                  max={40}
+                  step={1}
+                  value={framingX}
+                  onChange={(e) => setFramingX(Number(e.target.value))}
+                  className="w-full accent-foreground"
+                />
+              </div>
+              <div className="flex flex-col gap-1.5 rounded-2xl bg-secondary/40 px-3.5 py-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">Vertical</span>
+                  <span className="font-semibold tabular-nums">{framingY}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={-40}
+                  max={40}
+                  step={1}
+                  value={framingY}
+                  onChange={(e) => setFramingY(Number(e.target.value))}
+                  className="w-full accent-foreground"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFramingZoom(1);
+                setFramingX(0);
+                setFramingY(0);
+              }}
+              className="self-center text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              Restablecer encuadre
+            </button>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Reemplazar clip (Replace) */}
+      <Sheet open={sheet === 'replace'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader title="Reemplazar clip" onCancel={onClose} onConfirm={onClose} />
+
+          <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
+            {projectVideoAssets.map((asset) => (
+              <button
+                key={asset.id}
+                type="button"
+                onClick={() => {
+                  const targetId = selectedClip?.id ?? targetNarrativeClip?.id;
+                  if (!targetId) return;
+                  void onDispatchCommand({
+                    type: 'replace_clip_asset',
+                    clipId: targetId,
+                    assetId: asset.id,
+                  }).then(() => {
+                    onClose();
+                    toast.success('Clip reemplazado');
+                  });
+                }}
+                className="flex items-center justify-between rounded-xl border border-border bg-background px-3.5 py-2.5 text-left text-xs font-medium hover:bg-secondary/60 cursor-pointer"
+              >
+                <span className="truncate">{asset.label}</span>
+                <span className="font-semibold text-ai">Usar</span>
+              </button>
+            ))}
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Transición entre clips */}
+      <Sheet open={sheet === 'transition'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader
+            title="Transición"
+            onCancel={onClose}
+            onConfirm={() => {
+              if (transitionAtSec == null) {
+                onClose();
+                return;
+              }
+              void onDispatchCommand({
+                type: 'set_transition',
+                atSec: transitionAtSec,
+                effect: transitionEffect,
+                durationSec: transitionDur,
+              }).then(() => {
+                onClose();
+                toast.success(
+                  transitionEffect === 'none' ? 'Transición eliminada' : 'Transición aplicada',
+                );
+              });
+            }}
+          />
+
+          <div className="grid grid-cols-3 gap-2">
+            {TRANSITION_EFFECTS.map((tr) => (
+              <button
+                key={tr.id}
+                type="button"
+                onClick={() => setTransitionEffect(tr.id)}
+                className={cn(
+                  'flex h-12 items-center justify-center rounded-2xl border px-2 text-xs font-semibold transition-colors cursor-pointer',
+                  transitionEffect === tr.id
+                    ? 'border-foreground bg-primary text-primary-foreground'
+                    : 'border-border bg-secondary/40 text-foreground',
+                )}
+              >
+                {tr.label}
+              </button>
+            ))}
+          </div>
+
+          {transitionEffect !== 'none' ? (
+            <div className="flex flex-col gap-1.5 rounded-2xl bg-secondary/40 px-3.5 py-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-muted-foreground">Duración</span>
+                <span className="font-semibold tabular-nums text-foreground">
+                  {transitionDur.toFixed(2)} s
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.15}
+                max={1.2}
+                step={0.05}
+                value={transitionDur}
+                onChange={(e) => setTransitionDur(Number(e.target.value))}
+                className="w-full accent-foreground"
+              />
+            </div>
+          ) : null}
         </SheetContent>
       </Sheet>
     </>

@@ -184,36 +184,66 @@ export function LibraryView() {
         )}
       </div>
 
-      {/* Empty States (Pages 21, 22, 23 exact) */}
+      {/* Empty States (Pages 21, 22, 23 — fixed top anchor so switching tabs never jumps vertically) */}
       {!loading && items.length === 0 ? (
         searchOpen && query.trim() ? (
-          <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-            <SearchEmptyIcon />
-            <h2 className="text-[18px] font-bold leading-snug">
+          <section className="flex flex-1 flex-col items-center px-6 pt-16 text-center">
+            <div className="mb-4 flex h-24 items-center justify-center">
+              <SearchEmptyIcon />
+            </div>
+            <h2 className="max-w-[280px] text-[18px] font-bold leading-snug">
               Sin resultados para «{query.trim()}»
             </h2>
             <p className="mt-2 max-w-[270px] text-[13.5px] leading-relaxed text-muted-foreground">
               Prueba con menos palabras o pídelo a la IA y lo generamos para ti.
             </p>
+            {query.trim().split(/\s+/).filter(Boolean).length > 1 ? (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {Array.from(
+                  new Set(
+                    query
+                      .trim()
+                      .split(/\s+/)
+                      .map((w) => w.trim())
+                      .filter((w) => w.length > 1),
+                  ),
+                )
+                  .slice(0, 4)
+                  .map((word) => (
+                    <button
+                      key={word}
+                      type="button"
+                      onClick={() => setQuery(word)}
+                      className="rounded-full border border-white/[0.07] bg-card px-3.5 py-1.5 text-xs font-medium text-foreground/85 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+                    >
+                      {word}
+                    </button>
+                  ))}
+              </div>
+            ) : null}
             <button
               type="button"
-              className="mt-6 inline-flex h-12 items-center gap-2 rounded-2xl bg-[#272044] px-6 text-sm font-semibold text-[#e2dcff] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
+              className="mt-5 inline-flex h-12 items-center gap-2 rounded-2xl bg-[#272044] px-6 text-sm font-semibold text-[#e2dcff] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
             >
               <Sparkles className="size-4 text-ai" />
               Generar con IA
             </button>
           </section>
         ) : category === 'sound' ? (
-          <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-            <SavedSoundsEmptyIcon />
+          <section className="flex flex-1 flex-col items-center px-6 pt-16 text-center">
+            <div className="mb-4 flex h-24 items-center justify-center">
+              <SavedSoundsEmptyIcon />
+            </div>
             <h2 className="text-[19px] font-bold">Nada guardado aún</h2>
             <p className="mt-2 max-w-[270px] text-[13.5px] leading-relaxed text-muted-foreground">
               Toca el marcador en cualquier sonido para tenerlo a mano en tus proyectos.
             </p>
           </section>
         ) : (
-          <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-            <HooksEmptyIcon />
+          <section className="flex flex-1 flex-col items-center px-6 pt-16 text-center">
+            <div className="mb-4 flex h-24 items-center justify-center">
+              <HooksEmptyIcon />
+            </div>
             <h2 className="text-[19px] font-bold">
               {category === 'hook' ? 'Aún no tienes hooks propios' : 'Aún no tienes fondos guardados'}
             </h2>

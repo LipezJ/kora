@@ -110,7 +110,6 @@ export function HooksEmptyIcon() {
       viewBox="0 0 96 88"
       fill="none"
       aria-hidden="true"
-      className="mb-6"
     >
       {/* Back left card */}
       <rect
@@ -151,7 +150,6 @@ export function SavedSoundsEmptyIcon() {
       viewBox="0 0 72 72"
       fill="none"
       aria-hidden="true"
-      className="mb-5"
     >
       <circle cx="36" cy="36" r="32" stroke="#ffffff" strokeWidth="2" />
       <path
@@ -172,7 +170,6 @@ export function SearchEmptyIcon() {
       viewBox="0 0 68 68"
       fill="none"
       aria-hidden="true"
-      className="mb-5"
     >
       <circle cx="30" cy="30" r="21" stroke="#ffffff" strokeWidth="2.2" />
       <path d="M23 30H37" stroke="rgba(255,255,255,0.55)" strokeWidth="2.2" strokeLinecap="round" />

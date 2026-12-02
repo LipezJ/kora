@@ -122,7 +122,6 @@ export function EditorTimeline({
   const snapGuideRef = useRef<HTMLDivElement | null>(null);
   const laneTrackRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const laneRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const newLaneZoneRef = useRef<HTMLDivElement | null>(null);
 
   const scrubRef = useRef<{ startX: number; startSec: number; moved: boolean } | null>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -350,11 +349,6 @@ export function EditorTimeline({
   };
 
   const resolveTargetTrackAtY = (clientY: number, clip: SelectedClipRef): string => {
-    const newZone = newLaneZoneRef.current?.getBoundingClientRect();
-    if (newZone && clientY >= newZone.top - 8 && clientY <= newZone.bottom + 8) {
-      return clip.kind === 'narrative' ? '__new_overlay__' : '__new_track__';
-    }
-
     const compatibleRoles = new Set<ParsedTrackLane['role']>(
       clip.kind === 'narrative' || clip.kind === 'media'
         ? ['narrative', 'broll']
@@ -365,6 +359,7 @@ export function EditorTimeline({
             : ['audio'],
     );
 
+    // 1. Check if pointer is inside an existing compatible lane
     for (const lane of visibleLanes) {
       if (!compatibleRoles.has(lane.role) || lane.id.startsWith('__placeholder_')) continue;
       const rect = laneRowRefs.current.get(lane.id)?.getBoundingClientRect();
@@ -372,6 +367,15 @@ export function EditorTimeline({
         return lane.id;
       }
     }
+
+    // 2. If dragged outside its own lane vertically (above or below compatible lanes), create a new lane cleanly
+    const ownRect = laneRowRefs.current.get(clip.trackId)?.getBoundingClientRect();
+    if (ownRect && (clientY < ownRect.top - 10 || clientY > ownRect.bottom + 10)) {
+      return clip.kind === 'narrative' || clip.kind === 'media'
+        ? '__new_overlay__'
+        : '__new_track__';
+    }
+
     return clip.trackId;
   };
 
@@ -685,36 +689,58 @@ export function EditorTimeline({
             ? 'rounded-[5px] bg-[var(--track-audio)] text-white font-bold px-2.5'
             : 'rounded-[3px] bg-secondary text-foreground';
 
+    const willCreateLane =
+      clipDrag.targetTrackId === '__new_track__' || clipDrag.targetTrackId === '__new_overlay__';
+
     return (
       <div
         aria-hidden
-        className={cn(
-          'pointer-events-none fixed left-0 top-0 z-50 flex items-center overflow-hidden shadow-2xl ring-2 ring-[#fce588] transition-opacity duration-150 ease-[var(--ease-out)] [@starting-style]:opacity-0',
-          kindStyles,
-        )}
+        className="pointer-events-none fixed left-0 top-0 z-50 transition-opacity duration-150 ease-[var(--ease-out)] [@starting-style]:opacity-0"
         style={{
-          width: `${widthPx}px`,
-          height: `${heightPx}px`,
           transform: `translate3d(${(pointerX - offsetX).toFixed(1)}px, ${(pointerY - offsetY).toFixed(1)}px, 0) scale(1.04)`,
           opacity: 0.94,
         }}
       >
-        {(clip.kind === 'narrative' || clip.kind === 'media') && frames && frames.length > 0 ? (
-          <div className="flex h-full w-full divide-x divide-black/25">
-            {Array.from({ length: tileCount }).map((_, tIdx) => {
-              const src = frames[Math.floor((tIdx / tileCount) * frames.length)] ?? frames[0]!;
-              return <img key={tIdx} src={src} alt="" className="h-full min-w-0 flex-1 object-cover" />;
-            })}
+        {willCreateLane ? (
+          <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-[#fce588] px-2 py-0.5 text-[10px] font-bold text-[#0b0b0e] shadow-md transition-[opacity,transform] duration-150 ease-[var(--ease-out)] [@starting-style]:scale-95 [@starting-style]:opacity-0">
+            <Plus className="size-2.5" weight="bold" />
+            <span>Nueva línea</span>
           </div>
-        ) : (clip.kind === 'narrative' || clip.kind === 'media') && fallbackThumb ? (
-          <div className="flex h-full w-full divide-x divide-black/25">
-            {Array.from({ length: tileCount }).map((_, tIdx) => (
-              <img key={tIdx} src={fallbackThumb} alt="" className="h-full min-w-0 flex-1 object-cover" />
-            ))}
-          </div>
-        ) : (
-          <span className="truncate text-[11px]">{clip.label}</span>
-        )}
+        ) : null}
+        <div
+          className={cn(
+            'flex items-center overflow-hidden shadow-2xl ring-2 ring-[#fce588]',
+            kindStyles,
+          )}
+          style={{
+            width: `${widthPx}px`,
+            height: `${heightPx}px`,
+          }}
+        >
+          {(clip.kind === 'narrative' || clip.kind === 'media') && frames && frames.length > 0 ? (
+            <div className="flex h-full w-full divide-x divide-black/25">
+              {Array.from({ length: tileCount }).map((_, tIdx) => {
+                const src = frames[Math.floor((tIdx / tileCount) * frames.length)] ?? frames[0]!;
+                return (
+                  <img key={tIdx} src={src} alt="" className="h-full min-w-0 flex-1 object-cover" />
+                );
+              })}
+            </div>
+          ) : (clip.kind === 'narrative' || clip.kind === 'media') && fallbackThumb ? (
+            <div className="flex h-full w-full divide-x divide-black/25">
+              {Array.from({ length: tileCount }).map((_, tIdx) => (
+                <img
+                  key={tIdx}
+                  src={fallbackThumb}
+                  alt=""
+                  className="h-full min-w-0 flex-1 object-cover"
+                />
+              ))}
+            </div>
+          ) : (
+            <span className="truncate text-[11px]">{clip.label}</span>
+          )}
+        </div>
       </div>
     );
   };
@@ -859,25 +885,6 @@ export function EditorTimeline({
           >
             <ArrowUUpRight className="size-4.5" weight="bold" />
           </button>
-        </div>
-
-        {/* Floating "+ Nueva línea" Drop Zone overlaid cleanly on top of the ruler row (ZERO layout shift!) */}
-        <div
-          ref={newLaneZoneRef}
-          aria-hidden={!clipDrag?.active}
-          className={cn(
-            'pointer-events-none absolute inset-x-3 inset-y-1.5 z-30 flex items-center justify-center gap-1.5 rounded-xl border border-dashed bg-popover/96 text-xs font-semibold shadow-sm backdrop-blur-md transition-[opacity,transform,border-color,background-color] duration-180 ease-[var(--ease-out)]',
-            clipDrag?.active
-              ? 'scale-100 opacity-100'
-              : 'scale-[0.96] opacity-0',
-            clipDrag?.targetTrackId === '__new_track__' ||
-              clipDrag?.targetTrackId === '__new_overlay__'
-              ? 'border-[#fce588] bg-popover text-foreground'
-              : 'border-border text-muted-foreground',
-          )}
-        >
-          <Plus className="size-3.5" weight="bold" />
-          <span>Soltar aquí para crear nueva línea</span>
         </div>
       </div>
 

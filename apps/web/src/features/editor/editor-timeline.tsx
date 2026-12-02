@@ -135,7 +135,7 @@ export function EditorTimeline({
     rect: DOMRect;
   } | null>(null);
 
-  // Extract real video filmstrip frames via WebCodecs (mediabunny)
+  // Extract real video filmstrip frames via WebCodecs (mediabunny) + transparent cutout filmstrips
   useEffect(() => {
     let cancelled = false;
     const videoAssets = Object.values(timeline.assets).filter(
@@ -146,13 +146,27 @@ export function EditorTimeline({
       const cached = getCachedFilmstripFrames(asset.url);
       if (cached) {
         setFilmstrips((prev) => (prev[asset.id] ? prev : { ...prev, [asset.id]: cached }));
-        continue;
+      } else {
+        void getFilmstripFrames(asset.url, asset.durationSec).then((frames) => {
+          if (!cancelled && frames.length > 0) {
+            setFilmstrips((prev) => ({ ...prev, [asset.id]: frames }));
+          }
+        });
       }
-      void getFilmstripFrames(asset.url, asset.durationSec).then((frames) => {
-        if (!cancelled && frames.length > 0) {
-          setFilmstrips((prev) => ({ ...prev, [asset.id]: frames }));
+
+      if (asset.matteUrl) {
+        const matteKey = `${asset.id}::matte`;
+        const cachedMatte = getCachedFilmstripFrames(asset.url, asset.matteUrl);
+        if (cachedMatte) {
+          setFilmstrips((prev) => (prev[matteKey] ? prev : { ...prev, [matteKey]: cachedMatte }));
+        } else {
+          void getFilmstripFrames(asset.url, asset.durationSec, asset.matteUrl).then((frames) => {
+            if (!cancelled && frames.length > 0) {
+              setFilmstrips((prev) => ({ ...prev, [matteKey]: frames }));
+            }
+          });
         }
-      });
+      }
     }
     return () => {
       cancelled = true;
@@ -964,7 +978,10 @@ export function EditorTimeline({
                       {renderDropGhost(lane, 'h-[56px]', 'rounded-[2px]')}
                       {clips.map((clip, idx) => {
                         const asset = timeline.assets[clip.assetId];
-                        const frames = filmstrips[clip.assetId];
+                        const isCutout = Boolean(clip.personMatte && asset?.matteUrl);
+                        const frames = isCutout
+                          ? (filmstrips[`${clip.assetId}::matte`] ?? filmstrips[clip.assetId])
+                          : filmstrips[clip.assetId];
                         const fallbackThumb = assetThumbnails[clip.assetId] ?? null;
                         const label = asset?.label ?? `Clip ${idx + 1}`;
                         const isSelected = selectedClip?.id === clip.id;
@@ -1025,6 +1042,13 @@ export function EditorTimeline({
                                   shiftRightPx > 0
                                     ? `translate3d(${shiftRightPx}px, 0, 0)`
                                     : undefined,
+                                ...(isCutout
+                                  ? {
+                                      backgroundImage:
+                                        'conic-gradient(#34343c 90deg, #1f1f25 90deg 180deg, #34343c 180deg 270deg, #1f1f25 270deg)',
+                                      backgroundSize: '12px 12px',
+                                    }
+                                  : {}),
                               }}
                             >
                               {frames && frames.length > 0 ? (
@@ -1280,7 +1304,10 @@ export function EditorTimeline({
                       {renderDropGhost(lane, 'h-[44px]', 'rounded-[3px]')}
                       {clips.map((clip, idx) => {
                         const asset = timeline.assets[clip.assetId];
-                        const frames = filmstrips[clip.assetId];
+                        const isCutout = Boolean(clip.personMatte && asset?.matteUrl);
+                        const frames = isCutout
+                          ? (filmstrips[`${clip.assetId}::matte`] ?? filmstrips[clip.assetId])
+                          : filmstrips[clip.assetId];
                         const fallbackThumb = assetThumbnails[clip.assetId] ?? null;
                         const label = asset?.label ?? `Overlay ${idx + 1}`;
                         const isSelected = selectedClip?.id === clip.id;
@@ -1321,6 +1348,13 @@ export function EditorTimeline({
                             style={{
                               left: `${startSec * pxPerSec}px`,
                               width: `${widthPx}px`,
+                              ...(isCutout
+                                ? {
+                                    backgroundImage:
+                                      'conic-gradient(#34343c 90deg, #1f1f25 90deg 180deg, #34343c 180deg 270deg, #1f1f25 270deg)',
+                                    backgroundSize: '12px 12px',
+                                  }
+                                : {}),
                             }}
                           >
                             {frames && frames.length > 0 ? (

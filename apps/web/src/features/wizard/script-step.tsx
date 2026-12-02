@@ -1,5 +1,9 @@
 import { SCENE_LAYOUT_SPECS, type Scene } from '@kora/shared';
-import { ArrowRight, Loader2, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  CircleNotch as Loader2,
+  Sparkle as Sparkles,
+} from '@phosphor-icons/react';
 import { useState } from 'react';
 import { WizardHeader } from '@/components/layout/wizard-header';
 import { Button } from '@/components/ui/button';

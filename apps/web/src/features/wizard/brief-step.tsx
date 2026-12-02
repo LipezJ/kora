@@ -1,16 +1,16 @@
 import type { AttachmentRole, BrandSummary, ProjectAttachment, ProjectKind } from '@kora/shared';
 import {
   Check,
+  CircleNotch as Loader2,
   FileText,
-  Link2,
-  Loader2,
-  Pencil,
+  LinkSimple as Link2,
+  PencilSimple as Pencil,
   Plus,
-  Sparkles,
+  Sparkle as Sparkles,
   Tag,
-  Upload,
+  UploadSimple as Upload,
   X,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
 import { WizardHeader } from '@/components/layout/wizard-header';
 import { Button } from '@/components/ui/button';

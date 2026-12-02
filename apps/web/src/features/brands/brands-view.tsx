@@ -1,5 +1,13 @@
 import type { BrandSummary } from '@kora/shared';
-import { Copy, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  Copy,
+  DotsThree as MoreHorizontal,
+  MagnifyingGlass as Search,
+  PencilSimple as Pencil,
+  Plus,
+  Trash as Trash2,
+  X,
+} from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import { KoraSettingsButton } from '@/components/layout/kora-settings-button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';

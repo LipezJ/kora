@@ -1,5 +1,12 @@
 import type { BrandSummary } from '@kora/shared';
-import { Check, ChevronLeft, Copy, FileText, Link2, Plus } from 'lucide-react';
+import {
+  CaretLeft as ChevronLeft,
+  Check,
+  Copy,
+  FileText,
+  LinkSimple as Link2,
+  Plus,
+} from '@phosphor-icons/react';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toaster';

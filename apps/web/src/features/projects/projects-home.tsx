@@ -1,4 +1,9 @@
-import { ArrowUpDown, Check, Plus, Search } from 'lucide-react';
+import {
+  ArrowsDownUp as ArrowUpDown,
+  Check,
+  MagnifyingGlass as Search,
+  Plus,
+} from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import { KoraSettingsButton } from '@/components/layout/kora-settings-button';
 import { ProjectsEmptyIcon } from '@/components/ui/empty-state-icons';

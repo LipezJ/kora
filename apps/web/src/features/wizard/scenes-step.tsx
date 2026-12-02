@@ -4,7 +4,12 @@ import {
   getSceneReadiness,
   type SceneLayoutId,
 } from '@kora/shared';
-import { Check, Plus, Sparkles, UserRound } from 'lucide-react';
+import {
+  Check,
+  Plus,
+  Sparkle as Sparkles,
+  User as UserRound,
+} from '@phosphor-icons/react';
 import { useState } from 'react';
 import { WizardHeader } from '@/components/layout/wizard-header';
 import { Button } from '@/components/ui/button';

@@ -1,4 +1,9 @@
-import { FileText, Link2, Plus, StickyNote } from 'lucide-react';
+import {
+  FileText,
+  LinkSimple as Link2,
+  NoteBlank as StickyNote,
+  Plus,
+} from '@phosphor-icons/react';
 import { useState } from 'react';
 import { KoraSettingsButton } from '@/components/layout/kora-settings-button';
 import { IdeasEmptyIcon } from '@/components/ui/empty-state-icons';

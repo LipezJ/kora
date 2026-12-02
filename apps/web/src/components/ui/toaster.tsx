@@ -1,5 +1,5 @@
 import { Toast } from '@base-ui/react/toast';
-import { AlertCircle, CheckCircle2, Sparkles, X } from 'lucide-react';
+import { CheckCircle, Sparkle, WarningCircle, X } from '@phosphor-icons/react';
 import { cn } from '@/lib/utils';
 
 export const toastManager = Toast.createToastManager();
@@ -17,9 +17,11 @@ export const toast = {
 };
 
 function ToastIcon({ type }: { type?: string }) {
-  if (type === 'success') return <CheckCircle2 className="size-4 shrink-0 text-[var(--status-ready)]" />;
-  if (type === 'error') return <AlertCircle className="size-4 shrink-0 text-destructive" />;
-  return <Sparkles className="size-4 shrink-0 text-ai" />;
+  if (type === 'success')
+    return <CheckCircle className="size-4 shrink-0 text-[var(--status-ready)]" weight="fill" />;
+  if (type === 'error')
+    return <WarningCircle className="size-4 shrink-0 text-destructive" weight="fill" />;
+  return <Sparkle className="size-4 shrink-0 text-ai" weight="fill" />;
 }
 
 function ToastList() {

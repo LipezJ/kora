@@ -1,22 +1,22 @@
 import { SCENE_LAYOUT_SPECS, type SceneLayoutId } from '@kora/shared';
 import {
-  Captions,
-  ChevronDown,
+  ArrowClockwise as Redo2,
+  ArrowCounterClockwise as Undo2,
+  CaretDown as ChevronDown,
+  ClosedCaptioning as Captions,
   Eye,
-  LayoutPanelTop,
-  Mic,
-  Music,
+  Layout as LayoutPanelTop,
+  Microphone as Mic,
+  MusicNotes as Music,
   Play,
   Plus,
-  Redo2,
-  ScanFace,
-  Sparkles,
-  SquareStack,
-  Type,
-  Undo2,
-  Volume2,
+  Sparkle as Sparkles,
+  SpeakerHigh as Volume2,
+  Stack as SquareStack,
+  TextAa as Type,
+  UserFocus as ScanFace,
   X,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { useState } from 'react';
 import { DrawerActionHeader } from '@/components/ui/drawer';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';

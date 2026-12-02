@@ -1,5 +1,16 @@
 import type { Brand, ProjectKind } from '@kora/shared';
-import { Camera, Check, FileText, Link2, Loader2, Pencil, Plus, Search, Upload, X } from 'lucide-react';
+import {
+  Camera,
+  Check,
+  CircleNotch as Loader2,
+  FileText,
+  LinkSimple as Link2,
+  MagnifyingGlass as Search,
+  PencilSimple as Pencil,
+  Plus,
+  UploadSimple as Upload,
+  X,
+} from '@phosphor-icons/react';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DrawerActionHeader } from '@/components/ui/drawer';

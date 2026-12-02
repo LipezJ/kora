@@ -238,10 +238,31 @@ export function EditorView({
     return actions;
   }, [selectedClip, clock, dispatchCommand]);
 
-  const activeEditingGraphic =
-    selectedClip?.kind === 'graphic'
-      ? timeline.graphicClips.find((g) => g.id === selectedClip.id) ?? null
-      : null;
+  const activeEditingGraphic = useMemo(
+    () =>
+      selectedClip?.kind === 'graphic'
+        ? timeline.graphicClips.find((g) => g.id === selectedClip.id) ?? null
+        : null,
+    [selectedClip, timeline.graphicClips],
+  );
+
+  const draftHook = useMemo(
+    () =>
+      sheet === 'hook' && hookText.trim()
+        ? {
+            text: hookText,
+            styleId: hookStyle,
+            layer: hookLayer,
+            color: hookColor,
+            fontFamily: hookFont,
+            x: activeEditingGraphic?.x ?? 0,
+            y: activeEditingGraphic?.y ?? 0,
+            scale: activeEditingGraphic?.scale ?? 1,
+            rotation: activeEditingGraphic?.rotation ?? 0,
+          }
+        : null,
+    [sheet, hookText, hookStyle, hookLayer, hookColor, hookFont, activeEditingGraphic],
+  );
 
   return (
     <div className="flex h-dvh flex-col bg-background pt-[env(safe-area-inset-top,0px)]">
@@ -317,21 +338,7 @@ export function EditorView({
         onOpenClipEdit={(kind) => setSheet(kind === 'graphic' ? 'hook' : 'captions')}
         onDispatchCommand={dispatchCommand}
         engineRef={engineRef}
-        draftHook={
-          sheet === 'hook' && hookText.trim()
-            ? {
-                text: hookText,
-                styleId: hookStyle,
-                layer: hookLayer,
-                color: hookColor,
-                fontFamily: hookFont,
-                x: activeEditingGraphic?.x ?? 0,
-                y: activeEditingGraphic?.y ?? 0,
-                scale: activeEditingGraphic?.scale ?? 1,
-                rotation: activeEditingGraphic?.rotation ?? 0,
-              }
-            : null
-        }
+        draftHook={draftHook}
         onTogglePlay={handleTogglePlay}
       />
 

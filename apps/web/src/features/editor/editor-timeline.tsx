@@ -135,31 +135,50 @@ export function EditorTimeline({
     rect: DOMRect;
   } | null>(null);
 
-  // Extract real video filmstrip frames via WebCodecs (mediabunny) + transparent cutout filmstrips
+  // Extract real video filmstrip frames ONLY for assets actually on the timeline,
+  // deferred slightly so the live preview canvas gets 100% of network & VideoDecoder bandwidth first.
   useEffect(() => {
     let cancelled = false;
-    const videoAssets = Object.values(timeline.assets).filter(
-      (a) => a.kind === 'video' && Boolean(a.url),
-    );
-    for (const asset of videoAssets) {
+    const activeVideoAssets = timeline.referencedAssetIds
+      .map((id) => timeline.assets[id])
+      .filter((a): a is NonNullable<typeof a> => Boolean(a && a.kind === 'video' && a.url));
+
+    // Hydrate already-cached filmstrips synchronously (0ms)
+    const cachedUpdates: Record<string, string[]> = {};
+    let hasCachedUpdates = false;
+    for (const asset of activeVideoAssets) {
       if (!asset.url) continue;
       const cached = getCachedFilmstripFrames(asset.url);
       if (cached) {
-        setFilmstrips((prev) => (prev[asset.id] ? prev : { ...prev, [asset.id]: cached }));
-      } else {
-        void getFilmstripFrames(asset.url, asset.durationSec).then((frames) => {
-          if (!cancelled && frames.length > 0) {
-            setFilmstrips((prev) => ({ ...prev, [asset.id]: frames }));
-          }
-        });
+        cachedUpdates[asset.id] = cached;
+        hasCachedUpdates = true;
       }
-
       if (asset.matteUrl) {
-        const matteKey = `${asset.id}::matte`;
         const cachedMatte = getCachedFilmstripFrames(asset.url, asset.matteUrl);
         if (cachedMatte) {
-          setFilmstrips((prev) => (prev[matteKey] ? prev : { ...prev, [matteKey]: cachedMatte }));
-        } else {
+          cachedUpdates[`${asset.id}::matte`] = cachedMatte;
+          hasCachedUpdates = true;
+        }
+      }
+    }
+    if (hasCachedUpdates) {
+      setFilmstrips((prev) => ({ ...prev, ...cachedUpdates }));
+    }
+
+    // Queue uncached extractions after preview frame-0 wins the decoder slot
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      for (const asset of activeVideoAssets) {
+        if (!asset.url) continue;
+        if (!getCachedFilmstripFrames(asset.url)) {
+          void getFilmstripFrames(asset.url, asset.durationSec).then((frames) => {
+            if (!cancelled && frames.length > 0) {
+              setFilmstrips((prev) => ({ ...prev, [asset.id]: frames }));
+            }
+          });
+        }
+        if (asset.matteUrl && !getCachedFilmstripFrames(asset.url, asset.matteUrl)) {
+          const matteKey = `${asset.id}::matte`;
           void getFilmstripFrames(asset.url, asset.durationSec, asset.matteUrl).then((frames) => {
             if (!cancelled && frames.length > 0) {
               setFilmstrips((prev) => ({ ...prev, [matteKey]: frames }));
@@ -167,11 +186,13 @@ export function EditorTimeline({
           });
         }
       }
-    }
+    }, 180);
+
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [timeline.assets]);
+  }, [timeline.assets, timeline.referencedAssetIds]);
 
   // Dynamic lanes (like Instagram Edits): always keep primary video track, and only render
   // secondary lanes (hooks, captions, overlays, audio) that actually have clips.

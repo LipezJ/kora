@@ -135,6 +135,8 @@ export interface ParsedTimeline {
   captionStyleId: string;
   captionTransform: ParsedCaptionTransform;
   assets: Record<string, ParsedAsset>;
+  /** Asset IDs actually referenced by at least one active clip on the timeline */
+  referencedAssetIds: string[];
   tracks: ParsedTrackLane[];
   narrativeClips: ParsedVideoClip[];
   mediaOverlayClips: ParsedMediaOverlayClip[];
@@ -196,6 +198,7 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
     captionStyleId: 'classic',
     captionTransform: defaultCaptionTransform,
     assets: {},
+    referencedAssetIds: [],
     tracks: [],
     narrativeClips: [],
     mediaOverlayClips: [],
@@ -485,12 +488,18 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
   };
   tracks.sort((a, b) => roleOrder[a.role] - roleOrder[b.role]);
 
+  const referencedSet = new Set<string>();
+  for (const c of narrativeClips) if (c.assetId) referencedSet.add(c.assetId);
+  for (const c of mediaOverlayClips) if (c.assetId) referencedSet.add(c.assetId);
+  for (const c of audioClips) if (c.assetId) referencedSet.add(c.assetId);
+
   return {
     fps,
     totalDurationSec: Number(maxEndSec.toFixed(2)),
     captionStyleId,
     captionTransform,
     assets,
+    referencedAssetIds: Array.from(referencedSet),
     tracks,
     narrativeClips,
     mediaOverlayClips,

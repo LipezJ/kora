@@ -399,13 +399,17 @@ export class WebCodecsPreviewEngine {
     }
   }
 
+  private deferredAssetTimers = new Set<number>();
+
   public setTimeline(timeline: ParsedTimeline): void {
     this.timeline = timeline;
     this.syncAssets(timeline);
-    this.resetVideoStream(this.mainStream);
-    this.resetVideoStream(this.mainMatteStream);
-    this.resetVideoStream(this.overlayStream);
-    this.resetVideoStream(this.overlayMatteStream);
+    // Cancel active generators so playback re-syncs cleanly, but NEVER wipe already-decoded
+    // `currentFrame` (avoids blank flicker on caption/text/transform edits!).
+    this.cancelVideoGenerator(this.mainStream);
+    this.cancelVideoGenerator(this.mainMatteStream);
+    this.cancelVideoGenerator(this.overlayStream);
+    this.cancelVideoGenerator(this.overlayMatteStream);
     this.stopAudioStream(this.narrativeAudio);
     this.stopAudioStream(this.overlayAudio);
     this.stopAudioStream(this.trackAudio);
@@ -572,6 +576,10 @@ export class WebCodecsPreviewEngine {
   public dispose(): void {
     this.disposed = true;
     this.playing = false;
+    for (const t of this.deferredAssetTimers) {
+      window.clearTimeout(t);
+    }
+    this.deferredAssetTimers.clear();
     this.resetVideoStream(this.mainStream);
     this.resetVideoStream(this.mainMatteStream);
     this.resetVideoStream(this.overlayStream);
@@ -594,25 +602,62 @@ export class WebCodecsPreviewEngine {
 
   private syncAssets(timeline: ParsedTimeline): void {
     const activeUrls = new Set<string>();
-    for (const asset of Object.values(timeline.assets)) {
+    const currentFrame = evaluatePlaybackFrame(timeline, this.currentSec);
+    const immediateAssetIds = new Set<string>();
+    if (currentFrame.narrative) immediateAssetIds.add(currentFrame.narrative.asset.id);
+    if (currentFrame.mediaOverlay) immediateAssetIds.add(currentFrame.mediaOverlay.asset.id);
+    for (const a of currentFrame.audio) immediateAssetIds.add(a.asset.id);
+
+    // Only load assets actually referenced by clips on the timeline (never unused takes!)
+    const referencedAssets = timeline.referencedAssetIds
+      .map((id) => timeline.assets[id])
+      .filter((a): a is ParsedAsset => Boolean(a));
+
+    const deferredToLoad: ParsedAsset[] = [];
+
+    for (const asset of referencedAssets) {
+      const isImmediate = immediateAssetIds.has(asset.id);
       if (asset.url) {
         activeUrls.add(asset.url);
         if (!this.assets.has(asset.url)) {
-          this.loadAsset(asset);
+          if (isImmediate) {
+            this.loadAsset(asset);
+          } else {
+            deferredToLoad.push(asset);
+          }
         }
       }
       if (asset.matteUrl) {
         activeUrls.add(asset.matteUrl);
         if (!this.assets.has(asset.matteUrl)) {
-          this.loadAsset({
+          const matteAsset: ParsedAsset = {
             ...asset,
             id: `${asset.id}_matte`,
             kind: 'video',
             url: asset.matteUrl,
+            matteUrl: null,
             hasAudio: false,
-          });
+          };
+          if (isImmediate) {
+            this.loadAsset(matteAsset);
+          } else {
+            deferredToLoad.push(matteAsset);
+          }
         }
       }
+    }
+
+    if (deferredToLoad.length > 0) {
+      const timer = window.setTimeout(() => {
+        this.deferredAssetTimers.delete(timer);
+        if (this.disposed) return;
+        for (const asset of deferredToLoad) {
+          if (asset.url && !this.assets.has(asset.url)) {
+            this.loadAsset(asset);
+          }
+        }
+      }, 120);
+      this.deferredAssetTimers.add(timer);
     }
 
     // Dispose any assets no longer referenced by the timeline

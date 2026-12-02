@@ -7,6 +7,17 @@ const FRAME_H = 128;
 const cache = new Map<string, string[]>();
 const inflight = new Map<string, Promise<string[]>>();
 
+// Serialize filmstrip extraction (1 decoder at a time) so it never starves the live preview VideoDecoder
+let queueTail: Promise<void> = Promise.resolve();
+function enqueueExtraction<T>(task: () => Promise<T>): Promise<T> {
+  const run = queueTail.then(task, task);
+  queueTail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 function filmstripKey(url: string, matteUrl?: string | null): string {
   return matteUrl ? `${url}::matte::${matteUrl}` : url;
 }
@@ -27,7 +38,7 @@ export async function getFilmstripFrames(
   const existing = inflight.get(key);
   if (existing) return existing;
 
-  const job = extractFrames(url, durationHintSec, matteUrl)
+  const job = enqueueExtraction(() => extractFrames(url, durationHintSec, matteUrl))
     .then((frames) => {
       if (frames.length > 0) {
         cache.set(key, frames);

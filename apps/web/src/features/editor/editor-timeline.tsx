@@ -814,7 +814,7 @@ export function EditorTimeline({
           </div>
         </div>
 
-        <div className="flex max-h-[252px] flex-col divide-y divide-border overflow-y-auto overflow-x-hidden">
+        <div className="flex max-h-[252px] flex-col gap-[2px] overflow-y-auto overflow-x-hidden bg-background">
           {visibleLanes.map((lane) => {
             const isDropTarget =
               clipDrag?.active &&
@@ -828,7 +828,10 @@ export function EditorTimeline({
                 <div
                   key={lane.id}
                   ref={setLaneRowRef(lane.id)}
-                  className={cn('relative h-[68px] w-full shrink-0', isDropTarget && 'bg-ai-surface/40')}
+                  className={cn(
+                    'relative h-[62px] w-full shrink-0 bg-card',
+                    isDropTarget && 'bg-ai-surface/40',
+                  )}
                 >
                   <button
                     type="button"
@@ -855,7 +858,7 @@ export function EditorTimeline({
                   <div className="relative h-full w-full overflow-hidden">
                     <div
                       ref={setLaneTrackRef(lane.id)}
-                      className="absolute left-1/2 top-1.5 flex h-[56px] items-center will-change-transform"
+                      className="absolute left-1/2 top-[3px] flex h-[56px] items-center will-change-transform"
                     >
                       {clips.map((clip, idx) => {
                         const asset = timeline.assets[clip.assetId];
@@ -876,8 +879,8 @@ export function EditorTimeline({
                           muted: clip.muted,
                         };
                         const { startSec, durationSec, isDragging } = getVisualGeometry(clipRef);
-                        const widthPx = Math.max(40, durationSec * pxPerSec - 1);
-                        const tileCount = Math.max(1, Math.ceil(widthPx / 38));
+                        const widthPx = Math.max(40, durationSec * pxPerSec - 3);
+                        const tileCount = Math.max(1, Math.ceil(widthPx / 42));
 
                         // Check if there's a next clip to render a transition node between them
                         const hasNext = idx < clips.length - 1;
@@ -895,7 +898,7 @@ export function EditorTimeline({
                               onPointerUp={(e) => handleClipPointerUp(e, clipRef)}
                               onPointerCancel={(e) => handleClipPointerUp(e, clipRef)}
                               className={cn(
-                                'absolute top-0 flex h-[56px] overflow-hidden rounded-lg bg-secondary cursor-pointer transition-opacity',
+                                'absolute top-0 flex h-[56px] overflow-hidden rounded-[2px] bg-secondary cursor-pointer transition-opacity',
                                 isSelected ? 'z-10 ring-2 ring-[#fce588]' : '',
                                 isDragging && 'z-20 scale-[1.03] opacity-90 shadow-xl',
                               )}
@@ -957,7 +960,7 @@ export function EditorTimeline({
                                 onClick={() => onSelectTransition(clip.endSec)}
                                 style={{ left: `${clip.endSec * pxPerSec}px` }}
                                 className={cn(
-                                  'absolute top-1/2 z-20 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow-sm transition-transform active:scale-[0.9] cursor-pointer',
+                                  'absolute top-1/2 z-20 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[4px] border shadow-sm transition-transform active:scale-[0.9] cursor-pointer',
                                   activeTransition
                                     ? 'border-ai bg-ai text-white'
                                     : 'border-border bg-popover/95 text-foreground/80',
@@ -981,7 +984,7 @@ export function EditorTimeline({
                     aria-label="Añadir clip"
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={onAddClip}
-                    className="absolute right-3 top-1/2 z-25 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-lg transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
+                    className="absolute right-3 top-1/2 z-25 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-[10px] bg-primary text-primary-foreground shadow-lg transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
                   >
                     <Plus className="size-4.5" weight="bold" />
                   </button>
@@ -996,7 +999,10 @@ export function EditorTimeline({
                 <div
                   key={lane.id}
                   ref={setLaneRowRef(lane.id)}
-                  className={cn('relative h-11 w-full shrink-0', isDropTarget && 'bg-ai-surface/40')}
+                  className={cn(
+                    'relative h-[40px] w-full shrink-0 bg-card',
+                    isDropTarget && 'bg-ai-surface/40',
+                  )}
                 >
                   <button
                     type="button"
@@ -1023,7 +1029,7 @@ export function EditorTimeline({
                   >
                     <div
                       ref={setLaneTrackRef(lane.id)}
-                      className="absolute left-1/2 top-1 h-9 will-change-transform"
+                      className="absolute left-1/2 top-1 h-8 will-change-transform"
                     >
                       {clips.map((clip) => {
                         const isSelected = selectedClip?.id === clip.id;
@@ -1039,7 +1045,7 @@ export function EditorTimeline({
                           muted: clip.muted,
                         };
                         const { startSec, durationSec, isDragging } = getVisualGeometry(clipRef);
-                        const widthPx = Math.max(52, durationSec * pxPerSec - 2);
+                        const widthPx = Math.max(52, durationSec * pxPerSec - 3);
                         const barCount = Math.max(8, Math.floor(widthPx / 5));
 
                         return (
@@ -1052,7 +1058,7 @@ export function EditorTimeline({
                             onPointerUp={(e) => handleClipPointerUp(e, clipRef)}
                             onPointerCancel={(e) => handleClipPointerUp(e, clipRef)}
                             className={cn(
-                              'absolute top-0 flex h-9 flex-col justify-between overflow-hidden rounded-lg bg-[var(--track-audio)] px-2.5 pt-1 text-left text-white cursor-pointer',
+                              'absolute top-0 flex h-8 flex-col justify-between overflow-hidden rounded-[5px] bg-[var(--track-audio)] px-2 pt-0.5 text-left text-white cursor-pointer',
                               isSelected && 'z-10 ring-2 ring-[#fce588]',
                               isDragging && 'z-20 scale-[1.03] opacity-90 shadow-xl',
                             )}
@@ -1092,7 +1098,10 @@ export function EditorTimeline({
                 <div
                   key={lane.id}
                   ref={setLaneRowRef(lane.id)}
-                  className={cn('relative h-10 w-full shrink-0', isDropTarget && 'bg-ai-surface/40')}
+                  className={cn(
+                    'relative h-[38px] w-full shrink-0 bg-card',
+                    isDropTarget && 'bg-ai-surface/40',
+                  )}
                 >
                   <button
                     type="button"
@@ -1119,7 +1128,7 @@ export function EditorTimeline({
                   >
                     <div
                       ref={setLaneTrackRef(lane.id)}
-                      className="absolute left-1/2 top-1 h-8 will-change-transform"
+                      className="absolute left-1/2 top-1 h-[30px] will-change-transform"
                     >
                       {clips.map((clip, idx) => {
                         const asset = timeline.assets[clip.assetId];
@@ -1149,13 +1158,13 @@ export function EditorTimeline({
                             onPointerUp={(e) => handleClipPointerUp(e, clipRef)}
                             onPointerCancel={(e) => handleClipPointerUp(e, clipRef)}
                             className={cn(
-                              'absolute top-0 flex h-8 items-center overflow-hidden rounded-lg border border-[var(--ai-border)] bg-ai-surface px-2.5 text-[11px] font-semibold text-ai cursor-pointer',
+                              'absolute top-0 flex h-[30px] items-center overflow-hidden rounded-[5px] border border-[var(--ai-border)] bg-ai-surface px-2.5 text-[11px] font-semibold text-ai cursor-pointer',
                               isSelected && 'z-10 ring-2 ring-[#fce588]',
                               isDragging && 'z-20 scale-[1.03] opacity-90 shadow-xl',
                             )}
                             style={{
                               left: `${startSec * pxPerSec}px`,
-                              width: `${Math.max(44, durationSec * pxPerSec - 2)}px`,
+                              width: `${Math.max(44, durationSec * pxPerSec - 3)}px`,
                             }}
                           >
                             <span className={cn('truncate', isSelected && 'px-2.5')}>{label}</span>
@@ -1176,7 +1185,10 @@ export function EditorTimeline({
                 <div
                   key={lane.id}
                   ref={setLaneRowRef(lane.id)}
-                  className={cn('relative h-10 w-full shrink-0', isDropTarget && 'bg-ai-surface/40')}
+                  className={cn(
+                    'relative h-[38px] w-full shrink-0 bg-card',
+                    isDropTarget && 'bg-ai-surface/40',
+                  )}
                 >
                   <button
                     type="button"
@@ -1203,7 +1215,7 @@ export function EditorTimeline({
                   >
                     <div
                       ref={setLaneTrackRef(lane.id)}
-                      className="absolute left-1/2 top-1 h-8 will-change-transform"
+                      className="absolute left-1/2 top-1 h-[30px] will-change-transform"
                     >
                       {clips.map((clip) => {
                         const isSelected = selectedClip?.id === clip.id;
@@ -1228,13 +1240,13 @@ export function EditorTimeline({
                             onPointerUp={(e) => handleClipPointerUp(e, clipRef)}
                             onPointerCancel={(e) => handleClipPointerUp(e, clipRef)}
                             className={cn(
-                              'absolute top-0 flex h-8 items-center overflow-hidden rounded-lg bg-[var(--track-caption)] px-2.5 text-[11px] font-bold text-white cursor-pointer',
+                              'absolute top-0 flex h-[30px] items-center overflow-hidden rounded-[5px] bg-[var(--track-caption)] px-2.5 text-[11px] font-bold text-white cursor-pointer',
                               isSelected && 'z-10 ring-2 ring-[#fce588]',
                               isDragging && 'z-20 scale-[1.03] opacity-90 shadow-xl',
                             )}
                             style={{
                               left: `${startSec * pxPerSec}px`,
-                              width: `${Math.max(36, durationSec * pxPerSec - 2)}px`,
+                              width: `${Math.max(36, durationSec * pxPerSec - 3)}px`,
                             }}
                           >
                             <span className={cn('truncate', isSelected && 'px-2.5')}>{clip.text}</span>
@@ -1254,7 +1266,10 @@ export function EditorTimeline({
               <div
                 key={lane.id}
                 ref={setLaneRowRef(lane.id)}
-                className={cn('relative h-10 w-full shrink-0', isDropTarget && 'bg-ai-surface/40')}
+                className={cn(
+                  'relative h-[38px] w-full shrink-0 bg-card',
+                  isDropTarget && 'bg-ai-surface/40',
+                )}
               >
                 <button
                   type="button"
@@ -1281,7 +1296,7 @@ export function EditorTimeline({
                 >
                   <div
                     ref={setLaneTrackRef(lane.id)}
-                    className="absolute left-1/2 top-1 h-8 will-change-transform"
+                    className="absolute left-1/2 top-1 h-[30px] will-change-transform"
                   >
                     {clips.map((clip) => {
                       const isSelected = selectedClip?.id === clip.id;
@@ -1306,13 +1321,13 @@ export function EditorTimeline({
                           onPointerUp={(e) => handleClipPointerUp(e, clipRef)}
                           onPointerCancel={(e) => handleClipPointerUp(e, clipRef)}
                           className={cn(
-                            'absolute top-0 flex h-8 items-center overflow-hidden rounded-lg bg-[var(--track-hook)] px-2.5 text-[11px] font-bold text-[#0b0b0e] cursor-pointer',
+                            'absolute top-0 flex h-[30px] items-center overflow-hidden rounded-[5px] bg-[var(--track-hook)] px-2.5 text-[11px] font-bold text-[#0b0b0e] cursor-pointer',
                             isSelected && 'z-10 ring-2 ring-[#fce588]',
                             isDragging && 'z-20 scale-[1.03] opacity-90 shadow-xl',
                           )}
                           style={{
                             left: `${startSec * pxPerSec}px`,
-                            width: `${Math.max(44, durationSec * pxPerSec - 2)}px`,
+                            width: `${Math.max(44, durationSec * pxPerSec - 3)}px`,
                           }}
                         >
                           <span className={cn('truncate', isSelected && 'px-2.5')}>{clip.text}</span>

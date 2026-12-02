@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { KoraToaster } from '@/components/ui/toaster';
 import { App } from './App';
 import { StudioProvider } from './store/studio-context';
 import './styles/globals.css';
@@ -11,8 +12,10 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <StrictMode>
-    <StudioProvider>
-      <App />
-    </StudioProvider>
+    <KoraToaster>
+      <StudioProvider>
+        <App />
+      </StudioProvider>
+    </KoraToaster>
   </StrictMode>,
 );

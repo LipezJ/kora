@@ -1,156 +1,116 @@
-import { Moon, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/ui/sheet';
-import { Slider } from '@/components/ui/slider';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { BottomTabBar, type RootTab } from '@/components/layout/bottom-tab-bar';
+import { EditorView } from '@/features/editor/editor-view';
+import { LibraryView } from '@/features/library/library-view';
+import { ProjectsHome } from '@/features/projects/projects-home';
+import { BriefStep } from '@/features/wizard/brief-step';
+import { ScenesStep } from '@/features/wizard/scenes-step';
+import { ScriptStep } from '@/features/wizard/script-step';
+import { useStudio } from '@/store/studio-context';
 
-type Stage = 'script' | 'scenes' | 'editor';
+type Screen =
+  | { kind: 'projects' }
+  | { kind: 'library' }
+  | { kind: 'wizard'; step: 1 | 2 | 3; title: string }
+  | { kind: 'editor'; title: string };
 
 export function App() {
-  const [dark, setDark] = useState(true);
-  const [stage, setStage] = useState<Stage>('editor');
-  const [zoom, setZoom] = useState(112);
-  const [projectTitle, setProjectTitle] = useState('Review serum vitamina C');
+  const { api, state, openProject } = useStudio();
+  const [screen, setScreen] = useState<Screen>({ kind: 'projects' });
+  const [serverOnline, setServerOnline] = useState<boolean | null>(null);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark);
-  }, [dark]);
+    let mounted = true;
+    const ping = async () => {
+      try {
+        const res = await api.health();
+        if (mounted) setServerOnline(Boolean(res.ok));
+      } catch {
+        if (mounted) setServerOnline(false);
+      }
+    };
+    void ping();
+    const id = window.setInterval(() => void ping(), 15000);
+    return () => {
+      mounted = false;
+      window.clearInterval(id);
+    };
+  }, [api]);
+
+  const handleRootTab = (tab: RootTab) => {
+    if (tab === 'projects') setScreen({ kind: 'projects' });
+    else if (tab === 'library') setScreen({ kind: 'library' });
+    else if (tab === 'new') setScreen({ kind: 'wizard', step: 1, title: 'Higgsfield · Showcase' });
+    else if (tab === 'editor')
+      setScreen({ kind: 'editor', title: state.summary?.title ?? 'Higgsfield · Showcase' });
+  };
+
+  if (screen.kind === 'wizard') {
+    if (screen.step === 1) {
+      return (
+        <BriefStep
+          onClose={() => setScreen({ kind: 'projects' })}
+          onGenerateScript={(draft) =>
+            setScreen({
+              kind: 'wizard',
+              step: 2,
+              title: draft.kind === 'app' ? 'Higgsfield · Showcase' : 'Glow C · Review',
+            })
+          }
+        />
+      );
+    }
+    if (screen.step === 2) {
+      return (
+        <ScriptStep
+          projectTitle={screen.title}
+          onBack={() => setScreen({ kind: 'wizard', step: 1, title: screen.title })}
+          onNextScenes={() => setScreen({ kind: 'wizard', step: 3, title: screen.title })}
+        />
+      );
+    }
+    return (
+      <ScenesStep
+        onBack={() => setScreen({ kind: 'wizard', step: 2, title: screen.title })}
+        onBuildDraft={() => setScreen({ kind: 'editor', title: screen.title })}
+      />
+    );
+  }
+
+  if (screen.kind === 'editor') {
+    return (
+      <EditorView
+        projectTitle={screen.title}
+        onClose={() => setScreen({ kind: 'projects' })}
+        onOpenLibrary={() => setScreen({ kind: 'library' })}
+      />
+    );
+  }
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col gap-5 px-4 py-6 sm:px-6">
-      <header className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">
-            <Sparkles className="size-4" />
-          </div>
-          <div>
-            <h1 className="text-base font-semibold leading-tight">Kora Studio</h1>
-            <p className="text-xs text-muted-foreground">Fase 0 · Base UI + shadcn/ui + UI SDK</p>
-          </div>
-        </div>
-        <Button
-          variant="outline"
-          size="icon"
-          aria-label={dark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
-          onClick={() => setDark((prev) => !prev)}
-        >
-          {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-        </Button>
-      </header>
+    <div className="min-h-dvh bg-background text-foreground">
+      {screen.kind === 'projects' ? (
+        <ProjectsHome
+          serverOnline={serverOnline}
+          onNewProject={() =>
+            setScreen({ kind: 'wizard', step: 1, title: 'Higgsfield · Showcase' })
+          }
+          onOpenProject={(id) => {
+            void openProject(id);
+            setScreen({ kind: 'editor', title: state.summary?.title ?? 'Proyecto' });
+          }}
+          onOpenDemoEditor={() =>
+            setScreen({ kind: 'wizard', step: 1, title: 'Higgsfield · Showcase' })
+          }
+        />
+      ) : (
+        <LibraryView />
+      )}
 
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between gap-2">
-            <CardTitle>Design System & Stack listo</CardTitle>
-            <Badge>Fase 0 OK</Badge>
-          </div>
-          <CardDescription>
-            Cimientos de interfaz verificados con Base UI, shadcn/ui y comportamientos de UI SDK.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-5">
-          <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              UI SDK · SegmentedControl
-            </span>
-            <SegmentedControl
-              value={stage}
-              onValueChange={(next) => {
-                if (next) setStage(next);
-              }}
-              className="w-full"
-            >
-              <SegmentedControlItem value="script">Guion</SegmentedControlItem>
-              <SegmentedControlItem value="scenes">Escenas</SegmentedControlItem>
-              <SegmentedControlItem value="editor">Editor</SegmentedControlItem>
-            </SegmentedControl>
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <label htmlFor="project-title" className="text-xs font-medium text-muted-foreground">
-              Base UI · Input + Slider (Punch-in zoom: {zoom}%)
-            </label>
-            <Input
-              id="project-title"
-              value={projectTitle}
-              onChange={(e) => setProjectTitle(e.target.value)}
-              placeholder="Nombre del proyecto..."
-            />
-            <Slider
-              value={zoom}
-              onValueChange={(val) => setZoom(Array.isArray(val) ? val[0] : val)}
-              min={100}
-              max={150}
-              step={1}
-              aria-label="Punch-in zoom"
-            />
-          </div>
-
-          <Tabs defaultValue="base">
-            <TabsList className="w-full">
-              <TabsTrigger value="base">Base UI</TabsTrigger>
-              <TabsTrigger value="sdk">UI SDK</TabsTrigger>
-            </TabsList>
-            <TabsContent
-              value="base"
-              className="rounded-lg border border-border bg-background/60 p-3 text-xs text-muted-foreground"
-            >
-              Primitivas accesibles para botones, inputs, tabs, sliders, dialogs y bottom sheets.
-            </TabsContent>
-            <TabsContent
-              value="sdk"
-              className="rounded-lg border border-border bg-background/60 p-3 text-xs text-muted-foreground"
-            >
-              Comportamientos headless listos para timeline, resize, gestos, atajos y segmented
-              controls.
-            </TabsContent>
-          </Tabs>
-
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <span className="text-xs text-muted-foreground">
-              Vista activa: <strong className="text-foreground">{stage}</strong>
-            </span>
-            <Sheet>
-              <SheetTrigger
-                render={
-                  <Button size="sm" variant="secondary">
-                    <SlidersHorizontal className="size-3.5" />
-                    Probar Bottom Sheet
-                  </Button>
-                }
-              />
-              <SheetContent side="bottom">
-                <SheetTitle>Inspector móvil (Base UI Sheet)</SheetTitle>
-                <SheetDescription>
-                  Este cajón deslizable se usará en el editor para propiedades de clip, chat
-                  agéntico y acciones rápidas en celular.
-                </SheetDescription>
-                <div className="rounded-xl border border-border bg-background/60 p-3 text-sm">
-                  Proyecto: <strong>{projectTitle || 'Sin título'}</strong> · Zoom{' '}
-                  <strong>{zoom}%</strong>
-                </div>
-              </SheetContent>
-            </Sheet>
-          </div>
-        </CardContent>
-      </Card>
-    </main>
+      <BottomTabBar
+        active={screen.kind === 'library' ? 'library' : 'projects'}
+        onSelect={handleRootTab}
+      />
+    </div>
   );
 }

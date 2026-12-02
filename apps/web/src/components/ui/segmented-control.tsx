@@ -17,14 +17,14 @@ export function SegmentedControl<T extends string = string>({
     <SdkSegmentedControl
       data-slot="segmented-control"
       className={cn(
-        'relative inline-flex items-center rounded-lg bg-muted p-1 text-muted-foreground',
+        'relative inline-flex items-center rounded-2xl bg-[#16161b] p-1 text-muted-foreground border border-white/[0.06]',
         className,
       )}
       {...props}
     >
       <SegmentedControlIndicator
         aria-hidden
-        className="pointer-events-none absolute rounded-md bg-background shadow-xs transition-[transform,width,height] duration-150"
+        className="pointer-events-none absolute rounded-xl bg-white shadow-xs transition-[transform,width,height] duration-200 ease-[var(--ease-out)]"
         style={{
           left: 0,
           top: 0,
@@ -47,7 +47,7 @@ export function SegmentedControlItem({
     <SdkSegmentedControlItem
       data-slot="segmented-control-item"
       className={cn(
-        'relative z-10 inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer select-none data-[checked]:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
+        'relative z-10 inline-flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[13px] font-semibold transition-colors duration-150 ease-[var(--ease-out)] cursor-pointer select-none data-[checked]:text-[#0b0b0e] focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
         className,
       )}
       {...props}

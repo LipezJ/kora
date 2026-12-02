@@ -125,6 +125,15 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
     };
   }, []);
 
+  useEffect(() => {
+    if (!contextBrand) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextBrand(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [contextBrand]);
+
   const clearHold = () => {
     if (holdTimerRef.current !== null) {
       window.clearTimeout(holdTimerRef.current);
@@ -278,46 +287,109 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
         </section>
       ) : null}
 
-      {/* Populated Brand Cards (Page 18 exact — NO 3-dot button, long-press to open iOS context menu) */}
+      {/* Populated Brand Cards (Page 18 exact — NO 3-dot button, long-press elevates THIS card in place) */}
       {hasAny ? (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {filtered.map((brand) => (
-            <article
-              key={brand.id}
-              role="button"
-              tabIndex={0}
-              onPointerDown={(e) => startHold(brand, e)}
-              onPointerMove={moveHold}
-              onPointerUp={clearHold}
-              onPointerCancel={clearHold}
-              onPointerLeave={clearHold}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                clearHold();
-                setContextBrand(brand);
-              }}
-              onClick={() => {
-                if (longPressFiredRef.current) {
-                  longPressFiredRef.current = false;
-                  return;
-                }
-                onOpenBrand(brand);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onOpenBrand(brand);
-                }
-              }}
-              className="flex flex-col gap-3.5 rounded-[22px] border border-border bg-card p-4 text-left select-none transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.985] cursor-pointer"
-            >
-              <BrandCardContent
-                brand={brand}
-                getBrandAssetUrl={(f) => api.getBrandAssetUrl(f)}
-              />
-            </article>
-          ))}
+          {filtered.map((brand) => {
+            const isSelected = contextBrand?.id === brand.id;
+            return (
+              <div key={brand.id} className={isSelected ? 'relative z-50' : 'relative'}>
+                <article
+                  role="button"
+                  tabIndex={0}
+                  onPointerDown={(e) => startHold(brand, e)}
+                  onPointerMove={moveHold}
+                  onPointerUp={clearHold}
+                  onPointerCancel={clearHold}
+                  onPointerLeave={clearHold}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    clearHold();
+                    setContextBrand(brand);
+                  }}
+                  onClick={() => {
+                    if (longPressFiredRef.current) {
+                      longPressFiredRef.current = false;
+                      return;
+                    }
+                    if (contextBrand) {
+                      setContextBrand(null);
+                      return;
+                    }
+                    onOpenBrand(brand);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpenBrand(brand);
+                    }
+                  }}
+                  className={
+                    isSelected
+                      ? 'flex flex-col gap-3.5 rounded-[22px] border border-border bg-card p-4 text-left select-none shadow-2xl transition-transform duration-200 ease-[var(--ease-out)] scale-[1.01] cursor-pointer'
+                      : 'flex flex-col gap-3.5 rounded-[22px] border border-border bg-card p-4 text-left select-none transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.985] cursor-pointer'
+                  }
+                >
+                  <BrandCardContent
+                    brand={brand}
+                    getBrandAssetUrl={(f) => api.getBrandAssetUrl(f)}
+                  />
+                </article>
+
+                {/* Anchored Floating Context Menu directly below THIS card (Page 33 exact) */}
+                {isSelected ? (
+                  <div
+                    role="menu"
+                    className="absolute left-0 top-[calc(100%+10px)] z-50 flex w-[224px] origin-top-left flex-col divide-y divide-border overflow-hidden rounded-2xl border border-border bg-popover/96 shadow-2xl backdrop-blur-xl transition-[transform,opacity] duration-200 ease-[var(--ease-out)] [@starting-style]:scale-95 [@starting-style]:opacity-0"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextBrand(null);
+                        onEditBrand(brand);
+                      }}
+                      className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-foreground transition-colors hover:bg-secondary/60 active:bg-secondary cursor-pointer"
+                    >
+                      <span>Editar</span>
+                      <Pencil className="size-4.5 text-foreground/85" />
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handleDuplicate(brand)}
+                      className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-foreground transition-colors hover:bg-secondary/60 active:bg-secondary cursor-pointer"
+                    >
+                      <span>Duplicar</span>
+                      <Copy className="size-4.5 text-foreground/85" />
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextBrand(null);
+                        setConfirmDelete(brand);
+                      }}
+                      className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-destructive transition-colors hover:bg-destructive/10 active:bg-destructive/15 cursor-pointer"
+                    >
+                      <span>Eliminar</span>
+                      <Trash2 className="size-4.5" />
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
+      ) : null}
+
+      {/* Full-screen blur backdrop behind the elevated card */}
+      {contextBrand ? (
+        <div
+          aria-hidden="true"
+          onClick={() => setContextBrand(null)}
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-md transition-opacity duration-200 ease-[var(--ease-out)] [@starting-style]:opacity-0"
+        />
       ) : null}
 
       {/* Floating Rounded-Square FAB (Page 18) */}
@@ -333,63 +405,6 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
           </button>
         </div>
       ) : null}
-
-      {/* iOS-native Long-Press Context Overlay (Page 33 exact — elevated card + floating menu on blur) */}
-      <Dialog open={Boolean(contextBrand)} onOpenChange={(o) => !o && setContextBrand(null)}>
-        <DialogContent
-          showClose={false}
-          className="w-[calc(100%-2rem)] max-w-md border-0 bg-transparent p-0 shadow-none"
-        >
-          <DialogTitle className="sr-only">{contextBrand?.name}</DialogTitle>
-          {contextBrand ? (
-            <div className="flex flex-col items-start gap-3">
-              {/* Elevated Brand Card Preview */}
-              <div className="flex w-full flex-col gap-3.5 rounded-[22px] border border-border bg-card p-4 shadow-2xl">
-                <BrandCardContent
-                  brand={contextBrand}
-                  getBrandAssetUrl={(f) => api.getBrandAssetUrl(f)}
-                />
-              </div>
-
-              {/* Compact Floating Action Menu (origin-top-left, Page 33 exact) */}
-              <div className="flex w-[224px] origin-top-left flex-col divide-y divide-border overflow-hidden rounded-2xl border border-border bg-popover/96 shadow-2xl backdrop-blur-xl">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = contextBrand;
-                    setContextBrand(null);
-                    onEditBrand(target);
-                  }}
-                  className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-foreground transition-colors hover:bg-secondary/60 active:bg-secondary cursor-pointer"
-                >
-                  <span>Editar</span>
-                  <Pencil className="size-4.5 text-foreground/85" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDuplicate(contextBrand)}
-                  className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-foreground transition-colors hover:bg-secondary/60 active:bg-secondary cursor-pointer"
-                >
-                  <span>Duplicar</span>
-                  <Copy className="size-4.5 text-foreground/85" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = contextBrand;
-                    setContextBrand(null);
-                    setConfirmDelete(target);
-                  }}
-                  className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-destructive transition-colors hover:bg-destructive/10 active:bg-destructive/15 cursor-pointer"
-                >
-                  <span>Eliminar</span>
-                  <Trash2 className="size-4.5" />
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </DialogContent>
-      </Dialog>
 
       {/* Delete Confirmation Dialog (Page 34 exact) */}
       <Dialog open={Boolean(confirmDelete)} onOpenChange={(o) => !o && setConfirmDelete(null)}>

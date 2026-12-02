@@ -242,7 +242,7 @@ export function BriefStep({ onClose, onScriptReady }: BriefStepProps) {
           <h2 className="text-[26px] font-bold leading-tight tracking-tight">
             ¿Qué vamos a grabar?
           </h2>
-          <p className="mt-1.5 text-[14px] leading-snug text-muted-foreground">
+          <p className="mt-1.5 min-h-[2.45rem] text-[14px] leading-[1.35] text-muted-foreground">
             {kind === 'app'
               ? 'Pega el brief y suma los clips que ya te entregaron.'
               : 'Pega el brief de la marca. Armamos el guión con indicaciones por escena.'}

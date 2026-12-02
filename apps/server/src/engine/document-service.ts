@@ -918,28 +918,37 @@ export class DocumentService {
             }
 
             if (destTrack.role === 'primaryNarrative') {
-              // Reorder cleanly inside primaryNarrative and snap all clips back-to-back (zero overlap)
+              // Reorder cleanly inside primaryNarrative: when landing on an exact cut point,
+              // place movedClip BEFORE the clip that starts at that cut so it matches the drop preview 1:1.
               movedClip.startFrame = targetStartFrame;
               destTrack.clips.push(movedClip);
-              destTrack.clips.sort((a, b) => a.startFrame - b.startFrame);
+              destTrack.clips.sort((a, b) => {
+                if (a.startFrame !== b.startFrame) return a.startFrame - b.startFrame;
+                if (a.id === movedClip.id) return -1;
+                if (b.id === movedClip.id) return 1;
+                return 0;
+              });
               let cursor = 0;
               for (const c of destTrack.clips) {
                 c.startFrame = cursor;
                 cursor += c.durationFrames;
               }
             } else {
-              // Non-overlapping placement on the destination track
+              // Non-overlapping placement matching client preview (nearest free edge + 1-frame rounding tolerance)
               const others = [...destTrack.clips].sort((a, b) => a.startFrame - b.startFrame);
               let candidate = targetStartFrame;
               const dur = movedClip.durationFrames;
               for (const other of others) {
                 const otherEnd = other.startFrame + other.durationFrames;
-                if (candidate < otherEnd && candidate + dur > other.startFrame) {
-                  // Push right after the colliding clip
-                  candidate = otherEnd;
+                if (candidate < otherEnd - 1 && candidate + dur > other.startFrame + 1) {
+                  const snapBefore = other.startFrame - dur;
+                  const snapAfter = otherEnd;
+                  const distBefore = snapBefore >= 0 ? Math.abs(targetStartFrame - snapBefore) : Infinity;
+                  const distAfter = Math.abs(targetStartFrame - snapAfter);
+                  candidate = distBefore < distAfter ? snapBefore : snapAfter;
                 }
               }
-              movedClip.startFrame = candidate;
+              movedClip.startFrame = Math.max(0, candidate);
               destTrack.clips.push(movedClip);
               destTrack.clips.sort((a, b) => a.startFrame - b.startFrame);
             }

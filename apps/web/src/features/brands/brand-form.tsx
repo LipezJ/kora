@@ -285,7 +285,7 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
     <div className="flex min-h-dvh flex-col bg-background">
       {/* Header (Pages 28 & 29) */}
       <header className="sticky top-0 z-30 w-full bg-background/94 pt-[env(safe-area-inset-top,0px)] backdrop-blur-md">
-        <div className="mx-auto flex h-13 w-full max-w-[540px] items-center justify-between px-4 sm:px-6">
+        <div className="mx-auto flex h-13 w-full max-w-3xl items-center justify-between px-4 sm:px-6">
           <button
             type="button"
             onClick={onClose}
@@ -317,7 +317,7 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
         onChange={(e) => void handleAssetFiles(e.target.files)}
       />
 
-      <main className="mx-auto flex w-full max-w-[540px] flex-1 flex-col gap-5 px-4 pb-10 pt-3 sm:px-6">
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pb-10 pt-3 sm:px-6">
         {/* Logo / Pastel Initial Picker */}
         <section className="flex flex-col items-center gap-3">
           <button

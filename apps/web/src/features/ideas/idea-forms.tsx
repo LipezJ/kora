@@ -111,7 +111,8 @@ export function IdeaBriefForm({ initialIdea, onClose, onSaved }: IdeaBriefFormPr
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background">
+    <div className="fixed inset-0 z-[45] overflow-y-auto overscroll-contain bg-background">
+      <div className="flex min-h-full flex-col">
       <header className="sticky top-0 z-30 border-b border-border bg-background/94 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
         <div className="mx-auto flex h-13 w-full max-w-3xl items-center justify-between px-4 sm:px-6">
           <button
@@ -129,7 +130,7 @@ export function IdeaBriefForm({ initialIdea, onClose, onSaved }: IdeaBriefFormPr
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pb-10 pt-4 sm:px-6">
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pb-[max(2rem,env(safe-area-inset-bottom,0px))] pt-4 sm:px-6">
         <h2 className="text-[26px] font-bold leading-tight tracking-tight">
           ¿Qué vamos a grabar?
         </h2>
@@ -348,6 +349,7 @@ export function IdeaBriefForm({ initialIdea, onClose, onSaved }: IdeaBriefFormPr
           setReferenceIds((prev) => (prev.includes(set.id) ? prev : [...prev, set.id]));
         }}
       />
+      </div>
     </div>
   );
 }
@@ -481,7 +483,8 @@ export function IdeaScriptForm({
   const drawerNoteStyle = getSceneNoteStyle(editIdx ?? 0, true);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background">
+    <div className="fixed inset-0 z-[45] overflow-y-auto overscroll-contain bg-background">
+      <div className="flex min-h-full flex-col">
       <header className="sticky top-0 z-30 border-b border-border bg-background/94 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
         <div className="mx-auto flex h-13 w-full max-w-3xl items-center justify-between px-4 sm:px-6">
           <button
@@ -659,6 +662,7 @@ export function IdeaScriptForm({
           </div>
         </SheetContent>
       </Sheet>
+      </div>
     </div>
   );
 }
@@ -767,7 +771,8 @@ export function IdeaReferenceSetForm({
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background">
+    <div className="fixed inset-0 z-[45] overflow-y-auto overscroll-contain bg-background">
+      <div className="flex min-h-full flex-col">
       <header className="sticky top-0 z-30 border-b border-border bg-background/94 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
         <div className="mx-auto flex h-13 w-full max-w-3xl items-center justify-between px-4 sm:px-6">
           <button
@@ -797,7 +802,7 @@ export function IdeaReferenceSetForm({
         }}
       />
 
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pb-10 pt-4 sm:px-6">
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pb-[max(2rem,env(safe-area-inset-bottom,0px))] pt-4 sm:px-6">
         <div className="rounded-2xl border border-border bg-card px-4 py-3.5">
           <label className="block text-[11px] font-medium text-muted-foreground">Nombre</label>
           <input
@@ -897,6 +902,7 @@ export function IdeaReferenceSetForm({
           </div>
         </SheetContent>
       </Sheet>
+      </div>
     </div>
   );
 }

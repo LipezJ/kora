@@ -20,7 +20,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { WizardStage } from '@/components/layout/wizard-header';
 import { DrawerActionHeader } from '@/components/ui/drawer';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
@@ -33,6 +33,7 @@ import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 import { evaluatePlaybackFrame, parseStudioDocument } from './document-parser';
 import { PreviewPlayer } from './preview-player';
+import type { WebCodecsPreviewEngine } from './webcodecs-engine';
 
 type ActiveSheet = null | 'copilot' | 'layout' | 'hook';
 
@@ -86,17 +87,37 @@ export function EditorView({
   const [copilotInput, setCopilotInput] = useState('');
 
   const scrubRef = useRef<{ startX: number; startSec: number } | null>(null);
+  const engineRef = useRef<WebCodecsPreviewEngine | null>(null);
+  const timecodeRef = useRef<HTMLSpanElement | null>(null);
+  const trackHooksRef = useRef<HTMLDivElement | null>(null);
+  const trackCaptionsRef = useRef<HTMLDivElement | null>(null);
+  const trackAudioRef = useRef<HTMLDivElement | null>(null);
+  const trackNarrativeRef = useRef<HTMLDivElement | null>(null);
 
   const timeline = useMemo(() => parseStudioDocument(state.document), [state.document]);
   const clock = usePlaybackClock({ totalDurationSec: timeline.totalDurationSec });
-  const frame = useMemo(
-    () => evaluatePlaybackFrame(timeline, clock.currentSec),
-    [timeline, clock.currentSec],
-  );
 
   const title = state.summary?.title ?? projectTitle;
   const hasClips = timeline.narrativeClips.length > 0;
-  const trackShiftPx = -clock.currentSec * PX_PER_SEC;
+
+  // Imperatively drive timecode text and GPU-composited timeline tracks at 60/120Hz (0 React re-renders)
+  useEffect(() => {
+    return clock.subscribe((sec) => {
+      if (timecodeRef.current) {
+        timecodeRef.current.textContent = formatTimecode(sec);
+      }
+      const shift = `translate3d(${(-sec * PX_PER_SEC).toFixed(2)}px, 0, 0)`;
+      if (trackHooksRef.current) trackHooksRef.current.style.transform = shift;
+      if (trackCaptionsRef.current) trackCaptionsRef.current.style.transform = shift;
+      if (trackAudioRef.current) trackAudioRef.current.style.transform = shift;
+      if (trackNarrativeRef.current) trackNarrativeRef.current.style.transform = shift;
+    });
+  }, [clock]);
+
+  const handleTogglePlay = () => {
+    engineRef.current?.unlockAudio();
+    clock.togglePlay();
+  };
 
   const handleSaveHook = async () => {
     const clean = hookText.trim();
@@ -120,7 +141,7 @@ export function EditorView({
   };
 
   const handleSaveLayout = async () => {
-    const activeClip = frame.narrative?.clip;
+    const activeClip = evaluatePlaybackFrame(timeline, clock.getCurrentSec()).narrative?.clip;
     if (!activeClip) {
       setSheet(null);
       return;
@@ -147,7 +168,7 @@ export function EditorView({
     if (timeline.totalDurationSec <= 0) return;
     clock.pause();
     e.currentTarget.setPointerCapture(e.pointerId);
-    scrubRef.current = { startX: e.clientX, startSec: clock.currentSec };
+    scrubRef.current = { startX: e.clientX, startSec: clock.getCurrentSec() };
   };
 
   const handleTimelinePointerMove = (e: React.PointerEvent<HTMLElement>) => {
@@ -224,18 +245,18 @@ export function EditorView({
         </div>
       </header>
 
-      {/* Real 9:16 Preview Player synced to StudioDocument */}
+      {/* WebCodecs + Canvas 9:16 Preview Player synced imperatively to StudioDocument */}
       <PreviewPlayer
-        frame={frame}
-        playing={clock.playing}
-        muted={clock.muted}
+        timeline={timeline}
+        clock={clock}
         hasClips={hasClips}
+        engineRef={engineRef}
         draftHook={
           sheet === 'hook' && hookText.trim()
             ? { text: hookText, styleId: hookStyle, layer: hookLayer }
             : null
         }
-        onTogglePlay={clock.togglePlay}
+        onTogglePlay={handleTogglePlay}
       />
 
       {/* Transport Row */}
@@ -245,7 +266,7 @@ export function EditorView({
             type="button"
             aria-label={clock.playing ? 'Pausar' : 'Reproducir'}
             disabled={!hasClips}
-            onClick={clock.togglePlay}
+            onClick={handleTogglePlay}
             className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground disabled:opacity-35 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.92] cursor-pointer"
           >
             {clock.playing ? (
@@ -266,15 +287,15 @@ export function EditorView({
 
         <div className="flex items-center gap-4 text-xs tabular-nums">
           <div className="flex flex-col items-center leading-tight">
-            <span className="font-semibold text-foreground">
-              {formatTimecode(clock.currentSec)}
+            <span ref={timecodeRef} className="font-semibold text-foreground">
+              {formatTimecode(0)}
             </span>
             <span className="text-[10px] text-muted-foreground">
               {formatTimecode(timeline.totalDurationSec)}
             </span>
           </div>
           <span className="h-4 w-px bg-border" />
-          <span className="text-muted-foreground">{timeline.fps}fps</span>
+          <span className="text-muted-foreground">60fps</span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -321,8 +342,8 @@ export function EditorView({
             </div>
             <div className="relative h-7 flex-1 overflow-hidden">
               <div
-                className="absolute left-1/2 top-0 h-full"
-                style={{ transform: `translateX(${trackShiftPx}px)` }}
+                ref={trackHooksRef}
+                className="absolute left-1/2 top-0 h-full will-change-transform"
               >
                 {timeline.graphicClips.map((clip) => (
                   <div
@@ -347,8 +368,8 @@ export function EditorView({
             </div>
             <div className="relative h-7 flex-1 overflow-hidden">
               <div
-                className="absolute left-1/2 top-0 h-full"
-                style={{ transform: `translateX(${trackShiftPx}px)` }}
+                ref={trackCaptionsRef}
+                className="absolute left-1/2 top-0 h-full will-change-transform"
               >
                 {timeline.captionClips.map((clip) => (
                   <div
@@ -373,8 +394,8 @@ export function EditorView({
             </div>
             <div className="relative h-7 flex-1 overflow-hidden">
               <div
-                className="absolute left-1/2 top-0 h-full"
-                style={{ transform: `translateX(${trackShiftPx}px)` }}
+                ref={trackAudioRef}
+                className="absolute left-1/2 top-0 h-full will-change-transform"
               >
                 {timeline.audioClips.map((clip) => (
                   <div
@@ -400,8 +421,8 @@ export function EditorView({
             </div>
             <div className="relative h-10 flex-1 overflow-hidden">
               <div
-                className="absolute left-1/2 top-0 flex h-full items-center"
-                style={{ transform: `translateX(${trackShiftPx}px)` }}
+                ref={trackNarrativeRef}
+                className="absolute left-1/2 top-0 flex h-full items-center will-change-transform"
               >
                 {timeline.narrativeClips.map((clip, idx) => {
                   const asset = timeline.assets[clip.assetId];

@@ -4,19 +4,20 @@ import {
   FileText,
   Image as ImageIcon,
   LinkSimple as Link2,
-  PencilSimple as Pencil,
   Plus,
-  Sparkle as Sparkles,
   Tag,
   UploadSimple as Upload,
   X,
 } from '@phosphor-icons/react';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Drawer, DrawerActionHeader, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
+import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
+import { DurationPickerField, formatDurationChip } from '@/components/ui/duration-picker';
 import { toast } from '@/components/ui/toaster';
 import { PickReferenceSetDrawer } from '@/features/ideas/idea-pickers';
 import { cn } from '@/lib/utils';
+
+export { formatDurationChip };
 
 const PRESET_DURATIONS = [15, 30, 60, 90] as const;
 const FORMAT_STYLES = ['Review', 'Demo', 'Talking head', 'Tutorial', 'Showcase', 'Hook pop'];
@@ -25,12 +26,6 @@ function mediaBasename(path?: string): string | null {
   if (!path) return null;
   const parts = path.split('/');
   return parts[parts.length - 1] || null;
-}
-
-export function formatDurationChip(sec: number): string {
-  if (sec < 60) return `${sec} s`;
-  if (sec % 60 === 0) return `${sec / 60} min`;
-  return `${Math.floor(sec / 60)}m ${sec % 60}s`;
 }
 
 export interface BriefFormFieldsProps {
@@ -84,8 +79,6 @@ export function BriefFormFields({
   onToggleTag,
 }: BriefFormFieldsProps) {
   const [brandDrawerOpen, setBrandDrawerOpen] = useState(false);
-  const [durationDrawerOpen, setDurationDrawerOpen] = useState(false);
-  const [draftDurationSec, setDraftDurationSec] = useState(durationSec);
   const [attachDrawerOpen, setAttachDrawerOpen] = useState(false);
   const [pickRefSetOpen, setPickRefSetOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
@@ -95,7 +88,6 @@ export function BriefFormFields({
   const selectedBrand = brands.find((b) => b.id === selectedBrandId);
   const selectedLogoName = mediaBasename(selectedBrand?.logoPath);
   const selectedLogoUrl = selectedLogoName ? getBrandAssetUrl(selectedLogoName) : null;
-  const isCustomDuration = !PRESET_DURATIONS.includes(durationSec as 15 | 30 | 60 | 90);
 
   const handlePaste = async () => {
     try {
@@ -336,55 +328,19 @@ export function BriefFormFields({
         </div>
       </section>
 
-      {/* Duración objetivo + Ruler Drawer */}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-muted-foreground">Duración objetivo</span>
-          <span className="text-xs text-muted-foreground">Una sola</span>
-        </div>
-        <div className="grid grid-cols-5 gap-1 rounded-2xl border border-border bg-card p-1">
-          {PRESET_DURATIONS.map((sec) => {
-            const active = durationSec === sec;
-            return (
-              <button
-                key={sec}
-                type="button"
-                onClick={() => onChangeDurationSec(sec)}
-                className={cn(
-                  'h-10 rounded-xl text-[13px] font-semibold transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
-                  active
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-foreground/80 hover:text-foreground',
-                )}
-              >
-                {sec} s
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => {
-              setDraftDurationSec(durationSec);
-              setDurationDrawerOpen(true);
-            }}
-            className={cn(
-              'inline-flex h-10 items-center justify-center gap-1 rounded-xl text-[13px] font-semibold transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer',
-              isCustomDuration
-                ? 'bg-primary text-primary-foreground'
-                : 'text-foreground/80 hover:text-foreground',
-            )}
-          >
-            {isCustomDuration ? (
-              <>
-                {formatDurationChip(durationSec)}
-                <Pencil className="size-3" />
-              </>
-            ) : (
-              'Otra...'
-            )}
-          </button>
-        </div>
-      </section>
+      {/* Duración objetivo + Ruler Drawer (shared DurationPickerField) */}
+      <DurationPickerField
+        label="Duración objetivo"
+        subtitle="Una sola"
+        value={durationSec}
+        onChange={onChangeDurationSec}
+        presets={PRESET_DURATIONS}
+        minSec={5}
+        maxSec={180}
+        stepSec={5}
+        scaleLabels={['5 s', '1 min', '2 min', '3 min']}
+        hint="Desliza para elegir el tiempo exacto. El guión se ajusta a esta duración, con margen de ±3 s."
+      />
 
       {/* Formato (Varios) */}
       <section className="flex flex-col gap-2">
@@ -487,96 +443,6 @@ export function BriefFormFields({
                 Crear nueva marca
               </button>
             ) : null}
-          </div>
-        </DrawerContent>
-      </Drawer>
-
-      {/* Drawer: Custom Duration Ruler (Page 04 exact) */}
-      <Drawer open={durationDrawerOpen} onOpenChange={setDurationDrawerOpen}>
-        <DrawerContent>
-          <DrawerActionHeader
-            title="Duración"
-            onCancel={() => setDurationDrawerOpen(false)}
-            onConfirm={() => {
-              onChangeDurationSec(draftDurationSec);
-              setDurationDrawerOpen(false);
-            }}
-          />
-
-          <div className="flex flex-col gap-2">
-            <div className="flex items-baseline justify-between">
-              <span className="text-xs font-medium text-muted-foreground">Duración objetivo</span>
-              <span className="text-base font-bold tabular-nums">
-                {formatDurationChip(draftDurationSec)}
-              </span>
-            </div>
-
-            <div className="relative flex h-14 items-center rounded-2xl border border-border bg-background px-3">
-              <div className="pointer-events-none flex w-full items-center justify-between">
-                {Array.from({ length: 25 }).map((_, idx) => (
-                  <span
-                    key={idx}
-                    className={cn(
-                      'w-[1.5px] rounded-full bg-muted-foreground/40',
-                      idx % 4 === 0 ? 'h-5' : 'h-3',
-                    )}
-                  />
-                ))}
-              </div>
-              <input
-                type="range"
-                min={5}
-                max={180}
-                step={5}
-                value={draftDurationSec}
-                onChange={(e) => setDraftDurationSec(Number(e.target.value))}
-                aria-label="Duración en segundos"
-                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-              />
-              <div
-                aria-hidden
-                className="pointer-events-none absolute bottom-0 left-0 top-0 rounded-2xl border-2 border-foreground/85 bg-foreground/[0.06]"
-                style={{
-                  width: `${Math.max(8, ((draftDurationSec - 5) / 175) * 100)}%`,
-                }}
-              />
-            </div>
-
-            <div className="flex justify-between text-[11px] text-muted-foreground">
-              <span>5 s</span>
-              <span>1 min</span>
-              <span>2 min</span>
-              <span>3 min</span>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-muted-foreground">Rápidas</span>
-            <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-border bg-background p-1">
-              {PRESET_DURATIONS.map((sec) => (
-                <button
-                  key={sec}
-                  type="button"
-                  onClick={() => setDraftDurationSec(sec)}
-                  className={cn(
-                    'h-9 rounded-xl text-xs font-semibold transition-colors cursor-pointer',
-                    draftDurationSec === sec
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-foreground/80',
-                  )}
-                >
-                  {sec} s
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--ai-border)] bg-ai-surface p-3.5 text-xs leading-relaxed text-foreground/90">
-            <Sparkles className="mt-0.5 size-3.5 shrink-0 text-ai" weight="fill" />
-            <span>
-              Desliza para elegir el tiempo exacto. El guión se ajusta a esta duración, con margen
-              de ±3 s.
-            </span>
           </div>
         </DrawerContent>
       </Drawer>

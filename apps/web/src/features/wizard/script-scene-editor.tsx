@@ -1,6 +1,6 @@
 import { PencilSimple, Plus, Sparkle as Sparkles, VideoCamera } from '@phosphor-icons/react';
 import { DrawerActionHeader } from '@/components/ui/drawer';
-import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
+import { DurationPickerField } from '@/components/ui/duration-picker';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 
 export const SCENE_NOTE_STYLES = [
@@ -139,9 +139,6 @@ export function SceneEditDrawer({
   onConfirm,
 }: SceneEditDrawerProps) {
   const drawerNoteStyle = getSceneNoteStyle(sceneIndex, requiresRecording);
-  const durationOptions = DURATION_PRESETS.includes(durationSec as 3 | 5 | 8 | 10)
-    ? [...DURATION_PRESETS]
-    : [...DURATION_PRESETS, durationSec].sort((a, b) => a - b);
 
   return (
     <Sheet open={open} onOpenChange={(o) => !o && onCancel()}>
@@ -225,23 +222,17 @@ export function SceneEditDrawer({
             />
           </label>
 
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground">Duración</span>
-            <SegmentedControl
-              value={String(durationSec)}
-              onValueChange={(val) => {
-                const n = Number(val);
-                if (!Number.isNaN(n)) onChangeDurationSec(n);
-              }}
-              aria-label="Duración de escena"
-            >
-              {durationOptions.map((sec) => (
-                <SegmentedControlItem key={sec} value={String(sec)}>
-                  {sec} s
-                </SegmentedControlItem>
-              ))}
-            </SegmentedControl>
-          </div>
+          <DurationPickerField
+            label="Duración"
+            value={durationSec}
+            onChange={onChangeDurationSec}
+            presets={DURATION_PRESETS}
+            minSec={1}
+            maxSec={60}
+            stepSec={1}
+            scaleLabels={['1 s', '15 s', '30 s', '1 min']}
+            hint="Desliza para elegir la duración exacta de esta escena."
+          />
         </div>
       </SheetContent>
     </Sheet>

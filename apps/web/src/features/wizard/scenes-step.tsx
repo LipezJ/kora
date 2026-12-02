@@ -231,7 +231,7 @@ export function ScenesStep({
                 ) : null}
               </div>
 
-              <div className="no-scrollbar flex items-stretch gap-2.5 overflow-x-auto pb-1">
+              <div className="no-scrollbar -mx-1.5 -my-1.5 flex items-stretch gap-2.5 overflow-x-auto p-1.5">
                 {activeScene.takes.length > 0 ? (
                   <Listbox
                     orientation="horizontal"

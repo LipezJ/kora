@@ -404,7 +404,7 @@ export function EditorView({
                 Librería
               </button>
             </div>
-            <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+            <div className="no-scrollbar -mx-1.5 -my-1.5 flex gap-2 overflow-x-auto p-1.5">
               {HOOK_STYLES.map((st) => {
                 const active = hookStyle === st.id;
                 return (

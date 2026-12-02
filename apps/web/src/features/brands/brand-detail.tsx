@@ -121,7 +121,7 @@ export function BrandDetailView({
         />
 
         <main className="flex w-full flex-1 flex-col gap-4 px-4 pb-10 pt-3 sm:px-6">
-          <div className="no-scrollbar flex gap-2 overflow-x-auto">
+          <div className="no-scrollbar -mx-1.5 -my-1 flex gap-2 overflow-x-auto px-1.5 py-1">
             {(
               [
                 { id: 'all', label: `Todos · ${brand.assets.length}` },
@@ -322,7 +322,7 @@ export function BrandDetailView({
                 Ver los {brand.assets.length}
               </button>
             </div>
-            <div className="no-scrollbar flex gap-2.5 overflow-x-auto pb-1">
+            <div className="no-scrollbar -mx-1.5 -my-1.5 flex gap-2.5 overflow-x-auto p-1.5">
               {brand.assets.slice(0, 8).map((item) => {
                 const thumb = mediaBasename(item.thumbnailPath);
                 const thumbUrl = thumb ? api.getBrandAssetUrl(thumb) : null;

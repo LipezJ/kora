@@ -281,7 +281,7 @@ export function ScriptStep({
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/95 backdrop-blur-lg pb-[max(0.85rem,env(safe-area-inset-bottom,0px))] pt-2.5">
         <div className="flex w-full flex-col gap-2.5 px-4 sm:px-6">
           {/* Quick-adjust chips */}
-          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto">
+          <div className="no-scrollbar -mx-1.5 -my-1 flex items-center gap-2 overflow-x-auto px-1.5 py-1">
             {QUICK_ADJUST_CHIPS.map((chip) => (
               <button
                 key={chip}
@@ -382,7 +382,7 @@ export function ScriptStep({
               />
 
               {drawerMode === 'edit' ? (
-                <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pt-0.5">
+                <div className="no-scrollbar -mx-1.5 -my-1 flex items-center gap-2 overflow-x-auto px-1.5 py-1">
                   <button
                     type="button"
                     onClick={() => void handleSceneQuickRewrite('reescribir')}

@@ -393,7 +393,7 @@ export function BriefStep({
         {/* Referencias compact horizontal rail (Pages 25 & 26) */}
         <section className="flex flex-col gap-2">
           <span className="text-xs font-medium text-muted-foreground">Referencias</span>
-          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
+          <div className="no-scrollbar -mx-1.5 -my-1 flex items-center gap-2 overflow-x-auto px-1.5 py-1">
             <button
               type="button"
               disabled={uploading}
@@ -488,7 +488,7 @@ export function BriefStep({
             <span className="text-xs font-medium text-muted-foreground">Formato</span>
             <span className="text-[11px] text-muted-foreground">Varios</span>
           </div>
-          <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+          <div className="no-scrollbar -mx-1.5 -my-1 flex gap-2 overflow-x-auto px-1.5 py-1">
             {FORMAT_STYLES.map((chip) => {
               const active = selectedTags.includes(chip);
               return (

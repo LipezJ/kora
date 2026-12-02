@@ -405,7 +405,7 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
         {/* Palette (Pages 28 & 29) */}
         <section className="flex flex-col gap-2.5">
           <span className="text-xs font-medium text-muted-foreground">Paleta</span>
-          <div className="no-scrollbar flex items-start gap-3 overflow-x-auto pb-1">
+          <div className="no-scrollbar -mx-1.5 -my-1.5 flex items-start gap-3 overflow-x-auto p-1.5">
             {colors.map((hex, idx) => (
               <button
                 key={`${hex}-${idx}`}
@@ -495,7 +495,7 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
             ) : null}
           </div>
 
-          <div className="no-scrollbar flex items-center gap-2.5 overflow-x-auto pb-1">
+          <div className="no-scrollbar -mx-1.5 -my-1.5 flex items-center gap-2.5 overflow-x-auto p-1.5">
             {assets.map((item) => {
               const thumb = mediaBasename(item.thumbnailPath);
               const thumbUrl = thumb ? api.getBrandAssetUrl(thumb) : null;

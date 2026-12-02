@@ -7,7 +7,14 @@ import {
   Trash as Trash2,
   X,
 } from '@phosphor-icons/react';
-import { useEffect, useRef, useState } from 'react';
+import {
+  createMenuController,
+  Menu,
+  MenuContent,
+  MenuContextTrigger,
+  MenuItem,
+} from '@ui-sdk/react/menu';
+import { useEffect, useMemo, useState } from 'react';
 import { KoraSettingsButton } from '@/components/layout/kora-settings-button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { BrandsEmptyIcon } from '@/components/ui/empty-state-icons';
@@ -107,67 +114,14 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
   const { api, state, refreshBrands, createBrand, deleteBrand } = useStudio();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [contextBrand, setContextBrand] = useState<BrandSummary | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<BrandSummary | null>(null);
 
-  // Long-press gesture refs (Emil Kowalski mobile-native + pointer tracking)
-  const holdTimerRef = useRef<number | null>(null);
-  const startPointRef = useRef<{ x: number; y: number } | null>(null);
-  const longPressFiredRef = useRef(false);
+  const menuController = useMemo(() => createMenuController<BrandSummary>(), []);
 
   useEffect(() => {
     void refreshBrands();
   }, [refreshBrands]);
-
-  useEffect(() => {
-    return () => {
-      if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!contextBrand) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setContextBrand(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [contextBrand]);
-
-  const clearHold = () => {
-    if (holdTimerRef.current !== null) {
-      window.clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-    startPointRef.current = null;
-  };
-
-  const startHold = (brand: BrandSummary, e: React.PointerEvent) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    longPressFiredRef.current = false;
-    startPointRef.current = { x: e.clientX, y: e.clientY };
-    clearHold();
-    holdTimerRef.current = window.setTimeout(() => {
-      longPressFiredRef.current = true;
-      if ('vibrate' in navigator) {
-        try {
-          navigator.vibrate(10);
-        } catch {
-          // ignore
-        }
-      }
-      setContextBrand(brand);
-    }, 420);
-  };
-
-  const moveHold = (e: React.PointerEvent) => {
-    if (!startPointRef.current) return;
-    const dx = e.clientX - startPointRef.current.x;
-    const dy = e.clientY - startPointRef.current.y;
-    if (Math.hypot(dx, dy) > 8) {
-      clearHold();
-    }
-  };
 
   const filtered = state.brands.filter((b) => {
     if (!query.trim()) return true;
@@ -178,7 +132,6 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
   const hasAny = state.brands.length > 0;
 
   const handleDuplicate = async (brand: BrandSummary) => {
-    setContextBrand(null);
     try {
       await createBrand({
         name: `${brand.name} (copia)`,
@@ -287,110 +240,104 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
         </section>
       ) : null}
 
-      {/* Populated Brand Cards (Page 18 exact — NO 3-dot button, long-press elevates THIS card in place) */}
+      {/* Populated Brand Cards (Page 18 & 33 — UI SDK MenuContextTrigger opens at pointer/touch on long-press or right-click) */}
       {hasAny ? (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {filtered.map((brand) => {
-            const isSelected = contextBrand?.id === brand.id;
-            return (
-              <div key={brand.id} className={isSelected ? 'relative z-50' : 'relative'}>
-                <article
-                  role="button"
-                  tabIndex={0}
-                  onPointerDown={(e) => startHold(brand, e)}
-                  onPointerMove={moveHold}
-                  onPointerUp={clearHold}
-                  onPointerCancel={clearHold}
-                  onPointerLeave={clearHold}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    clearHold();
-                    setContextBrand(brand);
-                  }}
-                  onClick={() => {
-                    if (longPressFiredRef.current) {
-                      longPressFiredRef.current = false;
-                      return;
-                    }
-                    if (contextBrand) {
-                      setContextBrand(null);
-                      return;
-                    }
-                    onOpenBrand(brand);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onOpenBrand(brand);
-                    }
-                  }}
-                  className={
-                    isSelected
-                      ? 'flex flex-col gap-3.5 rounded-[22px] border border-border bg-card p-4 text-left select-none shadow-2xl transition-transform duration-200 ease-[var(--ease-out)] scale-[1.01] cursor-pointer'
-                      : 'flex flex-col gap-3.5 rounded-[22px] border border-border bg-card p-4 text-left select-none transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.985] cursor-pointer'
-                  }
-                >
-                  <BrandCardContent
-                    brand={brand}
-                    getBrandAssetUrl={(f) => api.getBrandAssetUrl(f)}
-                  />
-                </article>
-
-                {/* Anchored Floating Context Menu directly below THIS card (Page 33 exact) */}
-                {isSelected ? (
-                  <div
-                    role="menu"
-                    className="absolute left-0 top-[calc(100%+10px)] z-50 flex w-[224px] origin-top-left flex-col divide-y divide-border overflow-hidden rounded-2xl border border-border bg-popover/96 shadow-2xl backdrop-blur-xl transition-[transform,opacity] duration-200 ease-[var(--ease-out)] [@starting-style]:scale-95 [@starting-style]:opacity-0"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setContextBrand(null);
-                        onEditBrand(brand);
-                      }}
-                      className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-foreground transition-colors hover:bg-secondary/60 active:bg-secondary cursor-pointer"
-                    >
-                      <span>Editar</span>
-                      <Pencil className="size-4.5 text-foreground/85" />
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => void handleDuplicate(brand)}
-                      className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-foreground transition-colors hover:bg-secondary/60 active:bg-secondary cursor-pointer"
-                    >
-                      <span>Duplicar</span>
-                      <Copy className="size-4.5 text-foreground/85" />
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setContextBrand(null);
-                        setConfirmDelete(brand);
-                      }}
-                      className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-destructive transition-colors hover:bg-destructive/10 active:bg-destructive/15 cursor-pointer"
-                    >
-                      <span>Eliminar</span>
-                      <Trash2 className="size-4.5" />
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
+          {filtered.map((brand) => (
+            <MenuContextTrigger
+              key={brand.id}
+              controller={menuController}
+              payload={brand}
+              role="button"
+              tabIndex={0}
+              onClick={() => {
+                if (menuOpen) return;
+                onOpenBrand(brand);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenBrand(brand);
+                }
+              }}
+              className="flex flex-col gap-3.5 rounded-[22px] border border-border bg-card p-4 text-left select-none transition-transform duration-200 ease-[var(--ease-out)] active:scale-[0.985] data-[holding]:scale-[0.985] data-[open]:relative data-[open]:z-50 data-[open]:scale-[1.01] data-[open]:shadow-2xl cursor-pointer"
+            >
+              <BrandCardContent
+                brand={brand}
+                getBrandAssetUrl={(f) => api.getBrandAssetUrl(f)}
+              />
+            </MenuContextTrigger>
+          ))}
         </div>
       ) : null}
 
       {/* Full-screen blur backdrop behind the elevated card */}
-      {contextBrand ? (
+      {menuOpen ? (
         <div
           aria-hidden="true"
-          onClick={() => setContextBrand(null)}
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-md transition-opacity duration-200 ease-[var(--ease-out)] [@starting-style]:opacity-0"
+          className="pointer-events-none fixed inset-0 z-40 bg-black/60 backdrop-blur-md transition-opacity duration-200 ease-[var(--ease-out)] [@starting-style]:opacity-0"
         />
       ) : null}
+
+      {/* Pointer-anchored Context Menu (UI SDK @ui-sdk/react/menu — Page 33 exact) */}
+      <Menu
+        controller={menuController}
+        onOpenChange={(open) => {
+          setMenuOpen(open);
+          if (open && 'vibrate' in navigator) {
+            try {
+              navigator.vibrate(10);
+            } catch {
+              // ignore
+            }
+          }
+        }}
+      >
+        <MenuContent<BrandSummary>
+          side="bottom"
+          align="start"
+          sideOffset={8}
+          collisionPadding={16}
+          className="z-[60] flex w-[224px] flex-col divide-y divide-border overflow-hidden rounded-2xl border border-border bg-popover/96 shadow-2xl backdrop-blur-xl outline-none transition-[transform,opacity] duration-200 ease-[var(--ease-out)] [@starting-style]:scale-95 [@starting-style]:opacity-0"
+        >
+          {(contentState) => {
+            const brand = contentState.payload;
+            if (!brand) return null;
+            return (
+              <>
+                <MenuItem
+                  value="edit"
+                  label="Editar"
+                  onSelect={() => onEditBrand(brand)}
+                  className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-foreground outline-none transition-colors data-[highlighted]:bg-secondary/70 active:bg-secondary cursor-pointer"
+                >
+                  <span>Editar</span>
+                  <Pencil className="size-4.5 text-foreground/85" />
+                </MenuItem>
+                <MenuItem
+                  value="duplicate"
+                  label="Duplicar"
+                  onSelect={() => void handleDuplicate(brand)}
+                  className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-foreground outline-none transition-colors data-[highlighted]:bg-secondary/70 active:bg-secondary cursor-pointer"
+                >
+                  <span>Duplicar</span>
+                  <Copy className="size-4.5 text-foreground/85" />
+                </MenuItem>
+                <MenuItem
+                  value="delete"
+                  label="Eliminar"
+                  destructive
+                  onSelect={() => setConfirmDelete(brand)}
+                  className="flex h-12 items-center justify-between px-4 text-[15px] font-medium text-destructive outline-none transition-colors data-[highlighted]:bg-destructive/12 active:bg-destructive/15 cursor-pointer"
+                >
+                  <span>Eliminar</span>
+                  <Trash2 className="size-4.5" />
+                </MenuItem>
+              </>
+            );
+          }}
+        </MenuContent>
+      </Menu>
 
       {/* Floating Rounded-Square FAB (Page 18) */}
       {hasAny ? (

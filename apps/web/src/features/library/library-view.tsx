@@ -187,8 +187,8 @@ export function LibraryView() {
       {/* Empty States (Pages 21, 22, 23 — fixed top anchor so switching tabs never jumps vertically) */}
       {!loading && items.length === 0 ? (
         searchOpen ? (
-          <section className="flex flex-1 flex-col items-center px-6 pt-16 text-center">
-            <div className="mb-4 flex h-24 items-center justify-center">
+          <section className="flex flex-1 flex-col items-center px-6 pt-[max(2.5rem,calc(22dvh-52px))] text-center">
+            <div className="mb-5 flex h-24 items-center justify-center">
               <SearchEmptyIcon />
             </div>
             {query.trim() ? (
@@ -243,8 +243,8 @@ export function LibraryView() {
             )}
           </section>
         ) : category === 'sound' ? (
-          <section className="flex flex-1 flex-col items-center px-6 pt-16 text-center">
-            <div className="mb-4 flex h-24 items-center justify-center">
+          <section className="flex flex-1 flex-col items-center px-6 pt-[max(2.5rem,calc(22dvh-144px))] text-center">
+            <div className="mb-5 flex h-24 items-center justify-center">
               <SavedSoundsEmptyIcon />
             </div>
             <h2 className="text-[19px] font-bold">Nada guardado aún</h2>
@@ -253,8 +253,8 @@ export function LibraryView() {
             </p>
           </section>
         ) : (
-          <section className="flex flex-1 flex-col items-center px-6 pt-16 text-center">
-            <div className="mb-4 flex h-24 items-center justify-center">
+          <section className="flex flex-1 flex-col items-center px-6 pt-[max(2.5rem,calc(22dvh-144px))] text-center">
+            <div className="mb-5 flex h-24 items-center justify-center">
               <HooksEmptyIcon />
             </div>
             <h2 className="text-[19px] font-bold">

@@ -138,8 +138,10 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
 
       {/* Empty State (Page 19 exact) */}
       {!state.projectsLoading && !hasAnyProjects ? (
-        <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <ProjectsEmptyIcon />
+        <section className="flex flex-1 flex-col items-center px-6 pt-[22dvh] text-center">
+          <div className="mb-5 flex h-24 items-center justify-center">
+            <ProjectsEmptyIcon />
+          </div>
 
           <h2 className="max-w-[260px] text-[19px] font-bold leading-snug tracking-tight">
             Tu primer video empieza con un brief

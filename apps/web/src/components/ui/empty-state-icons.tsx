@@ -10,7 +10,7 @@ export function ProjectsEmptyIcon() {
       viewBox="0 0 112 96"
       fill="none"
       aria-hidden="true"
-      className="mb-6 text-foreground"
+      className="text-foreground"
     >
       <rect
         x="16"
@@ -69,7 +69,6 @@ export function IdeasEmptyIcon() {
       viewBox="0 0 104 84"
       fill="none"
       aria-hidden="true"
-      className="mb-6"
     >
       {/* Back tilted warm-gray note */}
       <rect
@@ -184,7 +183,7 @@ export function BrandsEmptyIcon() {
       viewBox="0 0 96 68"
       fill="none"
       aria-hidden="true"
-      className="mb-6 text-foreground"
+      className="text-foreground"
     >
       <rect
         x="2"

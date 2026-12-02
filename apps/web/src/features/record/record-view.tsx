@@ -7,9 +7,11 @@ export function RecordView() {
         <h1 className="text-[28px] font-bold leading-none tracking-tight">Grabar</h1>
       </header>
 
-      <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-        <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full border border-border bg-card text-foreground">
-          <Record className="size-7" weight="bold" />
+      <section className="flex flex-1 flex-col items-center px-6 pt-[22dvh] text-center">
+        <div className="mb-5 flex h-24 items-center justify-center">
+          <div className="flex h-16 w-16 items-center justify-center rounded-full border border-border bg-card text-foreground">
+            <Record className="size-7" weight="bold" />
+          </div>
         </div>
         <h2 className="text-[19px] font-bold tracking-tight">En construcción</h2>
         <p className="mt-2 max-w-[260px] text-[13.5px] leading-relaxed text-muted-foreground">

@@ -134,8 +134,10 @@ export function BrandsView({ onAddBrand, onOpenBrand, onEditBrand }: BrandsViewP
 
       {/* Empty State (Page 24 exact) */}
       {!state.brandsLoading && !hasAny ? (
-        <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <BrandsEmptyIcon />
+        <section className="flex flex-1 flex-col items-center px-6 pt-[22dvh] text-center">
+          <div className="mb-5 flex h-24 items-center justify-center">
+            <BrandsEmptyIcon />
+          </div>
 
           <h2 className="max-w-[260px] text-[19px] font-bold leading-snug tracking-tight">
             Organiza tu trabajo por marca

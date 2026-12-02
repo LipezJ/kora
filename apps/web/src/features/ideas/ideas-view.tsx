@@ -66,8 +66,10 @@ export function IdeasView({ onNewProject }: IdeasViewProps) {
       </div>
 
       {/* Empty State (Page 20 exact) */}
-      <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-        <IdeasEmptyIcon />
+      <section className="flex flex-1 flex-col items-center px-6 pt-[max(3rem,calc(22dvh-92px))] text-center">
+        <div className="mb-5 flex h-24 items-center justify-center">
+          <IdeasEmptyIcon />
+        </div>
 
         <h2 className="max-w-[260px] text-[19px] font-bold leading-snug tracking-tight">
           Guarda ideas para tu próximo video

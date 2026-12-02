@@ -1,13 +1,13 @@
 import type { LibraryCategory, LibraryItem } from '@kora/shared';
 import {
-  AudioWaveform,
-  Columns2,
+  Columns,
+  Lightning,
+  MagnifyingGlass,
   Plus,
-  Search,
-  Sparkles,
+  Sparkle,
+  Waveform,
   X,
-  Zap,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import {
   HooksEmptyIcon,
@@ -64,7 +64,7 @@ export function LibraryView() {
       {searchOpen ? (
         <header className="flex h-11 items-center gap-2.5">
           <div className="flex h-10 flex-1 items-center gap-2 rounded-full bg-card px-3.5">
-            <Search className="size-4 shrink-0 text-muted-foreground" />
+            <MagnifyingGlass className="size-4 shrink-0 text-muted-foreground" weight="bold" />
             <input
               autoFocus
               value={query}
@@ -79,7 +79,7 @@ export function LibraryView() {
                 onClick={() => setQuery('')}
                 className="flex h-5 w-5 items-center justify-center rounded-full bg-white/15 text-foreground cursor-pointer"
               >
-                <X className="size-3" />
+                <X className="size-3" weight="bold" />
               </button>
             ) : null}
           </div>
@@ -104,14 +104,14 @@ export function LibraryView() {
               onClick={() => setSearchOpen(true)}
               className="inline-flex h-10 w-10 items-center justify-center rounded-full text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
             >
-              <Search className="size-5" />
+              <MagnifyingGlass className="size-5.5" weight="bold" />
             </button>
             <button
               type="button"
               aria-label="Subir recurso"
               className="inline-flex h-10 w-10 items-center justify-center rounded-full text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
             >
-              <Plus className="size-5.5" />
+              <Plus className="size-5.5" weight="bold" />
             </button>
           </div>
         </header>
@@ -122,9 +122,9 @@ export function LibraryView() {
         <div className="mt-4 flex items-center gap-3">
           {(
             [
-              { id: 'hook', label: 'Hooks', icon: Zap },
-              { id: 'background', label: 'Fondos', icon: Columns2 },
-              { id: 'sound', label: 'Sonidos', icon: AudioWaveform },
+              { id: 'hook', label: 'Hooks', icon: Lightning },
+              { id: 'background', label: 'Fondos', icon: Columns },
+              { id: 'sound', label: 'Sonidos', icon: Waveform },
             ] as const
           ).map((cat) => {
             const Icon = cat.icon;
@@ -144,7 +144,7 @@ export function LibraryView() {
                       : 'border-border text-muted-foreground',
                   )}
                 >
-                  <Icon className="size-5.5" />
+                  <Icon className="size-6" weight="bold" />
                 </span>
                 <span
                   className={cn(
@@ -227,7 +227,7 @@ export function LibraryView() {
                   type="button"
                   className="mt-5 inline-flex h-12 items-center gap-2 rounded-2xl bg-[#272044] px-6 text-sm font-semibold text-[#e2dcff] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
                 >
-                  <Sparkles className="size-4 text-ai" />
+                  <Sparkle className="size-4 text-ai" weight="fill" />
                   Generar con IA
                 </button>
               </>
@@ -267,7 +267,7 @@ export function LibraryView() {
               type="button"
               className="mt-6 inline-flex h-12 items-center gap-2 rounded-2xl bg-[#272044] px-6 text-sm font-semibold text-[#e2dcff] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
             >
-              <Sparkles className="size-4 text-ai" />
+              <Sparkle className="size-4 text-ai" weight="fill" />
               Crear desde referencia
             </button>
           </section>

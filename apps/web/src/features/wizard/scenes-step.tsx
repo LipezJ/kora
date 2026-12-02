@@ -8,7 +8,8 @@ import { Check, Plus, Sparkles, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { WizardHeader } from '@/components/layout/wizard-header';
 import { Button } from '@/components/ui/button';
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { DrawerActionHeader } from '@/components/ui/drawer';
+import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
@@ -148,23 +149,11 @@ export function ScenesStep({ onBack, onBuildDraft }: ScenesStepProps) {
       {/* Layout Bottom Sheet (Page 9) */}
       <Sheet open={layoutSheetOpen} onOpenChange={setLayoutSheetOpen}>
         <SheetContent side="bottom">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setLayoutSheetOpen(false)}
-              className="px-1 text-sm text-muted-foreground cursor-pointer"
-            >
-              ✕
-            </button>
-            <SheetTitle>Layout</SheetTitle>
-            <button
-              type="button"
-              onClick={() => setLayoutSheetOpen(false)}
-              className="px-1 text-sm font-semibold text-white cursor-pointer"
-            >
-              ✓
-            </button>
-          </div>
+          <DrawerActionHeader
+            title="Layout"
+            onCancel={() => setLayoutSheetOpen(false)}
+            onConfirm={() => setLayoutSheetOpen(false)}
+          />
 
           <div className="grid grid-cols-2 gap-2.5">
             {LAYOUT_IDS.map((id) => {

@@ -1,4 +1,4 @@
-import { ArrowUpDown, CircleDot, LayoutGrid, Library, StickyNote, Tag } from 'lucide-react';
+import { Books, NoteBlank, Record, SquaresFour, Tag } from '@phosphor-icons/react';
 import { cn } from '@/lib/utils';
 
 export type RootTab = 'projects' | 'ideas' | 'record' | 'library' | 'brands';
@@ -8,19 +8,13 @@ export interface BottomTabBarProps {
   onSelect: (tab: RootTab) => void;
 }
 
-const ITEMS: Array<{
-  id: RootTab;
-  label: string;
-  icon: typeof LayoutGrid;
-}> = [
-  { id: 'projects', label: 'Proyectos', icon: LayoutGrid },
-  { id: 'ideas', label: 'Ideas', icon: StickyNote },
-  { id: 'record', label: 'Grabar', icon: CircleDot },
-  { id: 'library', label: 'Librería', icon: Library },
-  { id: 'brands', label: 'Marcas', icon: Tag },
+const ITEMS = [
+  { id: 'projects' as const, label: 'Proyectos', icon: SquaresFour },
+  { id: 'ideas' as const, label: 'Ideas', icon: NoteBlank },
+  { id: 'record' as const, label: 'Grabar', icon: Record },
+  { id: 'library' as const, label: 'Librería', icon: Books },
+  { id: 'brands' as const, label: 'Marcas', icon: Tag },
 ];
-
-export { ArrowUpDown };
 
 export function BottomTabBar({ active, onSelect }: BottomTabBarProps) {
   return (
@@ -45,8 +39,8 @@ export function BottomTabBar({ active, onSelect }: BottomTabBarProps) {
               )}
             >
               <Icon
-                className={cn(item.id === 'record' ? 'size-6' : 'size-5.5')}
-                strokeWidth={isActive ? 2.15 : 1.75}
+                className={cn(item.id === 'record' ? 'size-6.5' : 'size-6')}
+                weight={isActive ? 'fill' : 'bold'}
               />
             </button>
           );

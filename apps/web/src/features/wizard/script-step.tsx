@@ -3,7 +3,8 @@ import { ArrowRight, Loader2, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { WizardHeader } from '@/components/layout/wizard-header';
 import { Button } from '@/components/ui/button';
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { DrawerActionHeader } from '@/components/ui/drawer';
+import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { toast } from '@/components/ui/toaster';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
@@ -259,24 +260,12 @@ export function ScriptStep({ projectTitle, onBack, onNextScenes }: ScriptStepPro
       {/* Inline Scene Edit Bottom Sheet */}
       <Sheet open={Boolean(editingScene)} onOpenChange={(o) => !o && setEditingScene(null)}>
         <SheetContent side="bottom">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setEditingScene(null)}
-              className="px-1 text-sm text-muted-foreground cursor-pointer"
-            >
-              ✕
-            </button>
-            <SheetTitle>Editar escena</SheetTitle>
-            <button
-              type="button"
-              disabled={savingScene}
-              onClick={() => void handleSaveScene()}
-              className="px-1 text-sm font-semibold text-white cursor-pointer"
-            >
-              {savingScene ? '…' : '✓'}
-            </button>
-          </div>
+          <DrawerActionHeader
+            title="Editar escena"
+            onCancel={() => setEditingScene(null)}
+            onConfirm={() => void handleSaveScene()}
+            confirmDisabled={savingScene}
+          />
 
           <div className="flex flex-col gap-3">
             <div className="grid grid-cols-[1fr_84px] gap-2.5">

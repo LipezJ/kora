@@ -1,4 +1,4 @@
-import { CircleDot } from 'lucide-react';
+import { Record } from '@phosphor-icons/react';
 
 export function RecordView() {
   return (
@@ -8,8 +8,8 @@ export function RecordView() {
       </header>
 
       <section className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-        <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full border border-white/15 bg-card text-foreground">
-          <CircleDot className="size-7" strokeWidth={1.75} />
+        <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full border border-border bg-card text-foreground">
+          <Record className="size-7" weight="bold" />
         </div>
         <h2 className="text-[19px] font-bold tracking-tight">En construcción</h2>
         <p className="mt-2 max-w-[260px] text-[13.5px] leading-relaxed text-muted-foreground">

@@ -1,4 +1,5 @@
 import { Drawer as BaseDrawer } from '@base-ui/react/drawer';
+import { Check, X } from '@phosphor-icons/react';
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 
@@ -61,5 +62,49 @@ export function DrawerDescription({
       className={cn('text-xs text-muted-foreground', className)}
       {...props}
     />
+  );
+}
+
+export interface DrawerActionHeaderProps {
+  title: React.ReactNode;
+  subtitle?: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+  confirmDisabled?: boolean;
+}
+
+export function DrawerActionHeader({
+  title,
+  subtitle,
+  onCancel,
+  onConfirm,
+  confirmDisabled,
+}: DrawerActionHeaderProps) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <button
+        type="button"
+        onClick={onCancel}
+        aria-label="Cancelar"
+        className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground/85 transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-secondary active:scale-[0.92] cursor-pointer"
+      >
+        <X className="size-5" weight="bold" />
+      </button>
+
+      <div className="min-w-0 flex-1 text-center">
+        <DrawerTitle className="flex items-center justify-center gap-1.5">{title}</DrawerTitle>
+        {subtitle ? <div className="text-[11px] text-muted-foreground">{subtitle}</div> : null}
+      </div>
+
+      <button
+        type="button"
+        disabled={confirmDisabled}
+        onClick={onConfirm}
+        aria-label="Confirmar"
+        className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-secondary active:scale-[0.92] disabled:opacity-40 cursor-pointer"
+      >
+        <Check className="size-5" weight="bold" />
+      </button>
+    </div>
   );
 }

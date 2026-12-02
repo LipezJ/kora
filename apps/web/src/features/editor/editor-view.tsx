@@ -18,8 +18,9 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import { DrawerActionHeader } from '@/components/ui/drawer';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
@@ -234,26 +235,16 @@ export function EditorView({ projectTitle, onClose, onOpenLibrary }: EditorViewP
       {/* Sheet: Copiloto (Page 5) */}
       <Sheet open={sheet === 'copilot'} onOpenChange={(o) => !o && setSheet(null)}>
         <SheetContent side="bottom">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setSheet(null)}
-              className="px-1 text-muted-foreground cursor-pointer"
-            >
-              ✕
-            </button>
-            <SheetTitle className="flex items-center gap-1.5">
-              <Sparkles className="size-4 text-ai" />
-              Copiloto
-            </SheetTitle>
-            <button
-              type="button"
-              onClick={() => setSheet(null)}
-              className="px-1 font-semibold text-white cursor-pointer"
-            >
-              ✓
-            </button>
-          </div>
+          <DrawerActionHeader
+            title={
+              <>
+                <Sparkles className="size-4 text-ai" />
+                Copiloto
+              </>
+            }
+            onCancel={() => setSheet(null)}
+            onConfirm={() => setSheet(null)}
+          />
 
           <form
             onSubmit={(e) => {
@@ -284,23 +275,11 @@ export function EditorView({ projectTitle, onClose, onOpenLibrary }: EditorViewP
       {/* Sheet: Layout (Page 9) */}
       <Sheet open={sheet === 'layout'} onOpenChange={(o) => !o && setSheet(null)}>
         <SheetContent side="bottom">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setSheet(null)}
-              className="px-1 text-muted-foreground cursor-pointer"
-            >
-              ✕
-            </button>
-            <SheetTitle>Layout</SheetTitle>
-            <button
-              type="button"
-              onClick={() => setSheet(null)}
-              className="px-1 font-semibold text-white cursor-pointer"
-            >
-              ✓
-            </button>
-          </div>
+          <DrawerActionHeader
+            title="Layout"
+            onCancel={() => setSheet(null)}
+            onConfirm={() => setSheet(null)}
+          />
 
           <div className="grid grid-cols-2 gap-2.5">
             {LAYOUT_IDS.map((id) => {
@@ -336,23 +315,11 @@ export function EditorView({ projectTitle, onClose, onOpenLibrary }: EditorViewP
       {/* Sheet: Hook (Page 11) */}
       <Sheet open={sheet === 'hook'} onOpenChange={(o) => !o && setSheet(null)}>
         <SheetContent side="bottom">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setSheet(null)}
-              className="px-1 text-muted-foreground cursor-pointer"
-            >
-              ✕
-            </button>
-            <SheetTitle>Hook</SheetTitle>
-            <button
-              type="button"
-              onClick={() => setSheet(null)}
-              className="px-1 font-semibold text-white cursor-pointer"
-            >
-              ✓
-            </button>
-          </div>
+          <DrawerActionHeader
+            title="Hook"
+            onCancel={() => setSheet(null)}
+            onConfirm={() => setSheet(null)}
+          />
 
           <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-background px-3.5 py-2">
             <input

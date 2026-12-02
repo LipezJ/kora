@@ -2,6 +2,7 @@ import type { Brand, ProjectKind } from '@kora/shared';
 import { Camera, Check, FileText, Link2, Loader2, Pencil, Plus, Search, Upload, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { DrawerActionHeader } from '@/components/ui/drawer';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { toast } from '@/components/ui/toaster';
@@ -557,23 +558,11 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
       {/* Sheet: Color de marca (Page 31 exact) */}
       <Sheet open={colorSheetOpen} onOpenChange={setColorSheetOpen}>
         <SheetContent side="bottom">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setColorSheetOpen(false)}
-              className="px-1 text-sm text-muted-foreground cursor-pointer"
-            >
-              ✕
-            </button>
-            <SheetTitle>Color de marca</SheetTitle>
-            <button
-              type="button"
-              onClick={handleConfirmColor}
-              className="px-1 text-sm font-semibold text-foreground cursor-pointer"
-            >
-              ✓
-            </button>
-          </div>
+          <DrawerActionHeader
+            title="Color de marca"
+            onCancel={() => setColorSheetOpen(false)}
+            onConfirm={handleConfirmColor}
+          />
 
           <div className="flex items-center gap-3">
             <div
@@ -668,26 +657,12 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
       {/* Sheet: Tipografías (Page 32 exact) */}
       <Sheet open={fontSheetOpen} onOpenChange={setFontSheetOpen}>
         <SheetContent side="bottom">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setFontSheetOpen(false)}
-              className="px-1 text-sm text-muted-foreground cursor-pointer"
-            >
-              ✕
-            </button>
-            <div className="text-center">
-              <SheetTitle>Tipografías</SheetTitle>
-              <div className="text-[11px] text-muted-foreground">{fonts.length} de 3 elegidas</div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setFontSheetOpen(false)}
-              className="px-1 text-sm font-semibold text-foreground cursor-pointer"
-            >
-              ✓
-            </button>
-          </div>
+          <DrawerActionHeader
+            title="Tipografías"
+            subtitle={`${fonts.length} de 3 elegidas`}
+            onCancel={() => setFontSheetOpen(false)}
+            onConfirm={() => setFontSheetOpen(false)}
+          />
 
           <div className="flex h-10 items-center gap-2 rounded-2xl border border-border bg-background px-3.5">
             <Search className="size-4 text-muted-foreground" />

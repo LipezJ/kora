@@ -1,4 +1,4 @@
-import { ChevronLeft, RotateCw, X } from 'lucide-react';
+import { ArrowClockwise, CaretLeft, X } from '@phosphor-icons/react';
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 
@@ -32,7 +32,11 @@ export function WizardHeader({
           aria-label={leftAction === 'close' ? 'Cerrar' : 'Volver'}
           className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-white/8 active:scale-[0.94] cursor-pointer"
         >
-          {leftAction === 'close' ? <X className="size-5" /> : <ChevronLeft className="size-5" />}
+          {leftAction === 'close' ? (
+            <X className="size-5" weight="bold" />
+          ) : (
+            <CaretLeft className="size-5" weight="bold" />
+          )}
         </button>
 
         <div className="min-w-0 flex-1 text-center">
@@ -54,7 +58,7 @@ export function WizardHeader({
               aria-label="Regenerar"
               className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-white/8 active:scale-[0.94] cursor-pointer"
             >
-              <RotateCw className="size-4.5" />
+              <ArrowClockwise className="size-5" weight="bold" />
             </button>
           ) : (
             <span className="text-xs font-medium text-muted-foreground">{step}/3</span>

@@ -14,7 +14,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { WizardHeader } from '@/components/layout/wizard-header';
 import { Button } from '@/components/ui/button';
-import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
+import { Drawer, DrawerActionHeader, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { toast } from '@/components/ui/toaster';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
@@ -591,26 +591,14 @@ export function BriefStep({
       {/* Drawer: Duración personalizada (Page 27 exact!) */}
       <Drawer open={durationDrawerOpen} onOpenChange={setDurationDrawerOpen}>
         <DrawerContent>
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setDurationDrawerOpen(false)}
-              className="px-1 text-sm text-muted-foreground cursor-pointer"
-            >
-              ✕
-            </button>
-            <DrawerTitle>Duración</DrawerTitle>
-            <button
-              type="button"
-              onClick={() => {
-                setDurationSec(draftDurationSec);
-                setDurationDrawerOpen(false);
-              }}
-              className="px-1 text-sm font-semibold text-foreground cursor-pointer"
-            >
-              ✓
-            </button>
-          </div>
+          <DrawerActionHeader
+            title="Duración"
+            onCancel={() => setDurationDrawerOpen(false)}
+            onConfirm={() => {
+              setDurationSec(draftDurationSec);
+              setDurationDrawerOpen(false);
+            }}
+          />
 
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">

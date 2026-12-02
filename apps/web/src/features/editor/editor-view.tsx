@@ -328,11 +328,13 @@ export function EditorView({
         onPointerCancel={handleTimelinePointerUp}
         className="relative w-full shrink-0 touch-none select-none overflow-hidden border-y border-border bg-card py-2"
       >
-        {/* Center Playhead */}
+        {/* Center Playhead aligned to the flex-1 track area (offset by w-14 left icon gutter) */}
         <div
           aria-hidden
-          className="pointer-events-none absolute bottom-0 left-1/2 top-0 z-20 w-[2px] -translate-x-1/2 bg-foreground"
-        />
+          className="pointer-events-none absolute inset-y-0 left-14 right-0 z-20"
+        >
+          <div className="absolute bottom-0 left-1/2 top-0 w-[2px] -translate-x-1/2 bg-foreground" />
+        </div>
 
         <div className="flex flex-col gap-1.5">
           {/* Track 1: Graphics / Hooks */}

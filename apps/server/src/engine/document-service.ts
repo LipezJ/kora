@@ -355,26 +355,51 @@ export class DocumentService {
             sceneClipIds.push(hookClipId);
           }
 
-          // Captions from selected take word timestamps
-          if (scene.captionsEnabled && selectedTake?.words && selectedTake.words.length > 0) {
+          // Captions from selected take word timestamps, or evenly paced fallback from scene.spokenText
+          if (scene.captionsEnabled) {
             const chunkSize = 4;
-            for (let i = 0; i < selectedTake.words.length; i += chunkSize) {
-              const chunk = selectedTake.words.slice(i, i + chunkSize);
-              const startSec = chunk[0]!.startSec;
-              const endSec = Math.max(startSec + 0.2, chunk[chunk.length - 1]!.endSec);
-              const capClip: CaptionTimelineClip = {
-                id: `cap_${scene.id}_${i}`,
-                kind: 'caption',
-                startFrame: sceneStartFrame + secToFrames(startSec, fps),
-                durationFrames: secToFrames(endSec - startSec, fps),
-                enabled: true,
-                managed: true,
-                anchor: { type: 'timeline' },
-                block: {
-                  text: chunk.map((w) => w.word).join(' '),
-                } as unknown as CaptionTimelineClip['block'],
-              };
-              captionsTrack.clips.push(capClip);
+            if (selectedTake?.words && selectedTake.words.length > 0) {
+              for (let i = 0; i < selectedTake.words.length; i += chunkSize) {
+                const chunk = selectedTake.words.slice(i, i + chunkSize);
+                const startSec = chunk[0]!.startSec;
+                const endSec = Math.max(startSec + 0.2, chunk[chunk.length - 1]!.endSec);
+                const capClip: CaptionTimelineClip = {
+                  id: `cap_${scene.id}_${i}`,
+                  kind: 'caption',
+                  startFrame: sceneStartFrame + secToFrames(startSec, fps),
+                  durationFrames: secToFrames(endSec - startSec, fps),
+                  enabled: true,
+                  managed: true,
+                  anchor: { type: 'timeline' },
+                  block: {
+                    text: chunk.map((w) => w.word).join(' '),
+                  } as unknown as CaptionTimelineClip['block'],
+                };
+                captionsTrack.clips.push(capClip);
+              }
+            } else if (scene.spokenText.trim().length > 0) {
+              const tokens = scene.spokenText.trim().split(/\s+/);
+              const chunks: string[] = [];
+              for (let i = 0; i < tokens.length; i += chunkSize) {
+                chunks.push(tokens.slice(i, i + chunkSize).join(' '));
+              }
+              const slotDurationSec = sceneDurationSec / Math.max(1, chunks.length);
+              chunks.forEach((text, idx) => {
+                const startSec = idx * slotDurationSec;
+                const capClip: CaptionTimelineClip = {
+                  id: `cap_${scene.id}_${idx}`,
+                  kind: 'caption',
+                  startFrame: sceneStartFrame + secToFrames(startSec, fps),
+                  durationFrames: Math.max(1, secToFrames(slotDurationSec, fps)),
+                  enabled: true,
+                  managed: true,
+                  anchor: { type: 'timeline' },
+                  block: {
+                    text,
+                  } as unknown as CaptionTimelineClip['block'],
+                };
+                captionsTrack.clips.push(capClip);
+              });
             }
           }
 

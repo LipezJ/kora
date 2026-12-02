@@ -160,41 +160,13 @@ export function EditorTimeline({
     };
   }, [timeline.assets]);
 
-  // Dynamic lanes (always includes core 4 + any extra created tracks)
+  // Dynamic lanes (like Instagram Edits): always keep primary video track, and only render
+  // secondary lanes (hooks, captions, overlays, audio) that actually have clips.
   const visibleLanes = useMemo(() => {
-    const lanes = [...timeline.tracks];
-    const hasRole = (role: ParsedTrackLane['role']) => lanes.some((l) => l.role === role);
-    if (!hasRole('graphics')) {
-      lanes.unshift({
-        id: '__placeholder_graphics',
-        name: 'Hooks',
-        role: 'graphics',
-        hidden: false,
-        muted: false,
-        clipIds: [],
-      });
-    }
-    if (!hasRole('captions')) {
-      lanes.push({
-        id: '__placeholder_captions',
-        name: 'Subtítulos',
-        role: 'captions',
-        hidden: false,
-        muted: false,
-        clipIds: [],
-      });
-    }
-    if (!hasRole('audio')) {
-      lanes.push({
-        id: '__placeholder_audio',
-        name: 'Audio',
-        role: 'audio',
-        hidden: false,
-        muted: false,
-        clipIds: [],
-      });
-    }
-    if (!hasRole('narrative')) {
+    const lanes = timeline.tracks.filter(
+      (l) => l.role === 'narrative' || l.clipIds.length > 0,
+    );
+    if (!lanes.some((l) => l.role === 'narrative')) {
       lanes.push({
         id: '__placeholder_narrative',
         name: 'Video',
@@ -204,7 +176,6 @@ export function EditorTimeline({
         clipIds: [],
       });
     }
-    const filtered = lanes.filter((l) => l.role !== 'broll' || l.clipIds.length > 0);
     const order: Record<ParsedTrackLane['role'], number> = {
       graphics: 0,
       captions: 1,
@@ -212,8 +183,8 @@ export function EditorTimeline({
       audio: 3,
       narrative: 4,
     };
-    return filtered.sort((a, b) => order[a.role] - order[b.role]);
-  }, [timeline.tracks, clipDrag?.active]);
+    return [...lanes].sort((a, b) => order[a.role] - order[b.role]);
+  }, [timeline.tracks]);
 
   const allAnchors = useMemo(() => {
     const pts = new Set<number>([0]);

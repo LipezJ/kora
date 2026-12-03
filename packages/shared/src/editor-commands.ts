@@ -85,7 +85,7 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('set_transition'),
     atSec: z.number().nonnegative(),
-    effect: z.enum(['none', 'dissolve', 'flash', 'zoom', 'whip_pan']),
+    effect: z.enum(['none', 'dissolve', 'flash', 'zoom', 'whip_pan', 'shake']),
     durationSec: z.number().min(0.1).max(2).optional(),
   }),
   z.object({
@@ -119,6 +119,7 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
     clipId: z.string().min(1),
     layout: SceneLayoutIdSchema,
     assetIds: z.array(z.string().min(1)).optional(),
+    splitRatio: z.number().min(0.25).max(0.75).optional(),
   }),
   z.object({
     type: z.literal('set_clip_cutout'),
@@ -130,6 +131,9 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
     libraryItemId: z.string().min(1),
     startSec: z.number().nonnegative().default(0),
     volumeDb: z.number().default(-12),
+    fadeInSec: z.number().nonnegative().optional(),
+    fadeOutSec: z.number().nonnegative().optional(),
+    ducking: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('set_audio_volume'),
@@ -165,6 +169,16 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
     y: z.number().min(-100).max(100).optional(),
     scale: z.number().min(0.4).max(3).optional(),
     rotation: z.number().min(-180).max(180).optional(),
+    /** Replace the custom element markup (stickers, bubbles, arrows). Never synthesized: only library HTML. */
+    html: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal('add_element_from_library'),
+    libraryItemId: z.string().min(1),
+    startSec: z.number().nonnegative(),
+    durationSec: z.number().positive().optional(),
+    replaceClipId: z.string().min(1).optional(),
+    params: z.record(z.string()).optional(),
   }),
   z.object({
     type: z.literal('set_hook_config'),
@@ -186,7 +200,8 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
     color: z.string().optional(),
     fontFamily: z.string().optional(),
     x: z.number().min(-100).max(100).optional(),
-    y: z.number().min(-100).max(100).optional(),
+    // Caption anchor sits at 87% H: outside [-35, +8] the box leaves the frame.
+    y: z.number().min(-35).max(8).optional(),
     scale: z.number().min(0.5).max(2.5).optional(),
     rotation: z.number().min(-180).max(180).optional(),
   }),
@@ -217,12 +232,17 @@ export const ManualEditorCommandSchema = z.discriminatedUnion('type', [
       w: z.number().positive(),
       h: z.number().positive(),
       rotation: z.number().min(-180).max(180).optional(),
+      /** Content zoom inside the box (1 = cover fit, up to 3x). Persists per overlay cell. */
+      zoom: z.number().min(1).max(3).optional(),
+      /** Focal point of the content (0..1 in source space, default 0.5 = centered). */
+      focusX: z.number().min(0).max(1).optional(),
+      focusY: z.number().min(0).max(1).optional(),
     }),
   }),
 ]);
 export type ManualEditorCommand = z.infer<typeof ManualEditorCommandSchema>;
 
-export const JobKindSchema = z.enum(['asr', 'cutout', 'denoise', 'export', 'hook_gen']);
+export const JobKindSchema = z.enum(['asr', 'cutout', 'denoise', 'export', 'hook_gen', 'script']);
 export type JobKind = z.infer<typeof JobKindSchema>;
 
 export const WsEventSchema = z.discriminatedUnion('event', [
@@ -294,10 +314,20 @@ export const KORA_MCP_TOOL_NAMES = [
   'toggle_person_cutout',
   'set_captions',
   'place_graphic_or_hook',
+  'place_or_update_overlay',
   'add_or_update_audio',
   'add_transition',
   'undo_last_turn',
   'search_library',
   'save_hook_to_library',
+  'fetch_reference_media',
+  'attach_brand_asset',
+  'inspect_reference',
+  'inspect_reference_video',
+  'render_motion_clip',
+  'place_library_element',
+  'preview_element',
+  'make_cutout',
+  'toggle_track_visibility',
 ] as const;
 export type KoraMcpToolName = (typeof KORA_MCP_TOOL_NAMES)[number];

@@ -141,6 +141,8 @@ function buildScenesFromIdea(idea: Idea): Scene[] {
     captionsEnabled: true,
     deliveredClipIds: [],
     takes: [],
+    voiceover: false,
+    graphicCard: false,
   }));
 }
 

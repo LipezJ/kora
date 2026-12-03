@@ -3,8 +3,15 @@ import { CircleNotch as Loader2, Sparkle as Sparkles } from '@phosphor-icons/rea
 import { useEffect, useState } from 'react';
 import { WizardHeader } from '@/components/layout/wizard-header';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { toast } from '@/components/ui/toaster';
 import { PickScriptDrawer } from '@/features/ideas/idea-pickers';
+import { briefDraftKey, clearDraft, hasDraft, useDraft } from '@/lib/use-draft';
 import { useStudio } from '@/store/studio-context';
 import { BriefFormFields } from './brief-form-fields';
 
@@ -20,6 +27,7 @@ export interface BriefStepProps {
   onClose: () => void;
   onCreateNewBrand: () => void;
   onScriptReady: (projectTitle: string) => void;
+  onVideoReady?: () => void;
   onSelectStep?: (step: 1 | 2 | 3) => void;
   onReturnToEditor?: () => void;
 }
@@ -29,6 +37,7 @@ export function BriefStep({
   onClose,
   onCreateNewBrand,
   onScriptReady,
+  onVideoReady,
   onSelectStep,
   onReturnToEditor,
 }: BriefStepProps) {
@@ -44,31 +53,78 @@ export function BriefStep({
     addLinkAttachment,
     deleteAttachment,
     generateScript,
+    generateAiDraft,
+    resumeScriptJob,
+    deleteTake,
     applyIdeaToProject,
   } = useStudio();
 
-  const [selectedBrandId, setSelectedBrandId] = useState<string | null>(
+  // Borradores persistentes: si la pestaña se descarta y recarga, lo no
+  // guardado se restaura en vez de perderse. El borrador fresco manda sobre
+  // el servidor al cargar; el guardado explícito lo limpia.
+  const draftPid = state.activeProjectId ?? 'new';
+  const [selectedBrandId, setSelectedBrandId] = useDraft<string | null>(
+    briefDraftKey(draftPid, 'brand'),
     initialBrandId ?? state.summary?.brandId ?? null,
   );
-  const [text, setText] = useState(state.brief?.text ?? '');
-  const [durationSec, setDurationSec] = useState<number>(state.brief?.targetDurationSec ?? 30);
-  const [selectedTags, setSelectedTags] = useState<string[]>(state.brief?.formatTags ?? []);
+  const [text, setText] = useDraft(briefDraftKey(draftPid, 'text'), state.brief?.text ?? '');
+  const [durationSec, setDurationSec] = useDraft<number>(
+    briefDraftKey(draftPid, 'duration'),
+    state.brief?.targetDurationSec ?? 30,
+  );
+  const [selectedTags, setSelectedTags] = useDraft<string[]>(
+    briefDraftKey(draftPid, 'tags'),
+    state.brief?.formatTags ?? [],
+  );
   const [pickScriptOpen, setPickScriptOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   useEffect(() => {
     void refreshBrands();
     void refreshIdeas();
   }, [refreshBrands, refreshIdeas]);
 
+  // Si la pestaña se recargó con un turno en curso (o ya terminado pero sin
+  // aplicar), reanuda la espera en vez de dejar el brief colgado sin guion.
   useEffect(() => {
+    if (!state.activeProjectId || state.scenes.length > 0) return;
+    let cancelled = false;
+    setGenerating(true);
+    void resumeScriptJob()
+      .then((r) => {
+        if (cancelled || r !== 'resumed') return;
+        onScriptReady(state.summary?.title ?? 'Proyecto');
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(
+            'No se pudo reanudar el guión',
+            err instanceof Error ? err.message : undefined,
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setGenerating(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Solo al montar / cambiar de proyecto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.activeProjectId]);
+
+  useEffect(() => {
+    // Sincroniza desde el servidor solo cuando NO hay borrador local fresco
+    // (el borrador, escrito en cada tecla, siempre es más nuevo).
+    const pid = state.activeProjectId ?? 'new';
     if (state.brief) {
-      setText(state.brief.text);
-      setDurationSec(state.brief.targetDurationSec);
-      setSelectedTags(state.brief.formatTags);
+      if (!hasDraft(briefDraftKey(pid, 'text'))) setText(state.brief.text);
+      if (!hasDraft(briefDraftKey(pid, 'duration'))) setDurationSec(state.brief.targetDurationSec);
+      if (!hasDraft(briefDraftKey(pid, 'tags'))) setSelectedTags(state.brief.formatTags);
     }
-    if (state.summary?.brandId) {
+    if (state.summary?.brandId && !hasDraft(briefDraftKey(pid, 'brand'))) {
       setSelectedBrandId(state.summary.brandId);
     }
   }, [state.activeProjectId]);
@@ -78,6 +134,13 @@ export function BriefStep({
   const attachments = state.brief?.attachments ?? [];
   const referenceSets = state.ideas.filter((i) => i.kind === 'reference');
   const scriptIdeas = state.ideas.filter((i) => i.kind === 'script');
+
+  const clearBriefDrafts = (pid: string) => {
+    clearDraft(briefDraftKey(pid, 'text'));
+    clearDraft(briefDraftKey(pid, 'duration'));
+    clearDraft(briefDraftKey(pid, 'tags'));
+    clearDraft(briefDraftKey(pid, 'brand'));
+  };
 
   const ensureProjectId = async (): Promise<string> => {
     if (state.activeProjectId) return state.activeProjectId;
@@ -93,6 +156,8 @@ export function BriefStep({
         formatTags: selectedTags,
       },
     });
+    // El brief quedó guardado en el servidor: los borradores 'new' ya sobran.
+    clearBriefDrafts('new');
     await openProject(id);
     return id;
   };
@@ -140,7 +205,79 @@ export function BriefStep({
     }
   };
 
+  const takesCount = state.scenes.reduce((n, s) => n + s.takes.length, 0);
+  const hasVideoDraft =
+    state.summary?.status === 'editing' || state.summary?.status === 'exported';
+
+  const persistBrief = async (projectId: string) => {
+    await updateBrief(
+      {
+        kind: inferredKind,
+        text: text.trim(),
+        targetDurationSec: durationSec,
+        formatTags: selectedTags,
+      },
+      projectId,
+    );
+  };
+
+  const discardAllTakes = async () => {
+    for (const s of state.scenes) {
+      for (const t of s.takes) {
+        await deleteTake(s.id, t.id);
+      }
+    }
+  };
+
+  const runScriptFlow = async (projectId: string) => {
+    await persistBrief(projectId);
+    await generateScript(false, projectId);
+    // Guion generado con este brief: el servidor manda, se limpia el borrador.
+    clearBriefDrafts(projectId);
+    onScriptReady(state.summary?.title ?? deriveProjectTitle(text, selectedBrand?.name));
+  };
+
   const handleGenerate = async () => {
+    if (generating) return;
+    if (!text.trim() && attachments.length === 0) {
+      toast.error('Agrega un brief o una referencia primero');
+      return;
+    }
+    // Regenerar el guion invalida las tomas grabadas: pedir confirmación.
+    if (takesCount > 0) {
+      setConfirmOpen(true);
+      return;
+    }
+    setGenerating(true);
+    try {
+      const projectId = await ensureProjectId();
+      await runScriptFlow(projectId);
+    } catch (err) {
+      toast.error('No se pudo generar el guión', err instanceof Error ? err.message : undefined);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleConfirmDiscard = async () => {
+    setConfirmOpen(false);
+    if (generating) return;
+    setGenerating(true);
+    try {
+      const projectId = await ensureProjectId();
+      await discardAllTakes();
+      await runScriptFlow(projectId);
+      toast.info('Tomas anteriores descartadas');
+    } catch (err) {
+      toast.error('No se pudo generar el guión', err instanceof Error ? err.message : undefined);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  // Con borrador existente la acción principal es rehacer el video con lo
+  // ya grabado, no volver al guion.
+  const handleRegenerateVideo = async () => {
     if (generating) return;
     if (!text.trim() && attachments.length === 0) {
       toast.error('Agrega un brief o una referencia primero');
@@ -149,19 +286,16 @@ export function BriefStep({
     setGenerating(true);
     try {
       const projectId = await ensureProjectId();
-      await updateBrief(
-        {
-          kind: inferredKind,
-          text: text.trim(),
-          targetDurationSec: durationSec,
-          formatTags: selectedTags,
-        },
-        projectId,
-      );
-      await generateScript(false, projectId);
-      onScriptReady(state.summary?.title ?? deriveProjectTitle(text, selectedBrand?.name));
+      await persistBrief(projectId);
+      clearBriefDrafts(projectId);
+      await generateAiDraft(projectId);
+      // Recargar el documento del servidor antes de entrar: el estado local
+      // puede traer el timeline previo al turno.
+      await openProject(projectId);
+      toast.success('Video regenerado');
+      onVideoReady?.();
     } catch (err) {
-      toast.error('No se pudo generar el guión', err instanceof Error ? err.message : undefined);
+      toast.error('No se pudo regenerar el video', err instanceof Error ? err.message : undefined);
     } finally {
       setGenerating(false);
     }
@@ -170,6 +304,15 @@ export function BriefStep({
   const canContinue = (text.trim().length > 0 || attachments.length > 0) && !generating;
   const hasScript = state.scenes.length > 0;
   const hasAnyTake = state.scenes.some((s) => s.takes.length > 0);
+  // Acción principal según etapa: con borrador se regenera el video (con lo
+  // grabado), con guion se regenera el guion, si no hay nada se genera.
+  const primaryAction = hasVideoDraft ? handleRegenerateVideo : handleGenerate;
+  const primaryLabel = hasVideoDraft
+    ? 'Regenerar video'
+    : hasScript
+      ? 'Regenerar guion'
+      : 'Generar guion';
+  const primaryBusyLabel = hasVideoDraft ? 'Regenerando video…' : 'Generando guión...';
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
@@ -201,6 +344,7 @@ export function BriefStep({
           selectedBrandId={selectedBrandId}
           onSelectBrandId={setSelectedBrandId}
           getBrandAssetUrl={(f) => api.getBrandAssetUrl(f)}
+          getMediaUrl={(f) => (state.activeProjectId ? api.getMediaUrl(state.activeProjectId, f) : '')}
           onCreateNewBrand={onCreateNewBrand}
           text={text}
           onChangeText={setText}
@@ -223,9 +367,9 @@ export function BriefStep({
           onToggleTag={toggleTag}
         />
 
-        {/* Primary CTA (single or dual: Usar guión + Generar guión) */}
+        {/* Primary CTA según etapa: video > guion > generar */}
         <div className="mt-auto pt-2">
-          {scriptIdeas.length > 0 ? (
+          {scriptIdeas.length > 0 && !hasVideoDraft ? (
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
@@ -238,7 +382,7 @@ export function BriefStep({
               <button
                 type="button"
                 disabled={!canContinue}
-                onClick={() => void handleGenerate()}
+                onClick={() => void primaryAction()}
                 className="inline-flex h-[52px] items-center justify-center gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface text-[15px] font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-45 cursor-pointer"
               >
                 {generating ? (
@@ -249,28 +393,66 @@ export function BriefStep({
                 ) : (
                   <>
                     <Sparkles className="size-4 text-ai" weight="fill" />
-                    Generar guión
+                    {primaryLabel}
                   </>
                 )}
               </button>
             </div>
           ) : (
-            <Button size="cta" disabled={!canContinue} onClick={() => void handleGenerate()}>
+            <Button size="cta" disabled={!canContinue} onClick={() => void primaryAction()}>
               {generating ? (
                 <>
                   <Loader2 className="size-4 animate-spin" />
-                  Generando guión...
+                  {primaryBusyLabel}
                 </>
               ) : (
                 <>
                   <Sparkles className="size-4" />
-                  Generar guión
+                  {primaryLabel}
                 </>
               )}
             </Button>
           )}
+          {hasVideoDraft && !generating ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (takesCount > 0) setConfirmOpen(true);
+                else void handleGenerate();
+              }}
+              className="mx-auto mt-2.5 block text-[13px] font-medium text-muted-foreground underline-offset-4 hover:underline cursor-pointer"
+            >
+              o rehacer el guion desde cero
+            </button>
+          ) : null}
         </div>
       </main>
+
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <DialogContent showClose={false} className="max-w-sm">
+          <DialogTitle>¿Regenerar el guion?</DialogTitle>
+          <DialogDescription>
+            Se descartarán las {takesCount} {takesCount === 1 ? 'toma grabada' : 'tomas grabadas'} y
+            el borrador actual. Los clips entregados se conservan.
+          </DialogDescription>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setConfirmOpen(false)}
+              className="inline-flex h-11 items-center justify-center rounded-2xl border border-border bg-card text-sm font-semibold text-foreground cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleConfirmDiscard()}
+              className="inline-flex h-11 items-center justify-center rounded-2xl bg-primary px-4 text-sm font-semibold text-primary-foreground cursor-pointer"
+            >
+              Sí, regenerar
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <PickScriptDrawer
         open={pickScriptOpen}

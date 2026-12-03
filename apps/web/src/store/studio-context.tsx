@@ -6,6 +6,7 @@ import type {
   Idea,
   IdeaKind,
   ManualEditorCommand,
+  ProjectAttachment,
   ProjectBrief,
   ProjectStatus,
   Scene,
@@ -28,6 +29,7 @@ export interface StudioContextValue {
     brand?: string;
     brief?: Partial<ProjectBrief>;
   }) => Promise<string>;
+  renameProject: (title: string, projectIdOverride?: string) => Promise<void>;
   deleteProject: (projectId: string) => Promise<void>;
   refreshBrands: (q?: string) => Promise<void>;
   createBrand: (
@@ -72,7 +74,7 @@ export interface StudioContextValue {
   uploadAttachment: (
     file: File,
     opts?: { role?: AttachmentRole; label?: string; projectIdOverride?: string },
-  ) => Promise<void>;
+  ) => Promise<ProjectAttachment | undefined>;
   addLinkAttachment: (
     input: { url: string; label?: string; role?: AttachmentRole },
     projectIdOverride?: string,
@@ -80,6 +82,7 @@ export interface StudioContextValue {
   deleteAttachment: (attachmentId: string, projectIdOverride?: string) => Promise<void>;
   generateScript: (regenerate?: boolean, projectIdOverride?: string) => Promise<Scene[]>;
   adjustScript: (instruction: string, projectIdOverride?: string) => Promise<string>;
+  resumeScriptJob: (projectIdOverride?: string) => Promise<'resumed' | 'idle'>;
   undoScript: (projectIdOverride?: string) => Promise<void>;
   createScene: (input: Partial<Scene>, projectIdOverride?: string) => Promise<Scene | null>;
   updateScene: (sceneId: string, patch: Partial<Scene>, projectIdOverride?: string) => Promise<void>;
@@ -92,6 +95,7 @@ export interface StudioContextValue {
     opts?: { currentText?: string; styleId?: string },
   ) => Promise<string[]>;
   buildDraft: (opts?: { removeSilences?: boolean; silenceThresholdSec?: number }) => Promise<void>;
+  generateAiDraft: (projectIdOverride?: string) => Promise<void>;
   dispatchCommand: (command: ManualEditorCommand) => Promise<void>;
   undoDocument: () => Promise<void>;
   redoDocument: () => Promise<void>;
@@ -127,6 +131,30 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       client.close();
     };
   }, [state.activeProjectId]);
+
+  // After a real drop (background tab, RAM pressure), the socket reconnects
+  // having missed document events: resync once so the editor never shows a
+  // stale timeline. Initial connects are covered by openProject already.
+  const prevWsStatus = React.useRef(state.wsStatus);
+  React.useEffect(() => {
+    const prev = prevWsStatus.current;
+    prevWsStatus.current = state.wsStatus;
+    if (prev === 'reconnecting' && state.wsStatus === 'connected' && state.activeProjectId) {
+      const pid = state.activeProjectId;
+      void api
+        .getProject(pid)
+        .then((detail) => {
+          if (!detail.document) return;
+          dispatch({
+            type: 'document/updated',
+            document: detail.document,
+            canUndo: detail.canUndoDoc,
+            canRedo: detail.canRedoDoc,
+          });
+        })
+        .catch(() => undefined);
+    }
+  }, [state.wsStatus, state.activeProjectId, api]);
 
   const refreshProjects = React.useCallback(
     async (params?: { status?: ProjectStatus; q?: string }) => {
@@ -184,6 +212,17 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       dispatch({ type: 'projects/removed', projectId });
     },
     [api],
+  );
+
+  const renameProject = React.useCallback(
+    async (title: string, projectIdOverride?: string) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return;
+      await api.updateProject(targetId, { title });
+      const detail = await api.getProject(targetId);
+      dispatch({ type: 'project/loaded', detail });
+    },
+    [api, state.activeProjectId],
   );
 
   const refreshBrands = React.useCallback(
@@ -390,6 +429,7 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
         label: opts?.label,
       });
       dispatch({ type: 'attachment/added', attachment: res.attachment });
+      return res.attachment;
     },
     [api, state.activeProjectId],
   );
@@ -417,34 +457,105 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
     [api, state.activeProjectId],
   );
 
+  // Espera a que el job de guion termine sondeando el backend. Si la pestaña
+  // se recargó a mitad del turno, el job sigue corriendo en el servidor y
+  // aquí solo se reanuda la espera: no se lanza otro turno.
+  const waitForScriptJob = React.useCallback(
+    async (targetId: string) => {
+      const started = Date.now();
+      for (;;) {
+        // Un sondeo roto (reinicio del servidor, red) no aborta la espera:
+        // el job sigue en el backend y el siguiente sondeo lo retoma.
+        const res = await api
+          .getScriptJob(targetId)
+          .catch(() => null);
+        if (!res) {
+          if (Date.now() - started > 13 * 60 * 1000) {
+            throw new Error('Tardó demasiado, vuelve a entrar al proyecto para ver el resultado');
+          }
+          await new Promise((r) => setTimeout(r, 2500));
+          continue;
+        }
+        const job = res.job;
+        if (!job) return { scenes: res.scenes, canUndoScript: res.canUndoScript, reply: '' };
+        if (job.status === 'done') {
+          return { scenes: res.scenes, canUndoScript: res.canUndoScript, reply: job.reply ?? '' };
+        }
+        if (job.status === 'interrupted') {
+          throw new Error('El servidor se reinició a mitad del turno, inténtalo de nuevo');
+        }
+        if (job.status === 'error') {
+          throw new Error(job.error || 'Falló la generación del guión');
+        }
+        if (Date.now() - started > 13 * 60 * 1000) {
+          throw new Error('Tardó demasiado, vuelve a entrar al proyecto para ver el resultado');
+        }
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+    },
+    [api],
+  );
+
   const generateScript = React.useCallback(
     async (regenerate?: boolean, projectIdOverride?: string) => {
       const targetId = projectIdOverride ?? state.activeProjectId;
       if (!targetId) return [];
-      const res = await api.generateScript(targetId, regenerate);
+      await api.generateScript(targetId, regenerate);
+      const done = await waitForScriptJob(targetId);
       dispatch({
         type: 'scenes/updated',
-        scenes: res.scenes,
-        canUndoScript: res.canUndoScript,
+        scenes: done.scenes,
+        canUndoScript: done.canUndoScript,
       });
-      return res.scenes;
+      return done.scenes;
     },
-    [api, state.activeProjectId],
+    [api, state.activeProjectId, waitForScriptJob],
   );
 
   const adjustScript = React.useCallback(
     async (instruction: string, projectIdOverride?: string) => {
       const targetId = projectIdOverride ?? state.activeProjectId;
       if (!targetId) return '';
-      const res = await api.adjustScript(targetId, instruction);
+      await api.adjustScript(targetId, instruction);
+      const done = await waitForScriptJob(targetId);
       dispatch({
         type: 'scenes/updated',
-        scenes: res.scenes,
-        canUndoScript: res.canUndoScript,
+        scenes: done.scenes,
+        canUndoScript: done.canUndoScript,
       });
-      return res.reply;
+      return done.reply;
     },
-    [api, state.activeProjectId],
+    [api, state.activeProjectId, waitForScriptJob],
+  );
+
+  // Reanuda un job que quedó corriendo (recarga a mitad del turno) o aplica
+  // escenas que ya están en disco pero el estado local no tiene.
+  const resumeScriptJob = React.useCallback(
+    async (projectIdOverride?: string) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return 'idle' as const;
+      const res = await api.getScriptJob(targetId).catch(() => null);
+      if (!res) return 'idle' as const;
+      if (res.job && res.job.status === 'running') {
+        const done = await waitForScriptJob(targetId);
+        dispatch({
+          type: 'scenes/updated',
+          scenes: done.scenes,
+          canUndoScript: done.canUndoScript,
+        });
+        return 'resumed' as const;
+      }
+      if (state.scenes.length === 0 && res.scenes.length > 0) {
+        dispatch({
+          type: 'scenes/updated',
+          scenes: res.scenes,
+          canUndoScript: res.canUndoScript,
+        });
+        return 'resumed' as const;
+      }
+      return 'idle' as const;
+    },
+    [api, state.activeProjectId, state.scenes.length, waitForScriptJob],
   );
 
   const undoScript = React.useCallback(
@@ -545,6 +656,18 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
     [api, state.activeProjectId],
   );
 
+  // Borrador con IA: el turno arma la base y aplica la edición UGC. El
+  // documento llega por ws (document:updated); aquí solo se espera el fin.
+  const generateAiDraft = React.useCallback(
+    async (projectIdOverride?: string) => {
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!targetId) return;
+      await api.generateAiDraft(targetId);
+      await waitForScriptJob(targetId);
+    },
+    [api, state.activeProjectId, waitForScriptJob],
+  );
+
   const dispatchCommand = React.useCallback(
     async (command: ManualEditorCommand) => {
       if (!state.activeProjectId) return;
@@ -606,6 +729,22 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
           createdAt: new Date().toISOString(),
         },
       });
+      // The turn may have rebuilt the timeline while ws events were missed
+      // (background tab, dropped socket): reload the document so the editor
+      // never shows a stale version. Chat turns are appended locally already.
+      try {
+        const detail = await api.getProject(state.activeProjectId);
+        if (detail.document) {
+          dispatch({
+            type: 'document/updated',
+            document: detail.document,
+            canUndo: detail.canUndoDoc,
+            canRedo: detail.canRedoDoc,
+          });
+        }
+      } catch {
+        /* ws events already cover the connected case */
+      }
     },
     [api, state.activeProjectId],
   );
@@ -637,6 +776,7 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       closeProject,
       createProject,
       deleteProject,
+      renameProject,
       refreshBrands,
       createBrand,
       updateBrand,
@@ -660,6 +800,7 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       deleteAttachment,
       generateScript,
       adjustScript,
+      resumeScriptJob,
       undoScript,
       createScene,
       updateScene,
@@ -669,6 +810,7 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       deleteTake,
       generateHookVariants,
       buildDraft,
+      generateAiDraft,
       dispatchCommand,
       undoDocument,
       redoDocument,
@@ -684,6 +826,7 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       closeProject,
       createProject,
       deleteProject,
+      renameProject,
       refreshBrands,
       createBrand,
       updateBrand,
@@ -707,6 +850,7 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       deleteAttachment,
       generateScript,
       adjustScript,
+      resumeScriptJob,
       undoScript,
       createScene,
       updateScene,
@@ -716,6 +860,7 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       deleteTake,
       generateHookVariants,
       buildDraft,
+      generateAiDraft,
       dispatchCommand,
       undoDocument,
       redoDocument,

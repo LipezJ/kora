@@ -11,7 +11,8 @@ import {
   UploadSimple as Upload,
   X,
 } from '@phosphor-icons/react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { brandDraftKey, clearDraft, readDraftValue, writeDraftValue } from '@/lib/use-draft';
 import { Button } from '@/components/ui/button';
 import { ColorPicker } from '@/components/ui/color-picker';
 import { DrawerActionHeader } from '@/components/ui/drawer';
@@ -39,22 +40,52 @@ export interface BrandFormViewProps {
   onSaved: (brand: Brand) => void;
 }
 
+interface BrandFormDraft {
+  name: string;
+  kind: ProjectKind;
+  category: string;
+  accentColor: string;
+  logoPath?: string;
+  colors: string[];
+  fonts: string[];
+  notes: string;
+}
+
 export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewProps) {
   const { api, createBrand, updateBrand, uploadBrandLogo, uploadBrandAsset, deleteBrandAsset } =
     useStudio();
 
   const isEdit = Boolean(initialBrand);
+  // Borrador persistente: si la pestaña se descarta y recarga, lo no guardado
+  // se restaura. Se limpia al guardar.
   const [brandId, setBrandId] = useState<string | null>(initialBrand?.id ?? null);
-  const [name, setName] = useState(initialBrand?.name ?? '');
-  const [kind, setKind] = useState<ProjectKind>(initialBrand?.kind ?? 'product');
-  const [category, setCategory] = useState(initialBrand?.category ?? '');
-  const [accentColor, setAccentColor] = useState(initialBrand?.accentColor ?? PASTEL_SWATCHES[0]!);
-  const [logoPath, setLogoPath] = useState(initialBrand?.logoPath);
-  const [colors, setColors] = useState<string[]>(initialBrand?.colors ?? []);
-  const [fonts, setFonts] = useState<string[]>(initialBrand?.fonts ?? []);
-  const [notes, setNotes] = useState(initialBrand?.notes ?? '');
+  const draftKey = brandDraftKey(brandId ?? initialBrand?.id ?? null);
+  const draftSeed = useRef(readDraftValue<BrandFormDraft | null>(draftKey, null)).current;
+  const [name, setName] = useState(draftSeed?.name ?? initialBrand?.name ?? '');
+  const [kind, setKind] = useState<ProjectKind>(draftSeed?.kind ?? initialBrand?.kind ?? 'product');
+  const [category, setCategory] = useState(draftSeed?.category ?? initialBrand?.category ?? '');
+  const [accentColor, setAccentColor] = useState(
+    draftSeed?.accentColor ?? initialBrand?.accentColor ?? PASTEL_SWATCHES[0]!,
+  );
+  const [logoPath, setLogoPath] = useState(draftSeed?.logoPath ?? initialBrand?.logoPath);
+  const [colors, setColors] = useState<string[]>(draftSeed?.colors ?? initialBrand?.colors ?? []);
+  const [fonts, setFonts] = useState<string[]>(draftSeed?.fonts ?? initialBrand?.fonts ?? []);
+  const [notes, setNotes] = useState(draftSeed?.notes ?? initialBrand?.notes ?? '');
   const [assets, setAssets] = useState(initialBrand?.assets ?? []);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    writeDraftValue(draftKey, {
+      name,
+      kind,
+      category,
+      accentColor,
+      logoPath,
+      colors,
+      fonts,
+      notes,
+    } satisfies BrandFormDraft);
+  }, [draftKey, name, kind, category, accentColor, logoPath, colors, fonts, notes]);
 
   // Color Picker Sheet (Page 31)
   const [colorSheetOpen, setColorSheetOpen] = useState(false);
@@ -204,6 +235,9 @@ export function BrandFormView({ initialBrand, onClose, onSaved }: BrandFormViewP
       const saved = brandId
         ? await updateBrand(brandId, payload)
         : await createBrand(payload);
+      // Guardado en servidor: los borradores (nuevo o existente) ya sobran.
+      clearDraft(brandDraftKey(null));
+      clearDraft(brandDraftKey(saved.id));
       toast.success(isEdit ? 'Cambios guardados' : 'Marca creada');
       onSaved(saved);
     } catch (err) {

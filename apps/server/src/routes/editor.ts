@@ -1,11 +1,13 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { Hono } from 'hono';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { ManualEditorCommandSchema } from '@kora/shared';
 import type { AgentAdapter } from '../agent/codex-adapter';
-import type { DocumentService } from '../engine/document-service';
+import { draftEditCoverageGaps, type DocumentService } from '../engine/document-service';
+import { takeTurnTools } from '../mcp/tool-handlers';
+import type { EditorDocumentV2 } from '@pireel/studio-engine/editor-document/types';
 import type { AsrProvider } from '../providers/asr-groq';
 import { probeMediaFile } from '../providers/media-probe';
 import type { LocalFsStore } from '../storage/fs-store';
@@ -24,6 +26,170 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
   const app = new Hono();
 
   // ---------- Script Generation, Adjustment & Hook Variants (Agent-backed) ----------
+  //
+  // Un turno de guion tarda minutos: el POST responde 202 al instante y el
+  // turno corre en segundo plano con un job por proyecto. Si la pestaña muere
+  // (RAM) o se recarga, el frontend reanuda con GET .../script/job en vez de
+  // lanzar un turno duplicado que coma más RAM/CPU.
+
+  interface ScriptJob {
+    jobId: string;
+    projectId: string;
+    turnId: string;
+    mode: 'script_generate' | 'script_adjust' | 'draft_edit';
+    status: 'running' | 'done' | 'error' | 'interrupted';
+    reply?: string;
+    error?: string;
+    startedAt: number;
+  }
+
+  const scriptJobs = new Map<string, ScriptJob>();
+
+  // Jobs survive server restarts (tsx watch, deploys): the map is backed by
+  // disk. A job still marked running after a restart belongs to a dead
+  // process, so readers report it as interrupted instead of pretending it
+  // finished — the frontend then retries instead of showing stale state.
+  const jobsFilePath = join(store.rootDir, 'script-jobs.json');
+  async function persistJob(job: ScriptJob): Promise<void> {
+    try {
+      const raw = await readFile(jobsFilePath, 'utf8').catch(() => '{}');
+      const all = JSON.parse(raw) as Record<string, ScriptJob>;
+      all[job.projectId] = job;
+      await writeFile(jobsFilePath, JSON.stringify(all));
+    } catch {
+      /* best-effort: memory map stays authoritative */
+    }
+  }
+  async function readStoredJob(projectId: string): Promise<ScriptJob | null> {
+    try {
+      const raw = await readFile(jobsFilePath, 'utf8');
+      const all = JSON.parse(raw) as Record<string, ScriptJob>;
+      return all[projectId] ?? null;
+    } catch {
+      return null;
+    }
+  }
+  async function snapshotScenes(projectId: string) {
+    const updated = await store.getProjectMeta(projectId);
+    return {
+      scenes: updated?.scenes ?? [],
+      canUndoScript: (updated?.scriptHistory.length ?? 0) > 0,
+    };
+  }
+
+  async function runScriptJob(
+    job: ScriptJob,
+    opts: { undoGroupId: string; prompt: string },
+  ): Promise<void> {
+    ws.emit(job.projectId, {
+      event: 'job:progress',
+      payload: { jobId: job.jobId, kind: 'script', status: 'running', progressPct: 10 },
+    });
+    try {
+      const res = await agent.runTurn({
+        projectId: job.projectId,
+        turnId: job.turnId,
+        undoGroupId: opts.undoGroupId,
+        mode: job.mode,
+        prompt: opts.prompt,
+      });
+      let reply = res.reply;
+      // Enforcement loop: prompts alone ship text-only drafts, so verify the
+      // timeline structurally and re-run focused follow-ups (max 3 rounds)
+      // until the gaps close. Raw text boxes must be REPLACED, not kept.
+      if (job.mode === 'draft_edit') {
+        try {
+          for (let round = 0; round < 3; round++) {
+            const doc = await docs.ensureDocument(job.projectId);
+            const metaGap = await store.getProjectMeta(job.projectId);
+            const hasImageRefs = (metaGap?.brief.attachments ?? []).some(
+              (a) => a.kind === 'image',
+            );
+            const gaps = draftEditCoverageGaps(doc as unknown as EditorDocumentV2, { hasImageRefs });
+            if (gaps.length === 0) break;
+            const fix = await agent.runTurn({
+              projectId: job.projectId,
+              turnId: `turn_${nanoid(8)}`,
+              undoGroupId: opts.undoGroupId,
+              mode: 'copilot_chat',
+              prompt:
+                `The draft edit is incomplete (round ${round + 1}/3). Fix ONLY these gaps, preserving everything that already works. Where a gap says REPLACE, delete or restyle the offending clips — adding more on top does not count:\n- ${gaps.join('\n- ')}\n` +
+                'Call get_timeline_state first, apply the missing pieces, then reply in 1 sentence.',
+            });
+            reply = `${reply} Remate: ${fix.reply}`;
+          }
+        } catch (followErr) {
+          reply = `${reply} (remate omitido: ${followErr instanceof Error ? followErr.message : 'falló'})`;
+        }
+      }
+      const snap = await snapshotScenes(job.projectId);
+      job.status = 'done';
+      job.reply = reply;
+      await persistJob(job);
+      ws.emit(job.projectId, {
+        event: 'job:progress',
+        payload: {
+          jobId: job.jobId,
+          kind: 'script',
+          status: 'done',
+          progressPct: 100,
+          result: { scenes: snap.scenes, canUndoScript: snap.canUndoScript, reply },
+        },
+      });
+    } catch (err) {
+      job.status = 'error';
+      job.error = err instanceof Error ? err.message : 'Script job failed';
+      await persistJob(job);
+      ws.emit(job.projectId, {
+        event: 'job:progress',
+        payload: {
+          jobId: job.jobId,
+          kind: 'script',
+          status: 'error',
+          progressPct: 0,
+          error: job.error,
+        },
+      });
+    }
+  }
+
+  function startScriptJob(
+    projectId: string,
+    mode: 'script_generate' | 'script_adjust' | 'draft_edit',
+    prompt: string,
+  ) {
+    const job: ScriptJob = {
+      jobId: `job_${nanoid(8)}`,
+      projectId,
+      turnId: `turn_${nanoid(8)}`,
+      mode,
+      status: 'running',
+      startedAt: Date.now(),
+    };
+    scriptJobs.set(projectId, job);
+    void persistJob(job);
+    void runScriptJob(job, { undoGroupId: `undo_${nanoid(8)}`, prompt });
+    return job;
+  }
+
+  // Estado del último job de guion: el frontend lo usa para reanudar tras
+  // una recarga en vez de generar dos veces.
+  app.get('/api/projects/:id/script/job', async (c) => {
+    const projectId = c.req.param('id');
+    const meta = await store.getProjectMeta(projectId);
+    if (!meta) return c.json({ error: 'Project not found' }, 404);
+    const live = scriptJobs.get(projectId) ?? null;
+    // A stored running job with no live turn died with an old server process.
+    const stored = live ? null : await readStoredJob(projectId);
+    const job =
+      live ?? (stored && stored.status === 'running' ? { ...stored, status: 'interrupted' as const } : stored);
+    const snap = await snapshotScenes(projectId);
+    return c.json({
+      job,
+      scenes: snap.scenes,
+      canUndoScript: snap.canUndoScript,
+    });
+  });
 
   app.post('/api/projects/:id/script/generate', async (c) => {
     const projectId = c.req.param('id');
@@ -32,23 +198,39 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
     const body = await c.req.json().catch(() => ({}));
     const { regenerate } = z.object({ regenerate: z.boolean().optional() }).parse(body);
 
-    const turnId = `turn_${nanoid(8)}`;
-    const undoGroupId = `undo_${nanoid(8)}`;
-    const res = await agent.runTurn({
+    const existing = scriptJobs.get(projectId);
+    if (existing && existing.status === 'running') {
+      const snap = await snapshotScenes(projectId);
+      return c.json(
+        {
+          jobId: existing.jobId,
+          turnId: existing.turnId,
+          status: 'running' as const,
+          scenes: snap.scenes,
+          canUndoScript: snap.canUndoScript,
+        },
+        200,
+      );
+    }
+
+    const job = startScriptJob(
       projectId,
-      turnId,
-      undoGroupId,
-      mode: 'script_generate',
-      prompt: regenerate
+      'script_generate',
+      regenerate
         ? `Regenera el guión completo para el proyecto ${projectId} a partir del brief.`
         : `Genera el guión por escenas para el proyecto ${projectId} a partir del brief.`,
-    });
-    const updated = await store.getProjectMeta(projectId);
-    return c.json({
-      turnId: res.turnId,
-      scenes: updated?.scenes ?? [],
-      canUndoScript: (updated?.scriptHistory.length ?? 0) > 0,
-    });
+    );
+    const snap = await snapshotScenes(projectId);
+    return c.json(
+      {
+        jobId: job.jobId,
+        turnId: job.turnId,
+        status: 'running' as const,
+        scenes: snap.scenes,
+        canUndoScript: snap.canUndoScript,
+      },
+      202,
+    );
   });
 
   app.post('/api/projects/:id/script/adjust', async (c) => {
@@ -57,22 +239,76 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
     if (!meta) return c.json({ error: 'Project not found' }, 404);
     const { instruction } = z.object({ instruction: z.string().min(1) }).parse(await c.req.json());
 
-    const turnId = `turn_${nanoid(8)}`;
-    const undoGroupId = `undo_${nanoid(8)}`;
-    const res = await agent.runTurn({
+    const existing = scriptJobs.get(projectId);
+    if (existing && existing.status === 'running') {
+      const snap = await snapshotScenes(projectId);
+      return c.json(
+        {
+          jobId: existing.jobId,
+          turnId: existing.turnId,
+          status: 'running' as const,
+          reply: '',
+          scenes: snap.scenes,
+          canUndoScript: snap.canUndoScript,
+        },
+        200,
+      );
+    }
+
+    const job = startScriptJob(projectId, 'script_adjust', instruction);
+    const snap = await snapshotScenes(projectId);
+    return c.json(
+      {
+        jobId: job.jobId,
+        turnId: job.turnId,
+        status: 'running' as const,
+        reply: '',
+        scenes: snap.scenes,
+        canUndoScript: snap.canUndoScript,
+      },
+      202,
+    );
+  });
+
+  // Borrador con IA: arma la base desde escenas/tomas y aplica la edición
+  // UGC completa (brief, marca, referencias). Un job por proyecto; si ya hay
+  // uno corriendo se reusa en vez de duplicar.
+  app.post('/api/projects/:id/draft/generate', async (c) => {
+    const projectId = c.req.param('id');
+    const meta = await store.getProjectMeta(projectId);
+    if (!meta) return c.json({ error: 'Project not found' }, 404);
+
+    const existing = scriptJobs.get(projectId);
+    if (existing && existing.status === 'running') {
+      const snap = await snapshotScenes(projectId);
+      return c.json(
+        {
+          jobId: existing.jobId,
+          turnId: existing.turnId,
+          status: 'running' as const,
+          scenes: snap.scenes,
+          canUndoScript: snap.canUndoScript,
+        },
+        200,
+      );
+    }
+
+    const job = startScriptJob(
       projectId,
-      turnId,
-      undoGroupId,
-      mode: 'script_adjust',
-      prompt: instruction,
-    });
-    const updated = await store.getProjectMeta(projectId);
-    return c.json({
-      turnId: res.turnId,
-      reply: res.reply,
-      scenes: updated?.scenes ?? [],
-      canUndoScript: (updated?.scriptHistory.length ?? 0) > 0,
-    });
+      'draft_edit',
+      `Genera el borrador editado del proyecto ${projectId}: arma la base desde las escenas y aplica la edición UGC completa.`,
+    );
+    const snap = await snapshotScenes(projectId);
+    return c.json(
+      {
+        jobId: job.jobId,
+        turnId: job.turnId,
+        status: 'running' as const,
+        scenes: snap.scenes,
+        canUndoScript: snap.canUndoScript,
+      },
+      202,
+    );
   });
 
   app.post('/api/projects/:id/scenes/:sceneId/hook/variants', async (c) => {
@@ -179,10 +415,38 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
       attachmentIds: body.attachmentIds,
     });
 
+    // A chat turn that rebuilt the draft gets the same enforcement as the
+    // draft button: verify coverage once and complete the gaps in place
+    // (the base is already built — never assemble again here).
+    let reply = result.reply;
+    const usedTools = takeTurnTools(turnId);
+    if (usedTools.has('assemble_draft_from_scenes')) {
+      try {
+        const doc = await docs.ensureDocument(projectId);
+        const metaGap = await store.getProjectMeta(projectId);
+        const hasImageRefs = (metaGap?.brief.attachments ?? []).some((a) => a.kind === 'image');
+        const gaps = draftEditCoverageGaps(doc as unknown as EditorDocumentV2, { hasImageRefs });
+        if (gaps.length > 0) {
+          const fix = await agent.runTurn({
+            projectId,
+            turnId: `turn_${nanoid(8)}`,
+            undoGroupId,
+            mode: 'copilot_chat',
+            prompt:
+              `Complete ONLY these gaps in place on the current timeline (do NOT call assemble_draft_from_scenes again):\n- ${gaps.join('\n- ')}\n` +
+              'Call get_timeline_state first, apply the missing pieces, then reply in 1 sentence.',
+          });
+          reply = `${reply} Remate: ${fix.reply}`;
+        }
+      } catch (followErr) {
+        reply = `${reply} (remate omitido: ${followErr instanceof Error ? followErr.message : 'falló'})`;
+      }
+    }
+
     await store.appendChatTurn(projectId, {
       turnId,
       role: 'assistant',
-      message: result.reply,
+      message: reply,
       undoGroupId: result.undoGroupId,
       createdAt: new Date().toISOString(),
     });
@@ -190,7 +454,7 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
     return c.json({
       turnId: result.turnId,
       undoGroupId: result.undoGroupId,
-      reply: result.reply,
+      reply,
       totalChanges: result.totalChanges,
     });
   });

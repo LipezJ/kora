@@ -5,29 +5,38 @@ import {
   type SceneLayoutId,
 } from '@kora/shared';
 import {
+  ArrowRight,
+  ArrowsDownUp,
+  CaretLeft,
   Check,
+  LockSimple,
   Microphone as Mic,
   MusicNotes as Music,
   Palette,
   PencilSimple,
   Sparkle as Sparkles,
+  Sticker,
   TextAa,
   Trash,
   UploadSimple,
   Waveform,
+  X,
 } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import { ColorPicker } from '@/components/ui/color-picker';
 import { DrawerActionHeader } from '@/components/ui/drawer';
+import { LayoutPreviewIcon } from '@/components/ui/empty-state-icons';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/toaster';
 import type { PlaybackClock } from '@/hooks/use-playback-clock';
 import { formatTimecode } from '@/lib/format';
+import { captionDraftKey, clearDraft, hasDraft, hookDraftKey, readDraftValue, useDraft } from '@/lib/use-draft';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 import { evaluatePlaybackFrame, type ParsedTimeline } from './document-parser';
+import { sanitizeOverlayHtml } from './preview-player';
 import type { SelectedClipRef } from './editor-timeline';
 
 export type EditorToolSheet =
@@ -35,6 +44,7 @@ export type EditorToolSheet =
   | 'copilot'
   | 'layout'
   | 'hook'
+  | 'elementos'
   | 'audio'
   | 'voice'
   | 'captions'
@@ -45,16 +55,30 @@ export type EditorToolSheet =
   | 'replace'
   | 'transition';
 
-const LAYOUT_IDS: SceneLayoutId[] = [
-  'fullscreen',
-  'presenter_cutout',
-  'split_screen',
-  'pip_bubble',
-  'text_behind',
-  'reaction_top',
-  'collage_2x2',
-  'collage_3_stack',
-  'montage_sequence',
+/** Server-generated poster for a video asset URL (null when none). */
+const thumbUrlFor = (assetUrl: string | null): string | null =>
+  assetUrl ? assetUrl.replace(/\.mp4(\?.*)?$/i, '.thumb.jpg') : null;
+
+const fmtDur = (sec: number): string => {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+};
+
+const TALKING_HEAD_LAYOUTS: Array<{ id: SceneLayoutId; shortLabel: string }> = [
+  { id: 'fullscreen', shortLabel: 'Completa' },
+  { id: 'presenter_cutout', shortLabel: 'Presenter' },
+  { id: 'split_screen', shortLabel: 'Split' },
+  { id: 'reaction_top', shortLabel: 'Reacción' },
+  { id: 'pip_bubble', shortLabel: 'PiP' },
+  { id: 'text_behind', shortLabel: 'Texto detrás' },
+];
+
+const MULTI_CLIP_LAYOUTS: Array<{ id: SceneLayoutId; shortLabel: string }> = [
+  { id: 'collage_2x2', shortLabel: 'Collage 2×2' },
+  { id: 'collage_3_stack', shortLabel: '3 franjas' },
+  { id: 'montage_sequence', shortLabel: 'Montaje' },
 ];
 
 const HOOK_STYLES = [
@@ -77,6 +101,7 @@ const CAPTION_STYLES = [
   { id: 'classic', label: 'Clásico', preview: 'bg-black/80 text-white' },
   { id: 'pop_yellow', label: 'Pop Amarillo', preview: 'bg-[#fce588] text-[#0b0b0e] font-black' },
   { id: 'karaoke', label: 'Karaoke', preview: 'bg-[#7b4bff] text-white font-black' },
+  { id: 'hormozi', label: 'Hormozi', preview: 'text-[#FFE45C] font-black [text-shadow:2px_2px_0_#0b0b0e]' },
   { id: 'minimal', label: 'Minimal', preview: 'bg-secondary text-foreground font-semibold' },
 ] as const;
 
@@ -105,6 +130,7 @@ const TRANSITION_EFFECTS = [
   { id: 'flash', label: 'Flash' },
   { id: 'zoom', label: 'Zoom' },
   { id: 'whip_pan', label: 'Whip Pan' },
+  { id: 'shake', label: 'Shake' },
 ] as const;
 
 export interface EditorDrawersProps {
@@ -151,8 +177,10 @@ export function EditorDrawers({
   const { api, state, openProject } = useStudio();
   const projectId = state.summary?.id ?? null;
 
-  const [layout, setLayout] = useState<SceneLayoutId>('presenter_cutout');
-  const [autoCutout, setAutoCutout] = useState(true);
+  const [layout, setLayout] = useState<SceneLayoutId>('fullscreen');
+  const [layoutStep, setLayoutStep] = useState<'pick' | 'clips'>('pick');
+  const [autoCutout, setAutoCutout] = useState(false);
+  const [layoutAssetIds, setLayoutAssetIds] = useState<string[]>([]);
 
   const [volumeDb, setVolumeDb] = useState(-6);
   const [fadeInSec, setFadeInSec] = useState(0);
@@ -162,7 +190,11 @@ export function EditorDrawers({
   const [busyJob, setBusyJob] = useState<string | null>(null);
 
   const [editingCaptionId, setEditingCaptionId] = useState<string | null>(null);
-  const [editingCaptionText, setEditingCaptionText] = useState('');
+  // Borrador por subtítulo: sobrevive a recargas de pestaña.
+  const [editingCaptionText, setEditingCaptionText] = useDraft(
+    captionDraftKey(editingCaptionId),
+    '',
+  );
   const [captionTab, setCaptionTab] = useState<'text' | 'font' | 'color'>('text');
   const [captionColor, setCaptionColor] = useState('#FFFFFF');
   const [captionFont, setCaptionFont] = useState('sans');
@@ -219,6 +251,39 @@ export function EditorDrawers({
   useEffect(() => {
     if (sheet === 'layout' || sheet === 'cutout') {
       setAutoCutout(targetCutoutClip?.personMatte ?? false);
+      if (sheet === 'layout' && targetNarrativeClip) {
+        const overlapping = timeline.mediaOverlayClips
+          .filter((c) => c.startSec < targetNarrativeClip.endSec && c.endSec > targetNarrativeClip.startSec)
+          .map((c) => c.assetId);
+        setLayoutAssetIds(overlapping);
+        let derived: SceneLayoutId = 'fullscreen';
+        if (targetNarrativeClip.layoutMode === 'split_bottom') {
+          derived = 'split_screen';
+        } else if (targetNarrativeClip.layoutMode === 'split_top') {
+          derived = 'reaction_top';
+        } else if (targetNarrativeClip.layoutMode === 'presenter_front') {
+          derived = 'presenter_cutout';
+        } else if (overlapping.length >= 4) {
+          derived = 'collage_2x2';
+        } else if (overlapping.length === 3) {
+          derived = 'collage_3_stack';
+        } else if (overlapping.length === 1) {
+          derived = 'pip_bubble';
+        } else if (targetNarrativeClip.personMatte) {
+          derived = 'text_behind';
+        }
+        setLayout(derived);
+        // Si ya hay un layout configurado (con slots de clips), abrir directo en su configuración.
+        const derivedSpec = SCENE_LAYOUT_SPECS[derived];
+        const derivedNeedsClips =
+          (derivedSpec.collageBoxes ? derivedSpec.collageBoxes.length : derivedSpec.pipLayout ? 1 : 0) > 0;
+        const hasConfiguredLayout =
+          targetNarrativeClip.layoutMode === 'split_bottom' ||
+          targetNarrativeClip.layoutMode === 'split_top' ||
+          targetNarrativeClip.layoutMode === 'presenter_front' ||
+          overlapping.length > 0;
+        setLayoutStep(derivedNeedsClips && hasConfiguredLayout ? 'clips' : 'pick');
+      }
     }
     if (sheet === 'audio') {
       setVolumeDb(targetAudioClip?.volumeDb ?? -8);
@@ -257,10 +322,19 @@ export function EditorDrawers({
         .then((res) => setLibraryItems(res.items))
         .catch(() => setLibraryItems([]));
     }
+    if (sheet === 'elementos') {
+      void api
+        .listLibrary({ category: 'hook' })
+        .then((res) => setLibraryItems(res.items))
+        .catch(() => setLibraryItems([]));
+    }
     if (sheet === 'hook') {
       setHookTab('text');
       if (targetGraphicClip) {
-        onHookTextChange(targetGraphicClip.text);
+        // No pisar un borrador sin guardar con el texto viejo del servidor.
+        if (!hasDraft(hookDraftKey(targetGraphicClip.id))) {
+          onHookTextChange(targetGraphicClip.text);
+        }
         onHookLayerChange(targetGraphicClip.personLayer);
         onHookStyleChange(targetGraphicClip.styleId);
         onHookColorChange(targetGraphicClip.color ?? '#FCE588');
@@ -285,21 +359,19 @@ export function EditorDrawers({
     }
   }, [sheet]);
 
-  const handleSaveLayout = async () => {
+  const handleSaveLayout = async (overrideLayout?: SceneLayoutId, overrideAssets?: string[]) => {
     if (!targetNarrativeClip) {
       onClose();
       return;
     }
+    const nextLayout = overrideLayout ?? layout;
+    const nextAssets = overrideAssets ?? layoutAssetIds;
     try {
       await onDispatchCommand({
         type: 'set_clip_layout',
         clipId: targetNarrativeClip.id,
-        layout,
-      });
-      await onDispatchCommand({
-        type: 'set_clip_cutout',
-        clipId: targetNarrativeClip.id,
-        cutoutEnabled: autoCutout,
+        layout: nextLayout,
+        ...(nextAssets.length > 0 ? { assetIds: nextAssets } : {}),
       });
       onClose();
       toast.success('Layout actualizado');
@@ -445,6 +517,7 @@ export function EditorDrawers({
         }
       }
       toast.success('Subtítulo actualizado');
+      clearDraft(captionDraftKey(editingCaptionId));
       onClose();
     } catch (err) {
       toast.error('No se pudo editar el subtítulo', err instanceof Error ? err.message : undefined);
@@ -497,43 +570,322 @@ export function EditorDrawers({
 
   return (
     <>
-      {/* Sheet: Layout */}
+      {/* Sheet: Layout (Claude Design 2-step flow: Paso 1 Elegir Layout -> Paso 2 Asignar Clips) */}
       <Sheet open={sheet === 'layout'} onOpenChange={(o) => !o && onClose()}>
         <SheetContent side="bottom">
-          <DrawerActionHeader
-            title="Layout"
-            onCancel={onClose}
-            onConfirm={() => void handleSaveLayout()}
-          />
+          {(() => {
+            const spec = SCENE_LAYOUT_SPECS[layout];
+            const maxSlots = spec.collageBoxes
+              ? spec.collageBoxes.length
+              : spec.pipLayout
+                ? 1
+                : 0;
+            const needsClipsStep = maxSlots > 0;
+            const secondaryAssets = projectVideoAssets.filter(
+              (a) => a.id !== targetNarrativeClip?.assetId,
+            );
+            const selectableAssets =
+              secondaryAssets.length > 0 && maxSlots === 1 ? secondaryAssets : projectVideoAssets;
 
-          <div className="grid grid-cols-2 gap-2.5">
-            {LAYOUT_IDS.map((id) => {
-              const active = layout === id;
+            const handleNextFromPick = () => {
+              if (needsClipsStep) {
+                if (layoutAssetIds.length === 0 && selectableAssets[0]) {
+                  setLayoutAssetIds(
+                    maxSlots === 1
+                      ? [selectableAssets[0].id]
+                      : selectableAssets.slice(0, maxSlots).map((a) => a.id),
+                  );
+                }
+                setLayoutStep('clips');
+              } else {
+                void handleSaveLayout(layout, []);
+              }
+            };
+
+            if (layoutStep === 'pick') {
               return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setLayout(id)}
-                  className={cn(
-                    'flex flex-col items-center gap-2 rounded-2xl border p-3 text-center transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer',
-                    active
-                      ? 'border-foreground bg-secondary text-foreground'
-                      : 'border-border bg-secondary/40 text-foreground/85',
-                  )}
-                >
-                  <div className="flex h-9 w-6 items-center justify-center rounded-md border border-border bg-[#262030]">
-                    <div className="h-3 w-3 rounded-full bg-[#d8a788]" />
+                <div className="flex flex-col gap-4">
+                  {/* Header diseño: título + botón circular con flecha */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="text-[17px] font-bold tracking-tight text-foreground">
+                        Layouts
+                      </h3>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {targetNarrativeClip
+                          ? `${spec.label} · desde ${formatTimecode(targetNarrativeClip.startSec)}`
+                          : spec.label}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={needsClipsStep ? 'Continuar a elegir clips' : 'Aplicar layout'}
+                      onClick={handleNextFromPick}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-foreground text-background shadow-sm transition-transform active:scale-95 cursor-pointer"
+                    >
+                      <ArrowRight className="size-5" weight="bold" />
+                    </button>
                   </div>
-                  <span className="text-xs font-medium">{SCENE_LAYOUT_SPECS[id].label}</span>
-                </button>
-              );
-            })}
-          </div>
 
-          <div className="flex items-center justify-between rounded-2xl bg-secondary/50 px-3.5 py-3">
-            <span className="text-sm font-medium">Quitar fondo automáticamente</span>
-            <Switch checked={autoCutout} onCheckedChange={setAutoCutout} />
-          </div>
+                  {/* Section 1: Talking head */}
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold text-muted-foreground">Talking head</div>
+                    <div className="flex gap-2.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+                      {TALKING_HEAD_LAYOUTS.map((item) => {
+                        const active = layout === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setLayout(item.id)}
+                            className="flex shrink-0 flex-col items-center gap-1.5 cursor-pointer group"
+                          >
+                            <div
+                              className={cn(
+                                'flex h-[74px] w-[66px] items-center justify-center rounded-2xl border transition-all duration-150 active:scale-95',
+                                active
+                                  ? 'border-2 border-foreground bg-secondary shadow-sm'
+                                  : 'border-border/70 bg-secondary/45 group-hover:bg-secondary/70',
+                              )}
+                            >
+                              <LayoutPreviewIcon layout={item.id} />
+                            </div>
+                            <span
+                              className={cn(
+                                'text-[11px] font-medium leading-tight',
+                                active ? 'font-semibold text-foreground' : 'text-muted-foreground',
+                              )}
+                            >
+                              {item.shortLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Section 2: Multi-clip · 2 a 4 clips */}
+                  <div className="space-y-2">
+                    <div className="flex items-baseline gap-1.5 text-xs">
+                      <span className="font-semibold text-muted-foreground">Multi-clip</span>
+                      <span className="text-muted-foreground/60">· 2 a 4 clips</span>
+                    </div>
+                    <div className="flex gap-2.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+                      {MULTI_CLIP_LAYOUTS.map((item) => {
+                        const active = layout === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setLayout(item.id)}
+                            className="flex shrink-0 flex-col items-center gap-1.5 cursor-pointer group"
+                          >
+                            <div
+                              className={cn(
+                                'flex h-[74px] w-[66px] items-center justify-center rounded-2xl border transition-all duration-150 active:scale-95',
+                                active
+                                  ? 'border-2 border-foreground bg-secondary shadow-sm'
+                                  : 'border-border/70 bg-secondary/45 group-hover:bg-secondary/70',
+                              )}
+                            >
+                              <LayoutPreviewIcon layout={item.id} />
+                            </div>
+                            <span
+                              className={cn(
+                                'text-[11px] font-medium leading-tight',
+                                active ? 'font-semibold text-foreground' : 'text-muted-foreground',
+                              )}
+                            >
+                              {item.shortLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            // Paso 2: Asignar clips al layout elegido (Split-screen, Reacción, Presenter, PiP, Collage)
+            const isSplitPair = layout === 'split_screen' || layout === 'reaction_top';
+            const editableZoneLabel =
+              layout === 'split_screen'
+                ? 'Arriba'
+                : layout === 'reaction_top'
+                  ? 'Abajo'
+                  : layout === 'presenter_cutout'
+                    ? 'Fondo'
+                    : 'Burbuja / Overlay';
+            const lockedZoneLabel =
+              layout === 'reaction_top' ? 'Arriba · Tú' : 'Abajo · Tú';
+
+            return (
+              <div className="flex flex-col gap-4">
+                {/* Step 2 Header diseño: < Título + botón circular con check */}
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    aria-label="Volver a layouts"
+                    onClick={() => setLayoutStep('pick')}
+                    className="inline-flex min-w-0 items-center gap-0.5 text-[17px] font-bold tracking-tight text-foreground active:opacity-70 cursor-pointer"
+                  >
+                    <CaretLeft className="size-5 shrink-0" weight="bold" />
+                    <span className="truncate">{spec.label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Confirmar layout"
+                    onClick={() => void handleSaveLayout(layout, layoutAssetIds)}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-foreground text-background shadow-sm transition-transform active:scale-95 cursor-pointer"
+                  >
+                    <Check className="size-5" weight="bold" />
+                  </button>
+                </div>
+
+                {/* Sub-header según diseño: zona editable + Invertir / hint de intercambio */}
+                {maxSlots === 1 ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[13px] text-muted-foreground">
+                      Elige el clip de{' '}
+                      <span className="font-bold text-foreground">{editableZoneLabel}</span>
+                    </span>
+                    {isSplitPair ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLayout((prev) =>
+                            prev === 'split_screen' ? 'reaction_top' : 'split_screen',
+                          )
+                        }
+                        aria-label="Invertir split"
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-secondary px-3.5 py-2 text-xs font-semibold text-foreground transition-transform active:scale-95 cursor-pointer"
+                      >
+                        <ArrowsDownUp className="size-3.5" weight="bold" />
+                        <span>Invertir</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-muted-foreground">
+                      Arrastra una celda para intercambiar
+                    </span>
+                    <span className="shrink-0 font-semibold tabular-nums text-foreground/80">
+                      {layoutAssetIds.length} de {selectableAssets.length}
+                    </span>
+                  </div>
+                )}
+
+                {/* 9:16 Video Thumbnail Picker */}
+                <div className="flex gap-2.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+                  {selectableAssets.map((asset) => {
+                    const idx = layoutAssetIds.indexOf(asset.id);
+                    const picked = idx >= 0;
+                    const thumb = thumbUrlFor(asset.url);
+                    return (
+                      <button
+                        key={asset.id}
+                        type="button"
+                        onClick={() => {
+                          if (maxSlots === 1) {
+                            setLayoutAssetIds([asset.id]);
+                          } else {
+                            setLayoutAssetIds((prev) =>
+                              picked
+                                ? prev.filter((x) => x !== asset.id)
+                                : prev.length < maxSlots
+                                  ? [...prev, asset.id]
+                                  : [...prev.slice(1), asset.id],
+                            );
+                          }
+                        }}
+                        className="flex w-[74px] shrink-0 flex-col items-start gap-1.5 cursor-pointer"
+                      >
+                        <div
+                          className={cn(
+                            'relative h-[106px] w-[74px] overflow-hidden rounded-xl border bg-secondary/70 transition-all active:scale-95',
+                            picked
+                              ? 'border-2 border-foreground shadow-sm'
+                              : 'border-border/60 opacity-85 hover:opacity-100',
+                          )}
+                        >
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt={asset.label}
+                              className="h-full w-full object-cover"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLImageElement).style.display = 'none';
+                              }}
+                            />
+                          ) : null}
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/15" />
+
+                          {picked && maxSlots === 1 ? (
+                            <span className="absolute top-1.5 left-1.5 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-black shadow">
+                              {editableZoneLabel}
+                            </span>
+                          ) : null}
+
+                          {picked && maxSlots > 1 ? (
+                            <span className="absolute top-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[11px] font-bold text-white ring-1 ring-white/30">
+                              {idx + 1}
+                            </span>
+                          ) : null}
+
+                          <span className="absolute right-1.5 bottom-1 text-[10px] font-semibold tabular-nums text-white/95">
+                            {fmtDur(asset.durationSec)}
+                          </span>
+                        </div>
+                        <span
+                          className={cn(
+                            'w-full truncate text-left text-[11px]',
+                            picked ? 'font-semibold text-foreground' : 'text-muted-foreground',
+                          )}
+                        >
+                          {asset.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Locked Primary Spine Row + Invert Button (matches Claude Design page 60) */}
+                {maxSlots === 1 ? (
+                  <div className="space-y-3 border-t border-border/60 pt-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex flex-col gap-0.5">
+                          <span
+                            className={cn(
+                              'h-2.5 w-3.5 rounded-[2px]',
+                              layout === 'reaction_top' ? 'bg-foreground' : 'bg-muted-foreground/35',
+                            )}
+                          />
+                          <span
+                            className={cn(
+                              'h-2.5 w-3.5 rounded-[2px]',
+                              layout === 'reaction_top' ? 'bg-muted-foreground/35' : 'bg-foreground',
+                            )}
+                          />
+                        </div>
+                        <div>
+                          <div className="text-sm font-bold leading-tight text-foreground">
+                            {lockedZoneLabel}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            Tu línea principal, no se cambia
+                          </div>
+                        </div>
+                      </div>
+                      <LockSimple className="size-4 shrink-0 text-muted-foreground/70" />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })()}
         </SheetContent>
       </Sheet>
 
@@ -688,6 +1040,111 @@ export function EditorDrawers({
               showHexInput={false}
             />
           ) : null}
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Elementos (stickers, burbujas, flechas de tu librería, sin salir del editor) */}
+      <Sheet open={sheet === 'elementos'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          {(() => {
+            const replaceClip =
+              selectedClip?.kind === 'graphic'
+                ? (timeline.graphicClips.find((c) => c.id === selectedClip.id)?.html
+                  ? timeline.graphicClips.find((c) => c.id === selectedClip.id)
+                  : null)
+                : null;
+            const placeElement = (item: LibraryItem) => {
+              const html = item.element?.innerHtml?.trim();
+              if (!html) {
+                toast.error('Ese recurso no tiene contenido para colocar');
+                return;
+              }
+              if (replaceClip) {
+                void onDispatchCommand({
+                  type: 'update_text_block',
+                  clipId: replaceClip.id,
+                  text: item.name,
+                  html,
+                }).then(() => {
+                  onClose();
+                  toast.success('Elemento cambiado');
+                });
+              } else {
+                void onDispatchCommand({
+                  type: 'add_element_from_library',
+                  libraryItemId: item.id,
+                  startSec: Number(clock.getCurrentSec().toFixed(2)),
+                  durationSec: 3,
+                }).then(() => {
+                  toast.success(`"${item.name}" añadido`);
+                });
+              }
+            };
+            return (
+              <div className="flex flex-col gap-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-[17px] font-bold tracking-tight text-foreground">
+                      Elementos
+                    </h3>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {replaceClip
+                        ? 'Toca para cambiar el elemento seleccionado'
+                        : `Se coloca en ${formatTimecode(currentSec)} · arrástralo en el preview`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Cerrar elementos"
+                    onClick={onClose}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-foreground text-background shadow-sm transition-transform active:scale-95 cursor-pointer"
+                  >
+                    <X className="size-5" weight="bold" />
+                  </button>
+                </div>
+
+                {libraryItems.length > 0 ? (
+                  <div className="grid max-h-64 grid-cols-3 gap-2.5 overflow-y-auto pb-1">
+                    {libraryItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => placeElement(item)}
+                        className="flex flex-col items-stretch gap-1.5 cursor-pointer group"
+                      >
+                        <div className="relative flex h-[92px] items-center justify-center overflow-hidden rounded-2xl border border-border/70 bg-secondary/45 transition-all active:scale-95 group-hover:bg-secondary/70">
+                          {item.element?.innerHtml?.trim() ? (
+                            <div
+                              aria-hidden
+                              className="pointer-events-none flex h-full w-full items-center justify-center overflow-hidden"
+                            >
+                              <div
+                                className="origin-center scale-[0.28]"
+                                style={{ width: 360 }}
+                                dangerouslySetInnerHTML={{
+                                  __html: sanitizeOverlayHtml(item.element.innerHtml),
+                                }}
+                              />
+                            </div>
+                          ) : (
+                            <Sticker className="size-6 text-muted-foreground" weight="bold" />
+                          )}
+                        </div>
+                        <span className="truncate text-center text-[11px] font-medium text-muted-foreground">
+                          {item.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                    Aún no tienes elementos. Guarda burbujas, stickers y flechas en tu librería
+                    para colocarlas aquí sin salir del editor.
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </SheetContent>
       </Sheet>
 
@@ -979,7 +1436,8 @@ export function EditorDrawers({
                             onClick={() => {
                               clock.seek(cap.startSec + 0.05);
                               setEditingCaptionId(cap.id);
-                              setEditingCaptionText(cap.text);
+                              // Restaura borrador sin guardar antes que el texto viejo.
+                              setEditingCaptionText(readDraftValue(captionDraftKey(cap.id), cap.text));
                             }}
                             className="flex items-center justify-between gap-2 text-left cursor-pointer"
                           >
@@ -1087,28 +1545,48 @@ export function EditorDrawers({
             <span className="text-xs font-medium text-muted-foreground">
               Añadir clip del proyecto como overlay aquí ({formatTimecode(currentSec)})
             </span>
-            <div className="flex max-h-36 flex-col gap-1.5 overflow-y-auto">
-              {projectVideoAssets.map((asset) => (
-                <button
-                  key={asset.id}
-                  type="button"
-                  onClick={() => {
-                    void onDispatchCommand({
-                      type: 'add_overlay_media',
-                      assetId: asset.id,
-                      startSec: Number(clock.getCurrentSec().toFixed(2)),
-                      durationSec: Math.min(4, Math.max(1.5, asset.durationSec || 3)),
-                    }).then(() => {
-                      onClose();
-                      toast.success('Overlay añadido');
-                    });
-                  }}
-                  className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-left text-xs font-medium hover:bg-secondary/60 cursor-pointer"
-                >
-                  <span className="truncate">{asset.label}</span>
-                  <span className="font-semibold text-ai">Añadir</span>
-                </button>
-              ))}
+            <div className="flex gap-2.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+              {projectVideoAssets.map((asset) => {
+                const thumb = thumbUrlFor(asset.url);
+                return (
+                  <button
+                    key={asset.id}
+                    type="button"
+                    onClick={() => {
+                      void onDispatchCommand({
+                        type: 'add_overlay_media',
+                        assetId: asset.id,
+                        startSec: Number(clock.getCurrentSec().toFixed(2)),
+                        durationSec: Math.min(4, Math.max(1.5, asset.durationSec || 3)),
+                      }).then(() => {
+                        onClose();
+                        toast.success('Overlay añadido');
+                      });
+                    }}
+                    className="flex w-[74px] shrink-0 flex-col items-start gap-1.5 cursor-pointer"
+                  >
+                    <div className="relative h-[106px] w-[74px] overflow-hidden rounded-xl border border-border/60 bg-secondary/70 opacity-85 transition-all active:scale-95 hover:opacity-100">
+                      {thumb ? (
+                        <img
+                          src={thumb}
+                          alt={asset.label}
+                          className="h-full w-full object-cover"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).style.display = 'none';
+                          }}
+                        />
+                      ) : null}
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/15" />
+                      <span className="absolute right-1.5 bottom-1 text-[10px] font-semibold tabular-nums text-white/95">
+                        {fmtDur(asset.durationSec)}
+                      </span>
+                    </div>
+                    <span className="w-full truncate text-left text-[11px] text-muted-foreground">
+                      {asset.label}
+                    </span>
+                  </button>
+                );
+              })}
               {libraryItems.map((item) => (
                 <button
                   key={item.id}
@@ -1124,10 +1602,29 @@ export function EditorDrawers({
                       toast.success(`"${item.name}" añadido`);
                     });
                   }}
-                  className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-left text-xs font-medium hover:bg-secondary/60 cursor-pointer"
+                  className="flex w-[74px] shrink-0 flex-col items-start gap-1.5 cursor-pointer"
                 >
-                  <span className="truncate">{item.name}</span>
-                  <span className="font-semibold text-ai">Librería</span>
+                  <div className="relative flex h-[106px] w-[74px] items-center justify-center overflow-hidden rounded-xl border border-border/60 bg-secondary/70 opacity-85 transition-all active:scale-95 hover:opacity-100">
+                    {item.previewImagePath ? (
+                      <img
+                        src={api.getLibraryAssetUrl(item.previewImagePath.replace(/^library\/assets\//, ''))}
+                        alt={item.name}
+                        className="h-full w-full object-cover"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                    ) : (
+                      <Sparkles className="size-6 text-muted-foreground" weight="bold" />
+                    )}
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/15" />
+                    <span className="absolute top-1.5 left-1.5 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-black shadow">
+                      Librería
+                    </span>
+                  </div>
+                  <span className="w-full truncate text-left text-[11px] text-muted-foreground">
+                    {item.name}
+                  </span>
                 </button>
               ))}
             </div>
@@ -1322,29 +1819,71 @@ export function EditorDrawers({
         <SheetContent side="bottom">
           <DrawerActionHeader title="Reemplazar clip" onCancel={onClose} onConfirm={onClose} />
 
-          <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
-            {projectVideoAssets.map((asset) => (
-              <button
-                key={asset.id}
-                type="button"
-                onClick={() => {
-                  const targetId = selectedClip?.id ?? targetNarrativeClip?.id;
-                  if (!targetId) return;
-                  void onDispatchCommand({
-                    type: 'replace_clip_asset',
-                    clipId: targetId,
-                    assetId: asset.id,
-                  }).then(() => {
-                    onClose();
-                    toast.success('Clip reemplazado');
-                  });
-                }}
-                className="flex items-center justify-between rounded-xl border border-border bg-background px-3.5 py-2.5 text-left text-xs font-medium hover:bg-secondary/60 cursor-pointer"
-              >
-                <span className="truncate">{asset.label}</span>
-                <span className="font-semibold text-ai">Usar</span>
-              </button>
-            ))}
+          <div className="flex gap-2.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+            {projectVideoAssets.map((asset) => {
+              const thumb = thumbUrlFor(asset.url);
+              const targetId = selectedClip?.id ?? targetNarrativeClip?.id;
+              const targetAssetId =
+                timeline.narrativeClips.find((c) => c.id === targetId)?.assetId ??
+                timeline.mediaOverlayClips.find((c) => c.id === targetId)?.assetId;
+              const isCurrent = targetAssetId != null && targetAssetId === asset.id;
+              return (
+                <button
+                  key={asset.id}
+                  type="button"
+                  onClick={() => {
+                    const targetId = selectedClip?.id ?? targetNarrativeClip?.id;
+                    if (!targetId) return;
+                    void onDispatchCommand({
+                      type: 'replace_clip_asset',
+                      clipId: targetId,
+                      assetId: asset.id,
+                    }).then(() => {
+                      onClose();
+                      toast.success('Clip reemplazado');
+                    });
+                  }}
+                  className="flex w-[74px] shrink-0 flex-col items-start gap-1.5 cursor-pointer"
+                >
+                  <div
+                    className={cn(
+                      'relative h-[106px] w-[74px] overflow-hidden rounded-xl border bg-secondary/70 transition-all active:scale-95',
+                      isCurrent
+                        ? 'border-2 border-foreground shadow-sm'
+                        : 'border-border/60 opacity-85 hover:opacity-100',
+                    )}
+                  >
+                    {thumb ? (
+                      <img
+                        src={thumb}
+                        alt={asset.label}
+                        className="h-full w-full object-cover"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                    ) : null}
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/15" />
+                    {isCurrent ? (
+                      <span className="absolute top-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-foreground text-background shadow">
+                        <Check className="size-3" weight="bold" />
+                      </span>
+                    ) : null}
+                    <span className="absolute right-1.5 bottom-1 text-[10px] font-semibold tabular-nums text-white/95">
+                      {fmtDur(asset.durationSec)}
+                    </span>
+                  </div>
+                  <span
+                    className={cn(
+                      'w-full truncate text-left text-[11px]',
+                      isCurrent ? 'font-semibold text-foreground' : 'text-muted-foreground',
+                    )}
+                  >
+                    {asset.label}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </SheetContent>
       </Sheet>

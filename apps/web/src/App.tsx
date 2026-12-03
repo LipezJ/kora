@@ -158,6 +158,9 @@ function ProjectWizardRoute({ step }: { step: 1 | 2 | 3 }) {
         onClose={() => navigate('/projects')}
         onCreateNewBrand={() => navigate('/brands/new?returnTo=wizard')}
         onScriptReady={() => goToStep(2)}
+        onVideoReady={() => {
+          if (resolvedId) navigate(`/projects/${encodeURIComponent(resolvedId)}/editor`);
+        }}
         onSelectStep={goToStep}
         onReturnToEditor={returnToEditor}
       />

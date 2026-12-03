@@ -25,7 +25,22 @@ export interface EditableSceneItem {
   recordingHint: string;
   targetDurationSec: number;
   requiresRecording?: boolean;
+  layout?: string;
+  voiceover?: boolean;
+  graphicCard?: boolean;
 }
+
+const SHOT_LABELS: Record<string, string> = {
+  fullscreen: 'Plano',
+  presenter_cutout: 'Recorte',
+  split_screen: 'Split',
+  pip_bubble: 'PiP',
+  text_behind: 'Texto detrás',
+  reaction_top: 'Reacción',
+  collage_2x2: 'Collage',
+  collage_3_stack: 'Stack',
+  montage_sequence: 'Montaje',
+};
 
 export interface SceneCardListProps {
   scenes: EditableSceneItem[];
@@ -76,6 +91,15 @@ export function SceneCardList({ scenes, onEditScene, onAddScene }: SceneCardList
               <p className="text-sm text-muted-foreground">Toca para escribir lo que dices…</p>
             )}
 
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex h-6 items-center rounded-full bg-secondary px-2.5 text-[11px] font-semibold text-foreground/85">
+                {scene.graphicCard ? 'Tarjeta' : (SHOT_LABELS[scene.layout ?? ''] ?? 'Plano')}
+              </span>
+              <span className="inline-flex h-6 items-center rounded-full bg-secondary px-2.5 text-[11px] font-semibold text-foreground/85">
+                {scene.voiceover ? 'Voz en off' : scene.requiresRecording === false ? 'Entregado' : 'A cámara'}
+              </span>
+            </div>
+
             {scene.recordingHint ? (
               <div
                 className="flex items-start gap-2.5 rounded-2xl px-3.5 py-3"
@@ -101,11 +125,14 @@ export function SceneCardList({ scenes, onEditScene, onAddScene }: SceneCardList
   );
 }
 
+export type SceneShotType = 'camera' | 'voiceover' | 'card';
+
 export interface SceneEditDrawerProps {
   open: boolean;
   mode: 'edit' | 'create';
   sceneIndex: number;
   requiresRecording?: boolean;
+  shotType?: SceneShotType;
   title: string;
   spokenText: string;
   recordingHint: string;
@@ -115,16 +142,24 @@ export interface SceneEditDrawerProps {
   onChangeSpokenText: (value: string) => void;
   onChangeRecordingHint: (value: string) => void;
   onChangeDurationSec: (value: number) => void;
+  onChangeShotType?: (value: SceneShotType) => void;
   onQuickRewrite?: (style: 'reescribir' | 'corto' | 'divertido') => void;
   onCancel: () => void;
   onConfirm: () => void;
 }
+
+const SHOT_TYPE_OPTIONS: Array<{ id: SceneShotType; label: string; hint: string }> = [
+  { id: 'camera', label: 'Cámara', hint: 'Te grabas hablando' },
+  { id: 'voiceover', label: 'Voz en off', hint: 'Tu voz sobre B-roll' },
+  { id: 'card', label: 'Tarjeta', hint: 'Diseño full-screen, sin grabar' },
+];
 
 export function SceneEditDrawer({
   open,
   mode,
   sceneIndex,
   requiresRecording = true,
+  shotType = 'camera',
   title,
   spokenText,
   recordingHint,
@@ -134,6 +169,7 @@ export function SceneEditDrawer({
   onChangeSpokenText,
   onChangeRecordingHint,
   onChangeDurationSec,
+  onChangeShotType,
   onQuickRewrite,
   onCancel,
   onConfirm,
@@ -155,6 +191,29 @@ export function SceneEditDrawer({
         />
 
         <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">Tipo de plano</span>
+            <div className="grid grid-cols-3 gap-2">
+              {SHOT_TYPE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeShotType?.(opt.id)}
+                  className={
+                    shotType === opt.id
+                      ? 'flex flex-col items-center gap-0.5 rounded-2xl border border-primary bg-primary/10 px-2 py-2.5 cursor-pointer'
+                      : 'flex flex-col items-center gap-0.5 rounded-2xl border border-border bg-card px-2 py-2.5 cursor-pointer'
+                  }
+                >
+                  <span className="text-[13px] font-semibold text-foreground">{opt.label}</span>
+                  <span className="text-center text-[10.5px] leading-tight text-muted-foreground">
+                    {opt.hint}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
           {mode === 'create' ? (
             <label className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-muted-foreground">Nombre</span>

@@ -1,14 +1,19 @@
 import type { BrandSummary, Scene, SceneTake } from '@kora/shared';
+import { getSceneReadiness } from '@kora/shared';
 import {
   CaretLeft,
   CaretRight,
   Check,
   CircleNotch as Loader2,
   Image as ImageIcon,
+  Microphone as MicIcon,
+  Plus,
   Sparkle as Sparkles,
+  Sticker as StickerIcon,
   Tag,
   Trash,
   VideoCamera,
+  X,
 } from '@phosphor-icons/react';
 import { FileInput, FileInputTrigger } from '@ui-sdk/react/file-input';
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
@@ -39,7 +44,9 @@ export function ScenesStep({
   onBuildDraft,
   onReturnToEditor,
 }: ScenesStepProps) {
-  const { state, api, uploadTake, selectTake, deleteTake, buildDraft } = useStudio();
+  const { state, api, uploadTake, selectTake, deleteTake, generateAiDraft, updateScene, uploadAttachment, openProject } =
+    useStudio();
+  const [attaching, setAttaching] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [building, setBuilding] = useState(false);
@@ -64,7 +71,43 @@ export function ScenesStep({
     (b) => b.id === state.summary?.brandId,
   );
   const hasAnyTake = scenes.some((s) => s.takes.length > 0);
-  const allReady = scenes.length > 0 && scenes.every((s) => !s.requiresRecording || s.takes.length > 0);
+  const allReady = scenes.length > 0 && scenes.every((s) => getSceneReadiness(s) === 'ready');
+
+  const sceneDeliveredIds = activeScene?.deliveredClipIds ?? [];
+  const sceneDelivered = (state.brief?.attachments ?? []).filter((a) =>
+    sceneDeliveredIds.includes(a.id),
+  );
+  const isVoiceScene = activeScene?.voiceover === true;
+  const isCardScene = activeScene?.graphicCard === true;
+
+  const handleAttachDelivered = async (files: File[]) => {
+    const file = files[0];
+    if (!file || !activeScene) return;
+    setAttaching(true);
+    try {
+      const att = await uploadAttachment(file, { role: 'delivered_clip' });
+      if (!att) throw new Error('sin respuesta del servidor');
+      await updateScene(activeScene.id, {
+        deliveredClipIds: [...(activeScene.deliveredClipIds ?? []), att.id],
+      });
+      toast.success(`${att.label} adjuntado a la escena`);
+    } catch (err) {
+      toast.error('No se pudo adjuntar el clip', err instanceof Error ? err.message : undefined);
+    } finally {
+      setAttaching(false);
+    }
+  };
+
+  const handleDetachDelivered = async (attachmentId: string) => {
+    if (!activeScene) return;
+    try {
+      await updateScene(activeScene.id, {
+        deliveredClipIds: (activeScene.deliveredClipIds ?? []).filter((id) => id !== attachmentId),
+      });
+    } catch (err) {
+      toast.error('No se pudo quitar el clip', err instanceof Error ? err.message : undefined);
+    }
+  };
 
   const handleUploadTakeFile = async (sceneId: string, file: File) => {
     setUploading(true);
@@ -87,7 +130,11 @@ export function ScenesStep({
   const handleBuild = async () => {
     setBuilding(true);
     try {
-      await buildDraft({ removeSilences: true });
+      await generateAiDraft();
+      // Reload from the server before entering: ws events may have been
+      // missed while the tab was in the background.
+      if (state.activeProjectId) await openProject(state.activeProjectId);
+      toast.success('Borrador generado con IA');
       onBuildDraft();
     } catch (err) {
       toast.error('No se pudo generar el borrador', err instanceof Error ? err.message : undefined);
@@ -160,7 +207,7 @@ export function ScenesStep({
             >
               {scenes.map((scene, idx) => {
                 const isCurrent = idx === activeIndex;
-                const isDone = !scene.requiresRecording || scene.takes.length > 0;
+                const isDone = getSceneReadiness(scene) === 'ready';
                 return (
                   <button
                     key={scene.id}
@@ -210,6 +257,24 @@ export function ScenesStep({
                 <VideoCamera className="mt-0.5 size-4 shrink-0 opacity-85" />
                 <p className="text-[14px] font-medium leading-snug">
                   {activeScene.recordingHint}
+                </p>
+              </div>
+            ) : null}
+
+            {isVoiceScene ? (
+              <div className="mt-3 flex items-start gap-2.5 rounded-2xl border border-[var(--ai-border)] bg-ai-surface px-4 py-3.5">
+                <MicIcon className="mt-0.5 size-4 shrink-0 text-ai" />
+                <p className="text-[13.5px] font-medium leading-snug text-foreground">
+                  Voz en off: graba solo tu voz, el video sale de los clips adjuntos de abajo.
+                </p>
+              </div>
+            ) : null}
+
+            {isCardScene ? (
+              <div className="mt-3 flex items-start gap-2.5 rounded-2xl border border-border bg-card px-4 py-3.5">
+                <StickerIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <p className="text-[13.5px] font-medium leading-snug text-foreground">
+                  Tarjeta diseñada: no se graba nada, se compone en el editor.
                 </p>
               </div>
             ) : null}
@@ -315,7 +380,49 @@ export function ScenesStep({
                     </span>
                   </button>
                 ) : null}
+
+                {/* Adjuntar clip entregado (B-roll / demo de la escena) */}
+                <FileInput
+                  accept="video/*,image/*"
+                  onValueChange={(files) => void handleAttachDelivered(files)}
+                >
+                  <FileInputTrigger
+                    aria-label="Adjuntar clip entregado"
+                    className="flex h-[136px] w-[84px] shrink-0 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border bg-card px-2 text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+                  >
+                    <Plus className="size-5 text-foreground/85" />
+                    <span className="text-[12px] font-medium text-foreground/90">Adjuntar</span>
+                  </FileInputTrigger>
+                </FileInput>
               </div>
+
+              {attaching ? (
+                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Adjuntando…
+                </span>
+              ) : null}
+
+              {sceneDelivered.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {sceneDelivered.map((att) => (
+                    <span
+                      key={att.id}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-full bg-secondary pl-3 pr-1.5 text-[12px] font-medium text-foreground"
+                    >
+                      <span className="max-w-[140px] truncate">{att.label}</span>
+                      <button
+                        type="button"
+                        aria-label={`Quitar ${att.label}`}
+                        onClick={() => void handleDetachDelivered(att.id)}
+                        className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </section>
           </main>
 
@@ -329,7 +436,8 @@ export function ScenesStep({
 
                 return (
                   <>
-                    {/* Top Full-Width Record CTA */}
+                    {/* Top Full-Width Record CTA (las tarjetas no se graban) */}
+                    {isCardScene ? null : (
                     <button
                       type="button"
                       disabled={uploading || building}
@@ -342,8 +450,15 @@ export function ScenesStep({
                       )}
                     >
                       <span className="h-3.5 w-3.5 rounded-full bg-[#ff2d55]" />
-                      <span>{hasTakes ? 'Grabar otra toma' : 'Grabar esta escena'}</span>
+                      <span>
+                        {hasTakes
+                          ? 'Grabar otra toma'
+                          : isVoiceScene
+                            ? 'Grabar tu voz'
+                            : 'Grabar esta escena'}
+                      </span>
                     </button>
+                    )}
 
                     {/* Bottom Navigation / Draft Row */}
                     {onReturnToEditor ? (
@@ -382,7 +497,7 @@ export function ScenesStep({
                           ) : (
                             <Sparkles className="size-4 text-ai" weight="fill" />
                           )}
-                          <span>{building ? 'Regenerando borrador...' : 'Regenerar borrador'}</span>
+                          <span>{building ? 'Editando con IA...' : 'Regenerar borrador con IA'}</span>
                         </button>
                       </div>
                     ) : isLastScene ? (
@@ -409,7 +524,7 @@ export function ScenesStep({
                           ) : (
                             <Sparkles className="size-4 text-ai" weight="fill" />
                           )}
-                          <span>{building ? 'Armando borrador...' : 'Generar borrador'}</span>
+                          <span>{building ? 'Editando con IA...' : 'Generar borrador con IA'}</span>
                         </button>
                       </div>
                     ) : (

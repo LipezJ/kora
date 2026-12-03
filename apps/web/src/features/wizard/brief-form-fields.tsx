@@ -4,13 +4,16 @@ import {
   FileText,
   Image as ImageIcon,
   LinkSimple as Link2,
+  Play,
   Plus,
   Tag,
+  Trash,
   UploadSimple as Upload,
   X,
 } from '@phosphor-icons/react';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { ClipPreviewOverlay } from '@/components/ui/clip-preview-overlay';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { DurationPickerField, formatDurationChip } from '@/components/ui/duration-picker';
 import { toast } from '@/components/ui/toaster';
@@ -28,6 +31,7 @@ export interface BriefFormFieldsProps {
   selectedBrandId: string | null;
   onSelectBrandId: (brandId: string | null) => void;
   getBrandAssetUrl: (filename: string) => string;
+  getMediaUrl?: (filename: string) => string;
   onCreateNewBrand?: () => void;
 
   text: string;
@@ -56,6 +60,7 @@ export function BriefFormFields({
   selectedBrandId,
   onSelectBrandId,
   getBrandAssetUrl,
+  getMediaUrl,
   onCreateNewBrand,
   text,
   onChangeText,
@@ -76,6 +81,7 @@ export function BriefFormFields({
   const [brandDrawerOpen, setBrandDrawerOpen] = useState(false);
   const [attachDrawerOpen, setAttachDrawerOpen] = useState(false);
   const [pickRefSetOpen, setPickRefSetOpen] = useState(false);
+  const [previewAtt, setPreviewAtt] = useState<ProjectAttachment | null>(null);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkLabel, setLinkLabel] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -283,29 +289,88 @@ export function BriefFormFields({
             </span>
           ))}
 
-          {attachments.map((att) => (
-            <div
-              key={att.id}
-              className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-medium text-foreground"
-            >
-              {att.kind === 'link' ? (
-                <Link2 className="size-3.5 text-muted-foreground" />
-              ) : att.kind === 'image' ? (
-                <ImageIcon className="size-3.5 text-muted-foreground" />
-              ) : (
-                <FileText className="size-3.5 text-muted-foreground" />
-              )}
-              <span className="max-w-[160px] truncate">{att.label}</span>
-              <button
-                type="button"
-                aria-label={`Quitar ${att.label}`}
-                onClick={() => void onRemoveAttachment(att.id)}
-                className="text-muted-foreground hover:text-foreground cursor-pointer"
+          {attachments.map((att) => {
+            const thumbName = mediaBasename(att.thumbnailPath ?? (att.kind === 'image' ? att.filePath : undefined));
+            const fileName = mediaBasename(att.filePath);
+            const thumbUrl = thumbName && getMediaUrl ? getMediaUrl(thumbName) : null;
+            const isVisual = (att.kind === 'video' || att.kind === 'image') && Boolean(thumbUrl || (fileName && getMediaUrl));
+
+            if (isVisual) {
+              const dur =
+                att.kind === 'video' && typeof att.durationSec === 'number' && att.durationSec > 0
+                  ? `${Math.floor(att.durationSec / 60)}:${String(Math.round(att.durationSec % 60)).padStart(2, '0')}`
+                  : null;
+              return (
+                <div
+                  key={att.id}
+                  className="relative flex w-[68px] shrink-0 flex-col gap-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setPreviewAtt(att)}
+                    aria-label={`Ver ${att.label}`}
+                    className="relative aspect-[3/4] w-[68px] overflow-hidden rounded-xl border border-border bg-secondary text-left transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+                  >
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={att.label}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-muted-foreground">
+                        <ImageIcon className="size-5" />
+                      </div>
+                    )}
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/15" />
+                    {att.kind === 'video' ? (
+                      <span className="pointer-events-none absolute bottom-1 left-1 inline-flex items-center gap-0.5 rounded bg-black/70 px-1 py-0.5 text-[9.5px] font-semibold tabular-nums text-white">
+                        <Play className="size-2.5" weight="fill" />
+                        {dur ?? 'Video'}
+                      </span>
+                    ) : (
+                      <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/70 px-1 py-0.5 text-[9px] font-semibold text-white">
+                        Foto
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Quitar ${att.label}`}
+                    onClick={() => void onRemoveAttachment(att.id)}
+                    className="absolute -top-1 -right-1 z-10 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-background/95 text-foreground shadow-sm cursor-pointer"
+                  >
+                    <X className="size-3" weight="bold" />
+                  </button>
+                  <span className="w-[68px] truncate text-[10px] text-muted-foreground">
+                    {att.label}
+                  </span>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={att.id}
+                className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-medium text-foreground"
               >
-                <X className="size-3.5" />
-              </button>
-            </div>
-          ))}
+                {att.kind === 'link' ? (
+                  <Link2 className="size-3.5 text-muted-foreground" />
+                ) : (
+                  <FileText className="size-3.5 text-muted-foreground" />
+                )}
+                <span className="max-w-[160px] truncate">{att.label}</span>
+                <button
+                  type="button"
+                  aria-label={`Quitar ${att.label}`}
+                  onClick={() => void onRemoveAttachment(att.id)}
+                  className="text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            );
+          })}
 
           {linkedItems.slice(0, 3).map((item) => (
             <span
@@ -496,6 +561,42 @@ export function BriefFormFields({
         onOpenChange={setPickRefSetOpen}
         referenceSets={referenceSets}
         onPickReferenceSet={(set) => void onPickReferenceSet(set)}
+      />
+
+      <ClipPreviewOverlay
+        open={previewAtt !== null}
+        mode="viewer"
+        src={
+          previewAtt?.filePath && getMediaUrl
+            ? getMediaUrl(mediaBasename(previewAtt.filePath) ?? '')
+            : null
+        }
+        poster={
+          previewAtt?.thumbnailPath && getMediaUrl
+            ? getMediaUrl(mediaBasename(previewAtt.thumbnailPath) ?? '')
+            : null
+        }
+        mediaKind={previewAtt?.kind === 'image' ? 'image' : 'video'}
+        badge={previewAtt?.label ?? 'Referencia'}
+        durationSec={previewAtt?.durationSec}
+        onClose={() => setPreviewAtt(null)}
+        actions={
+          previewAtt
+            ? [
+                {
+                  id: 'delete',
+                  label: 'Eliminar',
+                  icon: <Trash className="size-4.5" />,
+                  destructive: true,
+                  onSelect: () => {
+                    const id = previewAtt.id;
+                    setPreviewAtt(null);
+                    void onRemoveAttachment(id);
+                  },
+                },
+              ]
+            : []
+        }
       />
     </>
   );

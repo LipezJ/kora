@@ -1,3 +1,5 @@
+import type { SceneLayoutId } from '@kora/shared';
+
 /**
  * Exact empty-state SVG illustrations from App UGC · UI móvil.pdf (pages 19–24).
  */
@@ -202,6 +204,131 @@ export function BrandsEmptyIcon() {
       <circle cx="19" cy="51" r="4.5" fill="#ff6b2c" />
       <circle cx="33" cy="51" r="4.5" fill="#9d8cff" />
       <circle cx="47" cy="51" r="4.5" fill="#fce588" />
+    </svg>
+  );
+}
+
+/**
+ * Schematic 9:16 layout preview glyphs matching Claude Design (page 59):
+ * - Soft pink (#f5b8c8): creator / talking head silhouette
+ * - Mint (#a8e6cf): secondary clip / B-roll / showcase
+ * - Butter yellow (#fce588): text behind subject
+ */
+export function LayoutPreviewIcon({ layout }: { layout: SceneLayoutId }) {
+  return (
+    <svg
+      width="34"
+      height="50"
+      viewBox="0 0 34 50"
+      fill="none"
+      aria-hidden="true"
+      className="text-foreground shrink-0"
+    >
+      {/* Base 9:16 frame */}
+      <rect
+        x="1.5"
+        y="1.5"
+        width="31"
+        height="47"
+        rx="6"
+        fill="#16161b"
+        stroke="currentColor"
+        strokeOpacity="0.32"
+        strokeWidth="1.4"
+      />
+
+      {layout === 'fullscreen' ? (
+        <>
+          <circle cx="17" cy="20" r="5" fill="#f5b8c8" />
+          <path
+            d="M8 45.5C8 36.8 11.8 32 17 32C22.2 32 26 36.8 26 45.5H8Z"
+            fill="#f5b8c8"
+          />
+        </>
+      ) : null}
+
+      {layout === 'presenter_cutout' ? (
+        <>
+          <rect x="3.5" y="3.5" width="27" height="43" rx="4" fill="#a8e6cf" fillOpacity="0.28" />
+          <rect x="6.5" y="7" width="21" height="4.5" rx="1.5" fill="#a8e6cf" fillOpacity="0.85" />
+          <rect x="6.5" y="13.5" width="9.5" height="7" rx="1.5" fill="#a8e6cf" fillOpacity="0.7" />
+          <rect x="18" y="13.5" width="9.5" height="7" rx="1.5" fill="#a8e6cf" fillOpacity="0.7" />
+          <circle cx="13" cy="30" r="4" fill="#f5b8c8" />
+          <path d="M6.5 46.5C6.5 40.5 9.2 37.5 13 37.5C16.8 37.5 19.5 40.5 19.5 46.5H6.5Z" fill="#f5b8c8" />
+        </>
+      ) : null}
+
+      {layout === 'split_screen' ? (
+        <>
+          {/* Top 50%: mint B-roll */}
+          <path d="M3.5 7.5C3.5 5.29 5.29 3.5 7.5 3.5H26.5C28.71 3.5 30.5 5.29 30.5 7.5V24.5H3.5V7.5Z" fill="#a8e6cf" />
+          {/* Divider */}
+          <line x1="2" y1="25" x2="32" y2="25" stroke="#16161b" strokeWidth="1.8" />
+          {/* Bottom 50%: creator */}
+          <circle cx="17" cy="33.5" r="3.4" fill="#f5b8c8" />
+          <path d="M10.5 46.5C10.5 41.5 13.3 39 17 39C20.7 39 23.5 41.5 23.5 46.5H10.5Z" fill="#f5b8c8" />
+        </>
+      ) : null}
+
+      {layout === 'reaction_top' ? (
+        <>
+          {/* Top 42%: creator */}
+          <circle cx="17" cy="10" r="3.1" fill="#f5b8c8" />
+          <path d="M11.5 20.5C11.5 16.8 13.8 14.8 17 14.8C20.2 14.8 22.5 16.8 22.5 20.5H11.5Z" fill="#f5b8c8" />
+          {/* Bottom 58%: mint B-roll */}
+          <path d="M3.5 21.5H30.5V42.5C30.5 44.71 28.71 46.5 26.5 46.5H7.5C5.29 46.5 3.5 44.71 3.5 42.5V21.5Z" fill="#a8e6cf" />
+        </>
+      ) : null}
+
+      {layout === 'pip_bubble' ? (
+        <>
+          {/* Full mint backdrop */}
+          <rect x="3.5" y="3.5" width="27" height="43" rx="4" fill="#a8e6cf" />
+          {/* Circular pink bubble in bottom-right */}
+          <circle cx="22.5" cy="37" r="6.5" fill="#f5b8c8" stroke="#16161b" strokeWidth="1.6" />
+        </>
+      ) : null}
+
+      {layout === 'text_behind' ? (
+        <>
+          {/* Butter-yellow bold typography behind */}
+          <rect x="5" y="12" width="24" height="5" rx="2" fill="#fce588" />
+          <rect x="7" y="19.5" width="20" height="5" rx="2" fill="#fce588" fillOpacity="0.82" />
+          {/* Creator silhouette in front */}
+          <circle cx="17" cy="23.5" r="4.5" fill="#f5b8c8" stroke="#16161b" strokeWidth="1.5" />
+          <path
+            d="M9 46C9 38 12.4 33.5 17 33.5C21.6 33.5 25 38 25 46H9Z"
+            fill="#f5b8c8"
+            stroke="#16161b"
+            strokeWidth="1.5"
+          />
+        </>
+      ) : null}
+
+      {layout === 'collage_2x2' ? (
+        <>
+          <path d="M3.5 7.5C3.5 5.29 5.29 3.5 7.5 3.5H16.2V24.2H3.5V7.5Z" fill="#f5b8c8" />
+          <path d="M17.8 3.5H26.5C28.71 3.5 30.5 5.29 30.5 7.5V24.2H17.8V3.5Z" fill="#a8e6cf" />
+          <path d="M3.5 25.8H16.2V46.5H7.5C5.29 46.5 3.5 44.71 3.5 42.5V25.8Z" fill="#7dd3a8" />
+          <path d="M17.8 25.8H30.5V42.5C30.5 44.71 28.71 46.5 26.5 46.5H17.8V25.8Z" fill="#a8e6cf" />
+        </>
+      ) : null}
+
+      {layout === 'collage_3_stack' ? (
+        <>
+          <path d="M3.5 7.5C3.5 5.29 5.29 3.5 7.5 3.5H26.5C28.71 3.5 30.5 5.29 30.5 7.5V16.8H3.5V7.5Z" fill="#a8e6cf" />
+          <rect x="3.5" y="18.3" width="27" height="13.4" fill="#f5b8c8" />
+          <path d="M3.5 33.2H30.5V42.5C30.5 44.71 28.71 46.5 26.5 46.5H7.5C5.29 46.5 3.5 44.71 3.5 42.5V33.2Z" fill="#7dd3a8" />
+        </>
+      ) : null}
+
+      {layout === 'montage_sequence' ? (
+        <>
+          <rect x="5" y="9" width="18" height="31" rx="3.5" transform="rotate(-7 5 9)" fill="#a8e6cf" fillOpacity="0.35" />
+          <rect x="9" y="10" width="18" height="31" rx="3.5" fill="#a8e6cf" />
+          <path d="M15.5 21.5L19 25L15.5 28.5M19.5 21.5L23 25L19.5 28.5" stroke="#16161b" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : null}
     </svg>
   );
 }

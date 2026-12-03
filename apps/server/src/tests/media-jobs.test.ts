@@ -166,6 +166,52 @@ describe('Paso 4: Real FFmpeg E2E (thumbnail, peaks, denoise, cutout cache, MP4 
     expect(((await c2.json()) as { cached: boolean }).cached).toBe(true);
     expect(cutoutCalls).toBe(1);
 
+    // 5b. Voice-over + graphic-card scenes share the same export render.
+    const delForm = new FormData();
+    delForm.append('file', new File([mp4Bytes], 'demo.mp4', { type: 'video/mp4' }));
+    delForm.append('role', 'delivered_clip');
+    const delRes = await instance.app.request(`/api/projects/${project.id}/attachments`, {
+      method: 'POST',
+      body: delForm,
+    });
+    expect(delRes.status).toBe(201);
+    const { attachment: demoAtt } = (await delRes.json()) as { attachment: { id: string } };
+
+    const voSceneRes = await instance.app.request(`/api/projects/${project.id}/scenes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'VO demo',
+        targetDurationSec: 2,
+        requiresRecording: true,
+        voiceover: true,
+        deliveredClipIds: [demoAtt.id],
+      }),
+    });
+    expect(voSceneRes.status).toBe(201);
+    const { scene: voScene } = (await voSceneRes.json()) as { scene: { id: string } };
+    const voTakeForm = new FormData();
+    voTakeForm.append('file', new File([mp4Bytes], 'voice.mp4', { type: 'video/mp4' }));
+    const voTakeRes = await instance.app.request(
+      `/api/projects/${project.id}/scenes/${voScene.id}/takes`,
+      { method: 'POST', body: voTakeForm },
+    );
+    expect(voTakeRes.status).toBe(201);
+
+    const cardSceneRes = await instance.app.request(`/api/projects/${project.id}/scenes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Tarjeta',
+        targetDurationSec: 2,
+        requiresRecording: false,
+        graphicCard: true,
+        spokenText: 'Mira esto',
+        hook: { text: 'MIRA', layer: 'front', styleId: 'bold' },
+      }),
+    });
+    expect(cardSceneRes.status).toBe(201);
+
     // 6. Assemble draft & run REAL FFmpeg MP4 Export (1080p)
     const draftRes = await instance.app.request(`/api/projects/${project.id}/draft/build`, {
       method: 'POST',
@@ -173,6 +219,14 @@ describe('Paso 4: Real FFmpeg E2E (thumbnail, peaks, denoise, cutout cache, MP4 
       body: JSON.stringify({ removeSilences: false }),
     });
     expect(draftRes.status).toBe(200);
+
+    // Hormozi captions ride the same render (yellow outline caps, no box).
+    const capRes = await instance.app.request(`/api/projects/${project.id}/document/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'set_caption_style', styleId: 'hormozi' }),
+    });
+    expect(capRes.status).toBe(200);
 
     const exportRes = await instance.app.request(`/api/projects/${project.id}/export`, {
       method: 'POST',

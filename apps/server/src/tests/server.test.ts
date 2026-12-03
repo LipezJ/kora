@@ -165,6 +165,8 @@ describe('@kora/server core REST + WS + storage', () => {
           captionsEnabled: true,
           deliveredClipIds: [],
           takes: [],
+          voiceover: false,
+          graphicCard: false,
         },
       ],
       'Ajuste IA',
@@ -267,9 +269,9 @@ describe('@kora/server core REST + WS + storage', () => {
     };
     expect(searchData.items).toHaveLength(1);
     expect(searchData.items[0]!.name).toBe('Secreto editorial');
-    expect(searchData.facets).toEqual({
-      brands: ['Higgsfield'],
-      styles: ['Editorial'],
-    });
+    expect(searchData.facets.brands).toEqual(['Higgsfield']);
+    // Stock synth SFX ship with the server so the agent always finds sounds.
+    expect(searchData.facets.styles).toContain('Editorial');
+    expect(searchData.facets.styles).toContain('Synth');
   });
 });

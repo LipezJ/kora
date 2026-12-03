@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { nanoid } from 'nanoid';
 import type { KoraMcpToolExecutor } from '../mcp/tool-handlers';
@@ -33,6 +35,27 @@ const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const MCP_ENTRY = resolve(THIS_DIR, '../mcp/stdio-server.ts');
 
 /**
+ * Absolute path to the tsx CLI runner. A bare `--import tsx` only resolves
+ * when the child CWD happens to contain node_modules/tsx — codex spawns MCP
+ * servers from its own workspace, so resolution must not depend on CWD.
+ */
+function resolveTsxCli(): string {
+  try {
+    const require = createRequire(import.meta.url);
+    const cli = resolve(dirname(require.resolve('tsx/package.json')), 'dist/cli.mjs');
+    if (existsSync(cli)) return cli;
+  } catch {
+    /* fall through */
+  }
+  throw new Error(
+    'No se encontró el runner tsx del servidor (devDependency "tsx" de @kora/server).',
+  );
+}
+
+/** Hard ceiling per agent turn so a stuck child can never hang a request forever. */
+const TURN_TIMEOUT_MS = 12 * 60 * 1000;
+
+/**
  * Official local `codex app-server` adapter (JSON-RPC over stdio).
  * Spawns the unmodified Codex CLI binary with `kora-mcp` configured as its MCP server
  * and passes the layered system prompt (`buildAgentSystemPrompt`) for the active mode.
@@ -51,29 +74,58 @@ export class CodexAppServerAdapter implements AgentAdapter {
 
   async runTurn(req: AgentTurnRequest): Promise<AgentTurnResponse> {
     const systemPrompt = buildAgentSystemPrompt(req.mode);
-    const child = spawn(this.codexBin, ['app-server'], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        KORA_DATA_DIR: this.dataDir,
-        KORA_PROJECT_ID: req.projectId,
-        KORA_TURN_ID: req.turnId,
-        KORA_UNDO_GROUP: req.undoGroupId,
+    // The kora MCP server is registered via spawn-time `-c` config overrides:
+    // per-thread `mcpServers` params are silently ignored by app-server, so a
+    // relative/bare tsx runner here would never boot (and the turn would hang
+    // waiting for tools that never appear).
+    const tsxCli = resolveTsxCli();
+    const tomlStr = (v: string): string => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    // Pin the flagship model explicitly: app-server would otherwise inherit
+    // whatever the account default is, which can silently change under us.
+    const codexModel = process.env.KORA_CODEX_MODEL ?? 'gpt-6.2-sol';
+    const child = spawn(
+      this.codexBin,
+      [
+        'app-server',
+        '-c',
+        `model=${tomlStr(codexModel)}`,
+        '-c',
+        `mcp_servers.kora.command=${tomlStr(process.execPath)}`,
+        '-c',
+        `mcp_servers.kora.args=[${tomlStr(tsxCli)}, ${tomlStr(MCP_ENTRY)}]`,
+        '-c',
+        `mcp_servers.kora.env={KORA_DATA_DIR=${tomlStr(this.dataDir)}, KORA_PROJECT_ID=${tomlStr(req.projectId)}, KORA_TURN_ID=${tomlStr(req.turnId)}, KORA_UNDO_GROUP=${tomlStr(req.undoGroupId)}}`,
+        '-c',
+        'mcp_servers.kora.startup_timeout_sec=30',
+      ],
+      {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env },
       },
-    });
+    );
 
     return new Promise<AgentTurnResponse>((resolvePromise, rejectPromise) => {
       let reply = '';
       let settled = false;
       let nextId = 1;
+      let stderrTail = '';
       const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 
       const fail = (err: Error) => {
         if (settled) return;
         settled = true;
+        clearTimeout(deadline);
         child.kill();
         rejectPromise(err);
       };
+
+      const deadline = setTimeout(() => {
+        fail(
+          new Error(
+            `El turno del agente superó ${Math.round(TURN_TIMEOUT_MS / 60000)} min sin completarse (proyecto ${req.projectId}, modo ${req.mode}).`,
+          ),
+        );
+      }, TURN_TIMEOUT_MS);
 
       const sendRpc = (method: string, params: unknown): Promise<unknown> => {
         const id = nextId++;
@@ -89,6 +141,22 @@ export class CodexAppServerAdapter implements AgentAdapter {
             `No se pudo iniciar "${this.codexBin} app-server". Verifica que Codex CLI esté instalado en PATH (${err.message}).`,
           ),
         );
+      });
+
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderrTail = `${stderrTail}${String(chunk)}`.slice(-600);
+      });
+
+      // Si codex muere antes de completar el turno (binario roto, MCP caído),
+      // falla rápido con su stderr en vez de colgarse para siempre.
+      child.on('exit', (code, signal) => {
+        if (!settled) {
+          fail(
+            new Error(
+              `Codex terminó antes de completar el turno (exit ${code ?? signal ?? '?'}). ${stderrTail.trim() || 'Sin más detalle en stderr.'}`,
+            ),
+          );
+        }
       });
 
       const rl = createInterface({ input: child.stdout });
@@ -115,6 +183,21 @@ export class CodexAppServerAdapter implements AgentAdapter {
           return;
         }
 
+        // Headless turn: nobody can answer approval prompts, so auto-accept
+        // kora MCP tool elicitations. Without this the turn stalls forever on
+        // `waitingOnApproval` (verified against codex 0.173.0: the sandbox
+        // `tools.mcp__kora__*` bridge emits `mcpServer/elicitation/request`
+        // per tool call, answered here with `{action:'accept'}`).
+        if (
+          typeof msg.id === 'number' &&
+          typeof msg.method === 'string' &&
+          (msg.method === 'mcpServer/elicitation/request' ||
+            msg.method.endsWith('/requestApproval'))
+        ) {
+          child.stdin.write(`${JSON.stringify({ id: msg.id, result: { action: 'accept', content: {} } })}\n`);
+          return;
+        }
+
         if (msg.method === 'item/agentMessage/delta' || msg.method === 'turn/delta') {
           const delta = String(msg.params?.delta ?? msg.params?.text ?? '');
           if (delta) {
@@ -127,6 +210,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
         } else if (msg.method === 'turn/completed') {
           if (!settled) {
             settled = true;
+            clearTimeout(deadline);
             this.ws.emit(req.projectId, {
               event: 'agent:turn_done',
               payload: { turnId: req.turnId, undoGroupId: req.undoGroupId, totalChanges: 0 },
@@ -147,20 +231,10 @@ export class CodexAppServerAdapter implements AgentAdapter {
           await sendRpc('initialize', {
             clientInfo: { name: 'kora-server', version: '0.1.0' },
           });
+          // NOTE: no per-thread `mcpServers` here — app-server silently ignores
+          // that param; the kora server is registered via spawn-time `-c` flags.
           const threadRes = (await sendRpc('thread/start', {
             instructions: systemPrompt,
-            mcpServers: {
-              kora: {
-                command: process.execPath,
-                args: ['--import', 'tsx', MCP_ENTRY],
-                env: {
-                  KORA_DATA_DIR: this.dataDir,
-                  KORA_PROJECT_ID: req.projectId,
-                  KORA_TURN_ID: req.turnId,
-                  KORA_UNDO_GROUP: req.undoGroupId,
-                },
-              },
-            },
           })) as { thread?: { id?: string }; threadId?: string };
 
           const threadId = threadRes.thread?.id ?? threadRes.threadId;
@@ -291,6 +365,10 @@ export class InProcessMcpAgentAdapter implements AgentAdapter {
       reply = 'Hook creado y guardado en tu librería.';
     } else if (req.mode === 'script_adjust') {
       reply = 'Ajuste de guión registrado.';
+    } else if (req.mode === 'draft_edit') {
+      const r = await this.executor.execute('assemble_draft_from_scenes', { removeSilences: true }, ctx);
+      if (r.ok) totalChanges += 1;
+      reply = 'Borrador armado desde tus escenas.';
     }
 
     if (req.projectId) {

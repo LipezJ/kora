@@ -40,6 +40,13 @@ export interface KoraServerInstance {
 export async function createApp(opts: CreateAppOptions): Promise<KoraServerInstance> {
   const store = new LocalFsStore(opts.dataDir);
   await store.init();
+  // Stock SFX so the agent always finds sounds to sync (best-effort, never fatal).
+  try {
+    const { ensureStockSounds } = await import('./library/stock-sounds');
+    await ensureStockSounds(store);
+  } catch (err) {
+    console.warn('[kora-server] stock sounds skipped:', err instanceof Error ? err.message : err);
+  }
   const ws = opts.ws ?? new ProjectWsHub();
   const asr = opts.asr ?? new GroqWhisperAsrProvider();
   const docs = new DocumentService(store, ws);

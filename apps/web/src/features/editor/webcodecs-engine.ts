@@ -6,6 +6,7 @@ import {
   UrlSource,
   type WrappedCanvas,
 } from 'mediabunny';
+import { cameraShakeOffset } from '@kora/shared';
 import {
   type ActivePlaybackFrame,
   evaluatePlaybackFrame,
@@ -41,12 +42,19 @@ export interface LiveCanvasTransform {
   h?: number;
   /** Rotation in degrees (-180..180) */
   rotation?: number;
+  /** For media overlay: content zoom inside the box (1..3, 1 = cover fit) */
+  zoom?: number;
+  /** For media overlay: content focal point in source space (0..1) */
+  focusX?: number;
+  focusY?: number;
 }
 
 export interface CanvasElementBound {
   kind: 'narrative' | 'media' | 'graphic' | 'caption';
   clipId: string;
   trackId: string;
+  /** True when a graphic is a custom HTML element (sticker/bubble/arrow), not text. */
+  html?: boolean;
   startSec: number;
   endSec: number;
   muted?: boolean;
@@ -137,13 +145,16 @@ export function computeCanvasElementBounds(
   }
 
   // 3. Graphic / Hook text blocks
-  frame.graphics.forEach((g, idx) => {
+  // x/y are % offsets from screen center (0,0 = center); omitting y lands in
+  // the default top-center hook slot. No implicit stacking: the agent staggers
+  // explicit y values so positions are predictable in preview and export.
+  frame.graphics.forEach((g) => {
     const isLive = live?.kind === 'graphic' && live.clipId === g.id;
     const xPct = isLive && live.x !== undefined ? live.x : (g.x ?? 0);
-    const yPct = isLive && live.y !== undefined ? live.y : (g.y ?? 0);
+    const yPct = isLive && live.y !== undefined ? live.y : (g.y ?? -32);
     const scale = isLive && live.scale !== undefined ? live.scale : (g.scale ?? 1);
     const rot = isLive && live.rotation !== undefined ? live.rotation : (g.rotation ?? 0);
-    const baseCy = 0.18 + idx * 0.11;
+    const baseCy = 0.5;
     const estLines = Math.max(1, Math.ceil(g.text.length / 18));
     const boxW = Math.min(0.88, Math.max(0.36, (Math.min(g.text.length, 18) * 0.042 + 0.14) * scale));
     const boxH = Math.min(0.45, (estLines * 0.06 + 0.04) * scale);
@@ -151,6 +162,7 @@ export function computeCanvasElementBounds(
       kind: 'graphic',
       clipId: g.id,
       trackId: g.trackId,
+      html: Boolean(g.html),
       startSec: g.startSec,
       endSec: g.endSec,
       cx: 0.5 + xPct / 100,
@@ -242,10 +254,15 @@ interface VideoLayerStream {
 
 interface AudioStreamState {
   clipKey: string | null;
+  assetUrl: string | null;
   generationId: number;
   gainNode: GainNode | null;
   activeNodes: Set<AudioBufferSourceNode>;
   generator: AsyncGenerator<{ buffer: AudioBuffer; timestamp: number; duration: number }, void, unknown> | null;
+  anchorCtxTime: number;
+  anchorSourceTime: number;
+  playbackRate: number;
+  anchored: boolean;
 }
 
 function createEmptyVideoStream(): VideoLayerStream {
@@ -267,10 +284,15 @@ function createEmptyVideoStream(): VideoLayerStream {
 function createEmptyAudioStream(): AudioStreamState {
   return {
     clipKey: null,
+    assetUrl: null,
     generationId: 0,
     gainNode: null,
     activeNodes: new Set(),
     generator: null,
+    anchorCtxTime: 0,
+    anchorSourceTime: 0,
+    playbackRate: 1,
+    anchored: false,
   };
 }
 
@@ -283,23 +305,60 @@ function drawCoverImage(
   destY: number,
   destW: number,
   destH: number,
+  /** Content zoom (1 = plain cover, up to 3x). Values <1 are treated as 1. */
+  zoom = 1,
+  /** Focal point in source space (0..1) kept at the destination center. */
+  fx = 0.5,
+  fy = 0.5,
 ) {
-  if (srcW <= 0 || srcH <= 0) return;
-  const srcRatio = srcW / srcH;
-  const destRatio = destW / destH;
-  let drawW = destW;
-  let drawH = destH;
-  let offsetX = destX;
-  let offsetY = destY;
+  if (srcW <= 0 || srcH <= 0 || destW <= 0 || destH <= 0) return;
+  const z = Math.min(3, Math.max(1, zoom));
+  // Base cover scale, then zoom.
+  const s = Math.max(destW / srcW, destH / srcH) * z;
+  const scaledW = srcW * s;
+  const scaledH = srcH * s;
+  // Map the focal source point to the destination center, clamped so no empty edges show.
+  const cx = destX + destW / 2;
+  const cy = destY + destH / 2;
+  const minOffX = destX + destW - scaledW;
+  const minOffY = destY + destH - scaledH;
+  const qx = Number.isFinite(fx) ? Math.min(1, Math.max(0, fx)) : 0.5;
+  const qy = Number.isFinite(fy) ? Math.min(1, Math.max(0, fy)) : 0.5;
+  const offsetX = Math.min(destX, Math.max(minOffX, cx - qx * scaledW));
+  const offsetY = Math.min(destY, Math.max(minOffY, cy - qy * scaledH));
+  ctx.drawImage(source, offsetX, offsetY, scaledW, scaledH);
+}
 
-  if (srcRatio > destRatio) {
-    drawW = destH * srcRatio;
-    offsetX = destX - (drawW - destW) / 2;
-  } else {
-    drawH = destW / srcRatio;
-    offsetY = destY - (drawH - destH) / 2;
+/** Contain-fit draw (whole content visible, letterboxed inside dest). */
+function drawContainImage(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  destX: number,
+  destY: number,
+  destW: number,
+  destH: number,
+) {
+  if (srcW <= 0 || srcH <= 0 || destW <= 0 || destH <= 0) return;
+  const s = Math.min(destW / srcW, destH / srcH);
+  const drawW = srcW * s;
+  const drawH = srcH * s;
+  ctx.drawImage(source, destX + (destW - drawW) / 2, destY + (destH - drawH) / 2, drawW, drawH);
+}
+
+let canvasFilterBlurSupported: boolean | null = null;
+
+function canUseCanvasFilterBlur(ctx: CanvasRenderingContext2D): boolean {
+  if (canvasFilterBlurSupported !== null) return canvasFilterBlurSupported;
+  try {
+    ctx.filter = 'blur(2px)';
+    canvasFilterBlurSupported = ctx.filter !== 'none';
+    ctx.filter = 'none';
+  } catch {
+    canvasFilterBlurSupported = false;
   }
-  ctx.drawImage(source, offsetX, offsetY, drawW, drawH);
+  return canvasFilterBlurSupported;
 }
 
 function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
@@ -489,6 +548,13 @@ export class WebCodecsPreviewEngine {
         frame.narrative.clip.sourceOutSec,
         frame.narrative.clip.muted,
         frame.narrative.clip.volume,
+        {
+          clipElapsedSec: Math.max(0, sec - frame.narrative.clip.startSec),
+          clipDurationSec: frame.narrative.clip.durationSec,
+          fadeInSec: frame.narrative.clip.fadeInSec,
+          fadeOutSec: frame.narrative.clip.fadeOutSec,
+          playbackRate: frame.narrative.clip.speed,
+        },
       );
       if (frame.narrative.clip.personMatte && frame.narrative.asset.matteUrl) {
         this.updateVideoStream(
@@ -604,6 +670,13 @@ export class WebCodecsPreviewEngine {
         activeAudio.clip.sourceInSec + activeAudio.clip.durationSec,
         activeAudio.clip.muted,
         activeAudio.clip.volume,
+        {
+          clipElapsedSec: Math.max(0, sec - activeAudio.clip.startSec),
+          clipDurationSec: activeAudio.clip.durationSec,
+          fadeInSec: activeAudio.clip.fadeInSec,
+          fadeOutSec: activeAudio.clip.fadeOutSec,
+          playbackRate: 1,
+        },
       );
     } else {
       this.stopAudioStream(this.trackAudio);
@@ -1089,8 +1162,11 @@ export class WebCodecsPreviewEngine {
   }
 
   private stopAudioStream(stream: AudioStreamState): void {
+    const prevAssetUrl = stream.assetUrl;
     stream.generationId += 1;
     stream.clipKey = null;
+    stream.assetUrl = null;
+    stream.anchored = false;
     if (stream.generator) {
       void stream.generator.return().catch(() => undefined);
       stream.generator = null;
@@ -1104,6 +1180,12 @@ export class WebCodecsPreviewEngine {
       }
     }
     stream.activeNodes.clear();
+    if (prevAssetUrl) {
+      const handle = this.assets.get(prevAssetUrl);
+      if (handle?.kind === 'audio' && handle.fallbackAudio && !handle.fallbackAudio.paused) {
+        handle.fallbackAudio.pause();
+      }
+    }
   }
 
   private updateAudioForClip(
@@ -1114,6 +1196,13 @@ export class WebCodecsPreviewEngine {
     sourceEndSec: number,
     clipMuted: boolean,
     volume: number,
+    envelope?: {
+      clipElapsedSec: number;
+      clipDurationSec: number;
+      fadeInSec: number;
+      fadeOutSec: number;
+      playbackRate: number;
+    },
   ): void {
     if (!this.playing || clipMuted) {
       if (stream.clipKey !== null) {
@@ -1125,11 +1214,26 @@ export class WebCodecsPreviewEngine {
     const handle = this.assets.get(assetUrl);
     if (!handle) return;
 
+    // Apply fade-in / fade-out envelope cleanly
+    let effectiveVolume = Math.min(1.5, Math.max(0, volume));
+    const playbackRate = Math.min(4, Math.max(0.25, envelope?.playbackRate ?? 1));
+    if (envelope) {
+      if (envelope.fadeInSec > 0 && envelope.clipElapsedSec < envelope.fadeInSec) {
+        effectiveVolume *= Math.max(0, Math.min(1, envelope.clipElapsedSec / envelope.fadeInSec));
+      }
+      const remaining = envelope.clipDurationSec - envelope.clipElapsedSec;
+      if (envelope.fadeOutSec > 0 && remaining < envelope.fadeOutSec) {
+        effectiveVolume *= Math.max(0, Math.min(1, remaining / envelope.fadeOutSec));
+      }
+    }
+
     if (handle.kind === 'audio' && handle.mode === 'fallback' && handle.fallbackAudio) {
+      stream.clipKey = clipKey;
+      stream.assetUrl = assetUrl;
       const el = handle.fallbackAudio;
       el.muted = this.muted;
-      el.volume = Math.min(1, Math.max(0, volume));
-      if (Math.abs(el.currentTime - sourceTimeSec) > 0.25) {
+      el.volume = Math.min(1, Math.max(0, effectiveVolume));
+      if (Math.abs(el.currentTime - sourceTimeSec) > 0.35) {
         try {
           el.currentTime = Math.max(0, sourceTimeSec);
         } catch {
@@ -1142,53 +1246,83 @@ export class WebCodecsPreviewEngine {
       return;
     }
 
+    if (handle.kind === 'video' && handle.mode === 'fallback' && handle.fallbackVideo) {
+      const vid = handle.fallbackVideo;
+      vid.muted = this.muted || clipMuted;
+      vid.volume = Math.min(1, Math.max(0, effectiveVolume));
+      vid.playbackRate = playbackRate;
+      return;
+    }
+
     const audioSink =
       handle.kind === 'video' || handle.kind === 'audio' ? handle.audioSink : undefined;
     if (!audioSink || !this.audioCtx || !this.masterGain) return;
 
+    // If same clip is already pumping, verify playhead hasn't jumped (seek/scrub/loop) or changed speed
     if (stream.clipKey === clipKey) {
       if (stream.gainNode) {
         stream.gainNode.gain.setTargetAtTime(
-          Math.min(1, Math.max(0, volume)),
+          Math.min(1.5, Math.max(0, effectiveVolume)),
           this.audioCtx.currentTime,
           0.02,
         );
       }
-      return;
+      const rateChanged = Math.abs(stream.playbackRate - playbackRate) > 0.02;
+      let drifted = false;
+      if (stream.anchored && this.audioCtx.state === 'running') {
+        const expectedSource =
+          stream.anchorSourceTime +
+          (this.audioCtx.currentTime - stream.anchorCtxTime) * stream.playbackRate;
+        drifted = Math.abs(expectedSource - sourceTimeSec) > 0.45;
+      }
+      if (!drifted && !rateChanged) {
+        return;
+      }
     }
 
     // Start new Web Audio chunk pump for this clip
     this.stopAudioStream(stream);
     stream.clipKey = clipKey;
+    stream.assetUrl = assetUrl;
+    stream.playbackRate = playbackRate;
+    stream.anchored = false;
     const genId = stream.generationId;
 
     if (!stream.gainNode) {
       stream.gainNode = this.audioCtx.createGain();
       stream.gainNode.connect(this.masterGain);
     }
-    stream.gainNode.gain.value = Math.min(1, Math.max(0, volume));
+    stream.gainNode.gain.value = Math.min(1.5, Math.max(0, effectiveVolume));
 
     const safeStart = Math.max(0, sourceTimeSec);
     const safeEnd = sourceEndSec > safeStart ? sourceEndSec : undefined;
     const gen = audioSink.buffers(safeStart, safeEnd);
     stream.generator = gen;
 
-    const anchorCtxTime = this.audioCtx.currentTime + 0.02;
-    const anchorSourceTime = safeStart;
-
     void (async () => {
       try {
+        if (this.audioCtx && this.audioCtx.state === 'suspended') {
+          await this.audioCtx.resume().catch(() => undefined);
+        }
         for await (const wrapped of gen) {
           if (this.disposed || !this.playing || stream.generationId !== genId || !this.audioCtx) {
             break;
           }
 
-          const scheduledTime = anchorCtxTime + (wrapped.timestamp - anchorSourceTime);
+          // Anchor clock on the FIRST decoded buffer so async fetch/decode latency never drops audio
+          if (!stream.anchored) {
+            stream.anchorCtxTime = this.audioCtx.currentTime + 0.025;
+            stream.anchorSourceTime = Math.max(safeStart, wrapped.timestamp);
+            stream.anchored = true;
+          }
+
+          const scheduledTime =
+            stream.anchorCtxTime + (wrapped.timestamp - stream.anchorSourceTime) / playbackRate;
           const now = this.audioCtx.currentTime;
 
-          // Throttle lookahead to ~0.5s ahead so mobile RAM stays tiny
-          if (scheduledTime > now + 0.5) {
-            const waitMs = Math.min(200, Math.max(20, (scheduledTime - now - 0.35) * 1000));
+          // Throttle lookahead to ~0.55s ahead so mobile RAM stays tiny
+          if (scheduledTime > now + 0.55) {
+            const waitMs = Math.min(180, Math.max(16, (scheduledTime - now - 0.35) * 1000));
             await new Promise((resolve) => setTimeout(resolve, waitMs));
             if (this.disposed || !this.playing || stream.generationId !== genId || !this.audioCtx) {
               break;
@@ -1196,12 +1330,14 @@ export class WebCodecsPreviewEngine {
           }
 
           const currentNow = this.audioCtx.currentTime;
-          if (scheduledTime + wrapped.duration <= currentNow) {
+          const scaledDur = wrapped.duration / playbackRate;
+          if (scheduledTime + scaledDur <= currentNow) {
             continue;
           }
 
           const sourceNode = this.audioCtx.createBufferSource();
           sourceNode.buffer = wrapped.buffer;
+          sourceNode.playbackRate.value = playbackRate;
           sourceNode.connect(stream.gainNode!);
           stream.activeNodes.add(sourceNode);
           sourceNode.onended = () => {
@@ -1210,8 +1346,10 @@ export class WebCodecsPreviewEngine {
           };
 
           if (scheduledTime < currentNow) {
-            const offset = currentNow - scheduledTime;
-            sourceNode.start(currentNow, offset);
+            const offset = (currentNow - scheduledTime) * playbackRate;
+            if (offset < wrapped.duration) {
+              sourceNode.start(currentNow, offset);
+            }
           } else {
             sourceNode.start(scheduledTime);
           }
@@ -1291,6 +1429,10 @@ export class WebCodecsPreviewEngine {
     const transitionZoom = tr?.effect === 'zoom' ? 1 + Math.sin(tr.progress * Math.PI) * 0.14 : 1;
     const transitionShiftX =
       tr?.effect === 'whip_pan' ? Math.sin(tr.progress * Math.PI) * -0.18 * W : 0;
+    // Handheld shake burst peaking on the cut — same closed form as export.
+    const shake = tr?.effect === 'shake' ? cameraShakeOffset(tr.progress) : null;
+    const transitionShakeX = shake ? shake.x * 0.035 * W : 0;
+    const transitionShakeY = shake ? shake.y * 0.035 * H : 0;
 
     // Pre-resolve active graphics so `personLayer === 'behind'` can render behind the cutout subject
     const activeGraphics =
@@ -1304,146 +1446,62 @@ export class WebCodecsPreviewEngine {
               color: this.draftHook.color,
               fontFamily: this.draftHook.fontFamily,
               x: this.draftHook.x ?? 0,
-              y: this.draftHook.y ?? 0,
+              y: this.draftHook.y ?? -32,
               scale: this.draftHook.scale ?? 1,
               rotation: this.draftHook.rotation ?? 0,
             },
           ]
         : frame.graphics;
-    const behindGraphics = activeGraphics.filter((g) => g.personLayer === 'behind');
-    const frontGraphics = activeGraphics.filter((g) => g.personLayer !== 'behind');
+    const behindGraphics = activeGraphics.filter((g) => g.personLayer === 'behind' && !('html' in g && g.html));
+    const frontGraphics = activeGraphics.filter((g) => g.personLayer !== 'behind' && !('html' in g && g.html));
 
-    // 1. Primary Narrative Layer
-    const hasMainMatte = Boolean(
-      frame.narrative?.clip.personMatte &&
-        this.mainStream.currentFrame &&
-        this.mainMatteStream.currentFrame,
-    );
+    const behindOverlays = frame.mediaOverlays.filter((ov) => ov.clip.pipLayout?.layer === 'behind_person');
+    const frontOverlays = frame.mediaOverlays.filter((ov) => ov.clip.pipLayout?.layer !== 'behind_person');
 
-    if (frame.narrative && frame.narrative.asset.url) {
-      const liveNav =
-        this.liveTransform?.kind === 'narrative' &&
-        this.liveTransform.clipId === frame.narrative.clip.id
-          ? this.liveTransform
-          : null;
-      const baseZoom = liveNav?.scale ?? frame.narrative.clip.zoom ?? 1;
-      const zoom = baseZoom * transitionZoom;
-      const oxPct = liveNav?.x ?? frame.narrative.clip.offsetX ?? 0;
-      const oyPct = liveNav?.y ?? frame.narrative.clip.offsetY ?? 0;
-      const rotDeg = liveNav?.rotation ?? frame.narrative.clip.rotation ?? 0;
-      const offsetX = (oxPct / 100) * W + transitionShiftX;
-      const offsetY = (oyPct / 100) * H;
-
-      const drawNavTransform = (drawFn: () => void) => {
-        ctx.save();
-        ctx.globalAlpha = transitionOpacity;
-        ctx.translate(W / 2 + offsetX, H / 2 + offsetY);
-        if (rotDeg !== 0) ctx.rotate((rotDeg * Math.PI) / 180);
-        ctx.scale(zoom, zoom);
-        ctx.translate(-W / 2, -H / 2);
-        drawFn();
-        ctx.restore();
-      };
-
-      const handle = this.assets.get(frame.narrative.asset.url);
-      if (hasMainMatte && this.mainStream.currentFrame && this.mainMatteStream.currentFrame) {
-        if (behindGraphics.length > 0) {
-          // Text-behind-person: full video -> behind graphics -> cutout subject on top
-          drawNavTransform(() => {
-            ctx.drawImage(this.mainStream.currentFrame!.canvas, 0, 0, W, H);
-          });
-          behindGraphics.forEach((g, idx) => {
-            const liveG =
-              this.liveTransform?.kind === 'graphic' && this.liveTransform.clipId === g.id
-                ? this.liveTransform
-                : null;
-            this.drawHookGraphic(
-              ctx,
-              g.text,
-              g.styleId,
-              W,
-              W / 2 + ((liveG?.x ?? g.x ?? 0) / 100) * W,
-              (0.18 + idx * 0.11) * H + ((liveG?.y ?? g.y ?? 0) / 100) * H,
-              liveG?.scale ?? g.scale ?? 1,
-              liveG?.rotation ?? g.rotation ?? 0,
-              g.color,
-              g.fontFamily,
-            );
-          });
-        } else {
-          // Isolated subject preview on clean dark studio backdrop
-          const grad = ctx.createRadialGradient(W / 2, H * 0.42, 40, W / 2, H * 0.5, H * 0.65);
-          grad.addColorStop(0, '#23232c');
-          grad.addColorStop(1, '#0c0c10');
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, W, H);
-        }
-        const cut = this.composeMatteCutout(
-          this.mainStream.currentFrame.canvas,
-          this.mainMatteStream.currentFrame.canvas,
-          W,
-          H,
-        );
-        if (cut) {
-          drawNavTransform(() => {
-            ctx.drawImage(cut, 0, 0, W, H);
-          });
-        }
-      } else {
-        drawNavTransform(() => {
-          if (frame.narrative!.asset.kind === 'video') {
-            const navCanvas =
-              this.mainStream.currentFrame?.canvas ??
-              (handle?.kind === 'video' ? handle.firstFrame?.canvas : null);
-            if (navCanvas) {
-              ctx.drawImage(navCanvas, 0, 0, W, H);
-            } else if (
-              handle?.kind === 'video' &&
-              handle.fallbackVideo &&
-              handle.fallbackVideo.readyState >= 2
-            ) {
-              drawCoverImage(
-                ctx,
-                handle.fallbackVideo,
-                handle.fallbackVideo.videoWidth,
-                handle.fallbackVideo.videoHeight,
-                0,
-                0,
-                W,
-                H,
-              );
-            }
-          } else if (handle?.kind === 'image' && handle.mode === 'ready' && handle.image) {
-            drawCoverImage(
-              ctx,
-              handle.image,
-              handle.image.naturalWidth,
-              handle.image.naturalHeight,
-              0,
-              0,
-              W,
-              H,
-            );
-          }
-        });
-      }
-    }
-
-    // 2. Composite ALL Media Overlay Layers (B-roll / Split-screen / PiP / Multi-cell Collages / Cutout)
-    for (const ov of frame.mediaOverlays) {
-      if (!ov.asset.url) continue;
+    const drawSingleOverlay = (ov: (typeof frame.mediaOverlays)[number]) => {
+      if (!ov.asset.url) return;
       const cid = ov.clip.id;
       const liveOv =
         this.liveTransform?.kind === 'media' && this.liveTransform.clipId === cid
           ? this.liveTransform
           : null;
       const pip = ov.clip.pipLayout;
-      const ox = (liveOv?.x ?? pip?.x ?? 0.62) * W;
-      const oy = (liveOv?.y ?? pip?.y ?? 0.62) * H;
-      const ow = (liveOv?.w ?? pip?.width ?? 0.32) * W;
-      const oh = (liveOv?.h ?? pip?.height ?? 0.28) * H;
+      const ox = (liveOv?.x ?? pip?.x ?? 0.58) * W;
+      const oy = (liveOv?.y ?? pip?.y ?? 0.08) * H;
+      const ow = (liveOv?.w ?? pip?.width ?? 0.36) * W;
+      const oh = (liveOv?.h ?? pip?.height ?? 0.26) * H;
       const ovRot = liveOv?.rotation ?? pip?.rotation ?? 0;
-      const radius = (pip?.borderRadius ?? 16) * 1.5;
+      const isCircular = Boolean(pip?.circularMask);
+      const radius = isCircular ? Math.min(ow, oh) / 2 : (pip?.borderRadius ?? 16) * 1.5;
+      // Content framing inside the cell: aspect-aware auto-fit + manual zoom/focus.
+      const contentZoom = liveOv?.zoom ?? pip?.zoom ?? 1;
+      const contentFx = liveOv?.focusX ?? pip?.focusX ?? 0.5;
+      const contentFy = liveOv?.focusY ?? pip?.focusY ?? 0.5;
+      const drawOverlayContent = (source: CanvasImageSource, sw: number, sh: number) => {
+        if (sw <= 0 || sh <= 0 || ow <= 0 || oh <= 0) return;
+        const mismatch = sw / sh / (ow / oh);
+        const severe = mismatch >= 2.5 || mismatch <= 0.4;
+        if (severe && contentZoom <= 1.001 && !hasOverlayMatte) {
+          // Blurred full-bleed backdrop + sharp contain-fit: a 16:9 clip in a
+          // half-height/half-width slot stays fully visible instead of hard-cropped.
+          ctx.save();
+          if (canUseCanvasFilterBlur(ctx)) {
+            ctx.filter = 'blur(28px) brightness(0.55) saturate(1.25)';
+            drawCoverImage(ctx, source, sw, sh, ox, oy, ow, oh);
+            ctx.filter = 'none';
+          } else {
+            ctx.globalAlpha = 0.9;
+            drawCoverImage(ctx, source, sw, sh, ox, oy, ow, oh);
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = 'rgba(0,0,0,0.45)';
+            ctx.fillRect(ox, oy, ow, oh);
+          }
+          ctx.restore();
+          drawContainImage(ctx, source, sw, sh, ox, oy, ow, oh);
+          return;
+        }
+        drawCoverImage(ctx, source, sw, sh, ox, oy, ow, oh, contentZoom, contentFx, contentFy);
+      };
 
       const vStream = this.overlayStreams.get(cid);
       const mStream = this.overlayMatteStreams.get(cid);
@@ -1473,56 +1531,212 @@ export class WebCodecsPreviewEngine {
           ctx.drawImage(cut, ox, oy, ow, oh);
         }
       } else {
-        drawRoundedRectPath(ctx, ox, oy, ow, oh, radius);
-        ctx.clip();
+        if (isCircular) {
+          const r = Math.min(ow, oh) / 2;
+          ctx.beginPath();
+          ctx.arc(ox + ow / 2, oy + oh / 2, r, 0, Math.PI * 2);
+          ctx.closePath();
+          ctx.clip();
+        } else {
+          drawRoundedRectPath(ctx, ox, oy, ow, oh, radius);
+          ctx.clip();
+        }
 
         if (ov.asset.kind === 'video') {
           if (ovVideoCanvas) {
-            drawCoverImage(
-              ctx,
-              ovVideoCanvas,
-              ovVideoCanvas.width,
-              ovVideoCanvas.height,
-              ox,
-              oy,
-              ow,
-              oh,
-            );
+            drawOverlayContent(ovVideoCanvas, ovVideoCanvas.width, ovVideoCanvas.height);
           } else if (
             ovHandle?.kind === 'video' &&
             ovHandle.fallbackVideo &&
             ovHandle.fallbackVideo.readyState >= 2
           ) {
-            drawCoverImage(
-              ctx,
+            drawOverlayContent(
               ovHandle.fallbackVideo,
               ovHandle.fallbackVideo.videoWidth,
               ovHandle.fallbackVideo.videoHeight,
-              ox,
-              oy,
-              ow,
-              oh,
             );
           }
         } else if (ovHandle?.kind === 'image' && ovHandle.mode === 'ready' && ovHandle.image) {
-          drawCoverImage(
-            ctx,
+          drawOverlayContent(
             ovHandle.image,
             ovHandle.image.naturalWidth,
             ovHandle.image.naturalHeight,
-            ox,
-            oy,
-            ow,
-            oh,
           );
         }
 
-        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-        ctx.lineWidth = 2;
-        drawRoundedRectPath(ctx, ox, oy, ow, oh, radius);
-        ctx.stroke();
+        if (radius > 0) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+          ctx.lineWidth = isCircular ? 3 : 2;
+          if (isCircular) {
+            const r = Math.min(ow, oh) / 2;
+            ctx.beginPath();
+            ctx.arc(ox + ow / 2, oy + oh / 2, r - 1.5, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            drawRoundedRectPath(ctx, ox, oy, ow, oh, radius);
+            ctx.stroke();
+          }
+        }
       }
       ctx.restore();
+    };
+
+    // 0. Behind-person overlays (e.g. presenter_cutout full-screen showcase behind the cut-out creator)
+    for (const ov of behindOverlays) {
+      drawSingleOverlay(ov);
+    }
+
+    // 1. Primary Narrative Layer
+    const hasMainMatte = Boolean(
+      frame.narrative?.clip.personMatte &&
+        this.mainStream.currentFrame &&
+        this.mainMatteStream.currentFrame,
+    );
+
+    if (frame.narrative && frame.narrative.asset.url) {
+      const navClip = frame.narrative.clip;
+      const layoutMode = navClip.layoutMode ?? 'full';
+      const liveNav =
+        this.liveTransform?.kind === 'narrative' &&
+        this.liveTransform.clipId === navClip.id
+          ? this.liveTransform
+          : null;
+      const baseZoom = liveNav?.scale ?? navClip.zoom ?? 1;
+      const zoom = baseZoom * transitionZoom;
+      const oxPct = liveNav?.x ?? navClip.offsetX ?? 0;
+      const oyPct = liveNav?.y ?? navClip.offsetY ?? 0;
+      const rotDeg = liveNav?.rotation ?? navClip.rotation ?? 0;
+      const offsetX = (oxPct / 100) * W + transitionShiftX + transitionShakeX;
+      const offsetY = (oyPct / 100) * H + transitionShakeY;
+
+      // Determine destination rect for split-screen / reaction_top / presenter_front
+      const splitRatio = navClip.splitRatio ?? (layoutMode === 'split_top' ? 0.42 : 0.5);
+      let destX = 0;
+      let destY = 0;
+      let destW = W;
+      let destH = H;
+      if (layoutMode === 'split_bottom') {
+        destY = H * splitRatio;
+        destH = H * (1 - splitRatio);
+      } else if (layoutMode === 'split_top') {
+        destY = 0;
+        destH = H * splitRatio;
+      }
+
+      const drawNavTransform = (drawFn: () => void) => {
+        ctx.save();
+        ctx.globalAlpha = transitionOpacity;
+        if (layoutMode === 'split_bottom' || layoutMode === 'split_top') {
+          ctx.beginPath();
+          ctx.rect(destX, destY, destW, destH);
+          ctx.clip();
+        }
+        const cx = destX + destW / 2;
+        const cy = destY + destH / 2;
+        ctx.translate(cx + offsetX, cy + offsetY);
+        if (rotDeg !== 0) ctx.rotate((rotDeg * Math.PI) / 180);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-cx, -cy);
+        drawFn();
+        ctx.restore();
+      };
+
+      const handle = this.assets.get(frame.narrative.asset.url);
+      if (hasMainMatte && this.mainStream.currentFrame && this.mainMatteStream.currentFrame) {
+        if (behindOverlays.length === 0) {
+          // Recorte total: matte ON without a behind overlay means NO room —
+          // clean dark backdrop (subject isolated), behind-text drawn on it.
+          {
+            const grad = ctx.createRadialGradient(W / 2, H * 0.42, 40, W / 2, H * 0.5, H * 0.65);
+            grad.addColorStop(0, '#23232c');
+            grad.addColorStop(1, '#0c0c10');
+            ctx.fillStyle = grad;
+            ctx.fillRect(destX, destY, destW, destH);
+          }
+          if (behindGraphics.length > 0) {
+            behindGraphics.forEach((g) => {
+              const liveG =
+                this.liveTransform?.kind === 'graphic' && this.liveTransform.clipId === g.id
+                  ? this.liveTransform
+                  : null;
+              this.drawHookGraphic(
+                ctx,
+                g.text,
+                g.styleId,
+                W,
+                W / 2 + ((liveG?.x ?? g.x ?? 0) / 100) * W,
+                H * (0.5 + ((liveG?.y ?? g.y ?? -32) / 100)),
+                liveG?.scale ?? g.scale ?? 1,
+                liveG?.rotation ?? g.rotation ?? 0,
+                g.color,
+                g.fontFamily,
+              );
+            });
+          }
+        }
+        const cut = this.composeMatteCutout(
+          this.mainStream.currentFrame.canvas,
+          this.mainMatteStream.currentFrame.canvas,
+          W,
+          H,
+        );
+        if (cut) {
+          drawNavTransform(() => {
+            drawCoverImage(ctx, cut, cut.width, cut.height, destX, destY, destW, destH);
+          });
+        }
+      } else {
+        drawNavTransform(() => {
+          if (frame.narrative!.asset.kind === 'video') {
+            const navCanvas =
+              this.mainStream.currentFrame?.canvas ??
+              (handle?.kind === 'video' ? handle.firstFrame?.canvas : null);
+            if (navCanvas) {
+              drawCoverImage(ctx, navCanvas, navCanvas.width, navCanvas.height, destX, destY, destW, destH);
+            } else if (
+              handle?.kind === 'video' &&
+              handle.fallbackVideo &&
+              handle.fallbackVideo.readyState >= 2
+            ) {
+              drawCoverImage(
+                ctx,
+                handle.fallbackVideo,
+                handle.fallbackVideo.videoWidth,
+                handle.fallbackVideo.videoHeight,
+                destX,
+                destY,
+                destW,
+                destH,
+              );
+            }
+          } else if (handle?.kind === 'image' && handle.mode === 'ready' && handle.image) {
+            drawCoverImage(
+              ctx,
+              handle.image,
+              handle.image.naturalWidth,
+              handle.image.naturalHeight,
+              destX,
+              destY,
+              destW,
+              destH,
+            );
+          }
+        });
+      }
+
+      // Subtle clean divider bar for split-screen / reaction-top
+      if (layoutMode === 'split_bottom' || layoutMode === 'split_top') {
+        const lineY = H * splitRatio;
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillRect(0, lineY - 2, W, 4);
+        ctx.restore();
+      }
+    }
+
+    // 2. Composite Front Media Overlay Layers (B-roll / Split-screen / PiP / Collages)
+    for (const ov of frontOverlays) {
+      drawSingleOverlay(ov);
     }
 
     // 3. Flash transition overlay
@@ -1534,25 +1748,28 @@ export class WebCodecsPreviewEngine {
     }
 
     // 4. Hook / Graphic Overlays (front graphics, plus behind graphics if no main matte)
-    const remainingGraphics = hasMainMatte ? frontGraphics : activeGraphics;
+    // Custom HTML elements are never drawn as canvas text: their block.text is
+    // only a fallback label, the HTML overlay owns the pixels.
+    const remainingGraphics = (hasMainMatte ? frontGraphics : activeGraphics).filter(
+      (g) => !('html' in g && Boolean((g as { html?: unknown }).html)),
+    );
     if (remainingGraphics.length > 0) {
-      remainingGraphics.forEach((g, idx) => {
+      remainingGraphics.forEach((g) => {
         const liveG =
           this.liveTransform?.kind === 'graphic' && this.liveTransform.clipId === g.id
             ? this.liveTransform
             : null;
         const xPct = liveG?.x ?? g.x ?? 0;
-        const yPct = liveG?.y ?? g.y ?? 0;
+        const yPct = liveG?.y ?? g.y ?? -32;
         const scale = liveG?.scale ?? g.scale ?? 1;
         const rot = liveG?.rotation ?? g.rotation ?? 0;
-        const baseCy = (0.18 + idx * 0.11) * H;
         this.drawHookGraphic(
           ctx,
           g.text,
           g.styleId,
           W,
           W / 2 + (xPct / 100) * W,
-          baseCy + (yPct / 100) * H,
+          H * (0.5 + yPct / 100),
           scale,
           rot,
           g.color,
@@ -1580,6 +1797,7 @@ export class WebCodecsPreviewEngine {
         liveC?.rotation ?? ct.rotation ?? 0,
         ct.color,
         ct.fontFamily,
+        frame.caption.activeWordIndex,
       );
     }
 
@@ -1684,14 +1902,18 @@ export class WebCodecsPreviewEngine {
     rotationDeg: number,
     customColor?: string,
     customFontFamily?: string,
+    activeWordIndex?: number,
   ): void {
-    const text = styleId === 'pop_yellow' || styleId === 'karaoke' ? rawText.toUpperCase() : rawText;
+    const text =
+      styleId === 'pop_yellow' || styleId === 'karaoke' || styleId === 'hormozi'
+        ? rawText.toUpperCase()
+        : rawText;
     ctx.save();
     const fontStack = resolveFontStack(customFontFamily);
     ctx.font =
       styleId === 'minimal'
         ? `600 24px ${fontStack}`
-        : styleId === 'pop_yellow' || styleId === 'karaoke'
+        : styleId === 'pop_yellow' || styleId === 'karaoke' || styleId === 'hormozi'
           ? `900 28px ${fontStack}`
           : `700 26px ${fontStack}`;
     ctx.textAlign = 'center';
@@ -1704,7 +1926,8 @@ export class WebCodecsPreviewEngine {
       return;
     }
 
-    const lineHeight = styleId === 'pop_yellow' || styleId === 'karaoke' ? 38 : 34;
+    const lineHeight =
+      styleId === 'pop_yellow' || styleId === 'karaoke' || styleId === 'hormozi' ? 38 : 34;
     const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width));
     const padX = 24;
     const padY = 14;
@@ -1739,15 +1962,72 @@ export class WebCodecsPreviewEngine {
         const y = -boxH / 2 + padY + lineHeight / 2 + idx * lineHeight;
         ctx.fillText(line, 0, y);
       });
+    } else if (styleId === 'hormozi') {
+      // Hormozi captions: heavy yellow caps with black outline, no box.
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#0b0b0e';
+      ctx.lineWidth = 7;
+      ctx.fillStyle = customColor || '#FFE45C';
+      lines.forEach((line, idx) => {
+        const y = -boxH / 2 + padY + lineHeight / 2 + idx * lineHeight;
+        ctx.strokeText(line, 0, y);
+        ctx.fillText(line, 0, y);
+      });
     } else if (styleId === 'karaoke') {
       ctx.fillStyle = customColor || 'rgba(123, 75, 255, 0.92)';
       drawRoundedRectPath(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 18);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      lines.forEach((line, idx) => {
-        const y = -boxH / 2 + padY + lineHeight / 2 + idx * lineHeight;
-        ctx.fillText(line, 0, y);
-      });
+      // Karaoke: highlight the word sounding now, TikTok style.
+      const karaokeWords = text.split(/\s+/).filter(Boolean);
+      const active =
+        activeWordIndex !== undefined &&
+        activeWordIndex >= 0 &&
+        activeWordIndex < karaokeWords.length &&
+        karaokeWords.length === lines.join(' ').split(/\s+/).filter(Boolean).length
+          ? activeWordIndex
+          : -1;
+      if (active < 0) {
+        ctx.fillStyle = '#ffffff';
+        lines.forEach((line, idx) => {
+          const y = -boxH / 2 + padY + lineHeight / 2 + idx * lineHeight;
+          ctx.fillText(line, 0, y);
+        });
+      } else {
+        // Greedy wrap tracking global word indices (mirrors wrapTextLines).
+        const spaceW = ctx.measureText(' ').width;
+        const lineIdxs: number[][] = [];
+        let cur: number[] = [];
+        let curW = 0;
+        karaokeWords.forEach((wd, wi) => {
+          const wW = ctx.measureText(wd).width;
+          const add = (cur.length > 0 ? spaceW : 0) + wW;
+          if (cur.length > 0 && curW + add > maxWidth) {
+            lineIdxs.push(cur);
+            cur = [wi];
+            curW = wW;
+          } else {
+            cur.push(wi);
+            curW += add;
+          }
+        });
+        if (cur.length > 0) lineIdxs.push(cur);
+        const prevAlign = ctx.textAlign;
+        ctx.textAlign = 'left';
+        lineIdxs.forEach((idxs, li) => {
+          const y = -boxH / 2 + padY + lineHeight / 2 + li * lineHeight;
+          const lineW =
+            idxs.reduce((acc, wi) => acc + ctx.measureText(karaokeWords[wi] ?? '').width, 0) +
+            spaceW * Math.max(0, idxs.length - 1);
+          let x = -lineW / 2;
+          idxs.forEach((wi) => {
+            const wd = karaokeWords[wi] ?? '';
+            ctx.fillStyle = wi === active ? '#FFE45C' : '#ffffff';
+            ctx.fillText(wd, x, y);
+            x += ctx.measureText(wd).width + spaceW;
+          });
+        });
+        ctx.textAlign = prevAlign;
+      }
     } else {
       ctx.fillStyle = 'rgba(0,0,0,0.72)';
       drawRoundedRectPath(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 18);

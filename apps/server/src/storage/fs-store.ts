@@ -79,7 +79,11 @@ export function buildProjectSummary(meta: ProjectMetaFile): ProjectSummary {
     (a) => a.kind === 'video' && (a.role === 'delivered_clip' || a.role === 'screen_recording'),
   );
   const deliveredClipTotalSec = deliveredClips.reduce((acc, c) => acc + (c.durationSec ?? 0), 0);
-  const thumb = meta.brief.attachments.find((a) => a.thumbnailPath)?.thumbnailPath;
+  // Portada: primer thumb disponible (adjunto del brief o, si el video entró
+  // como toma grabada, la primera toma con miniatura).
+  const thumb =
+    meta.brief.attachments.find((a) => a.thumbnailPath)?.thumbnailPath ??
+    meta.scenes.flatMap((s) => s.takes).find((t) => t.thumbnailPath)?.thumbnailPath;
 
   return ProjectSummarySchema.parse({
     id: meta.id,
@@ -361,6 +365,8 @@ export class LocalFsStore {
       cutoutEnabled: input.cutoutEnabled ?? false,
       captionsEnabled: input.captionsEnabled ?? true,
       deliveredClipIds: input.deliveredClipIds ?? [],
+      voiceover: input.voiceover ?? false,
+      graphicCard: input.graphicCard ?? false,
       takes: input.takes ?? [],
       hook: input.hook,
     });

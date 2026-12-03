@@ -225,6 +225,10 @@ export function createMediaJobsRoutes(deps: MediaJobsRoutesDeps): Hono {
       })
       .parse(body);
 
+    // Un solo export a la vez: dos ffmpeg en paralelo matan una Vivobook.
+    const busy = [...exportJobs.values()].some((j) => j.status === 'rendering');
+    if (busy) return c.json({ error: 'Ya hay un export en curso, espera a que termine' }, 409);
+
     const doc = await docs.ensureDocument(projectId);
     const exportId = `exp_${nanoid(8)}`;
     const outputPath = resolveExportFilePath(store.projectExportsDir(projectId), exportId);

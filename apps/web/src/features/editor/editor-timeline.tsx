@@ -4,6 +4,7 @@ import {
   ArrowUUpRight,
   Eye,
   EyeSlash,
+  LockSimple,
   Microphone as Mic,
   Pause,
   Play,
@@ -11,6 +12,7 @@ import {
   Sparkle,
   SpeakerHigh as Volume2,
   SpeakerSlash,
+  Sticker,
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlaybackClock } from '@/hooks/use-playback-clock';
@@ -80,6 +82,12 @@ interface ClipDragState {
 
 const WAVEFORM_BARS = [38, 72, 52, 88, 60, 78, 36, 84, 68, 48, 92, 58, 74, 42, 86, 62];
 const SNAP_THRESHOLD_PX = 12;
+
+function isLayoutBoundOverlay(trackId: string, pipLayout?: { layout?: string }): boolean {
+  if (trackId.startsWith('track_broll_cell_')) return true;
+  const layout = pipLayout?.layout ?? '';
+  return layout === 'split' || layout === 'split-bottom' || layout === 'presenter';
+}
 const MIN_PX_PER_SEC = 24;
 const MAX_PX_PER_SEC = 180;
 const LONG_PRESS_DRAG_MS = 220;
@@ -211,15 +219,29 @@ export function EditorTimeline({
         clipIds: [],
       });
     }
+    // Custom HTML elements live on graphic clips but are NOT text: they get
+    // their own lane (Elementos) instead of sharing the Hooks/text lane.
+    const elementClipIds = timeline.graphicClips.filter((c) => Boolean(c.html)).map((c) => c.id);
+    if (elementClipIds.length > 0) {
+      lanes.push({
+        id: '__elements',
+        name: 'Elementos',
+        role: 'elements',
+        hidden: false,
+        muted: false,
+        clipIds: elementClipIds,
+      });
+    }
     const order: Record<ParsedTrackLane['role'], number> = {
       graphics: 0,
-      captions: 1,
-      broll: 2,
-      audio: 3,
-      narrative: 4,
+      elements: 1,
+      captions: 2,
+      broll: 3,
+      audio: 4,
+      narrative: 5,
     };
     return [...lanes].sort((a, b) => order[a.role] - order[b.role]);
-  }, [timeline.tracks]);
+  }, [timeline.tracks, timeline.graphicClips]);
 
   const allAnchors = useMemo(() => {
     const pts = new Set<number>([0]);
@@ -316,10 +338,17 @@ export function EditorTimeline({
   };
 
   const getLaneClips = (trackId: string): Array<{ id: string; startSec: number; endSec: number }> => {
+    if (trackId === '__elements') {
+      // Synthetic lane: custom HTML elements only (never plain text).
+      return timeline.graphicClips
+        .filter((c) => Boolean(c.html))
+        .map((c) => ({ id: c.id, startSec: c.startSec, endSec: c.endSec }))
+        .sort((a, b) => a.startSec - b.startSec);
+    }
     const all = [
       ...timeline.narrativeClips,
       ...timeline.mediaOverlayClips,
-      ...timeline.graphicClips,
+      ...timeline.graphicClips.filter((c) => !c.html),
       ...timeline.captionClips,
       ...timeline.audioClips,
     ];
@@ -395,7 +424,7 @@ export function EditorTimeline({
       clip.kind === 'media'
         ? ['broll']
         : clip.kind === 'graphic'
-          ? ['graphics']
+          ? ['graphics', 'elements']
           : clip.kind === 'caption'
             ? ['captions']
             : ['audio'],
@@ -443,6 +472,7 @@ export function EditorTimeline({
   };
 
   // Long-press drag for any clip (uses a unified fixed DragOverlay so it never clips under lanes)
+  // Layout-bound overlays (split / presenter / collage cells) are locked: tap selects, never drags.
   const handleClipPointerDown = (
     e: React.PointerEvent<HTMLElement>,
     clip: SelectedClipRef,
@@ -456,6 +486,13 @@ export function EditorTimeline({
     const rect = el.getBoundingClientRect();
 
     cancelPendingDrag();
+    if (clip.kind === 'media') {
+      const overlayMeta = timeline.mediaOverlayClips.find((c) => c.id === clip.id);
+      if (overlayMeta && isLayoutBoundOverlay(overlayMeta.trackId, overlayMeta.pipLayout)) {
+        pendingDragRef.current = { clip, assetId, startX: e.clientX, startY: e.clientY, rect };
+        return;
+      }
+    }
     pendingDragRef.current = { clip, assetId, startX: e.clientX, startY: e.clientY, rect };
 
     longPressTimerRef.current = window.setTimeout(() => {
@@ -652,14 +689,18 @@ export function EditorTimeline({
       return;
     }
 
-    const trackChanged = finalDrag.targetTrackId !== clip.trackId;
+    // '__elements' is a synthetic view over graphic clips: it never becomes a
+    // real track id — the clip keeps its underlying graphics track.
+    const resolvedTrackId =
+      finalDrag.targetTrackId === '__elements' ? clip.trackId : finalDrag.targetTrackId;
+    const trackChanged = resolvedTrackId !== clip.trackId;
     const posChanged = Math.abs(finalDrag.currentStartSec - clip.startSec) >= 0.04;
     if (trackChanged || posChanged) {
       void onDispatchCommand({
         type: 'move_clip',
         clipId: clip.id,
         startSec: Number(finalDrag.currentStartSec.toFixed(2)),
-        trackId: finalDrag.targetTrackId,
+        trackId: resolvedTrackId,
       });
     }
   };
@@ -871,6 +912,10 @@ export function EditorTimeline({
 
   const renderTrimHandles = (clipRef: SelectedClipRef, isSelected: boolean, isDragging: boolean) => {
     if (!isSelected || isDragging) return null;
+    if (clipRef.kind === 'media') {
+      const overlayMeta = timeline.mediaOverlayClips.find((c) => c.id === clipRef.id);
+      if (overlayMeta && isLayoutBoundOverlay(overlayMeta.trackId, overlayMeta.pipLayout)) return null;
+    }
     return (
       <>
         <div
@@ -1437,6 +1482,7 @@ export function EditorTimeline({
                           getVisualGeometry(clipRef);
                         const widthPx = Math.max(44, durationSec * pxPerSec - 3);
                         const tileCount = Math.max(1, Math.ceil(widthPx / 34));
+                        const isLocked = isLayoutBoundOverlay(clip.trackId, clip.pipLayout);
 
                         return (
                           <div
@@ -1500,6 +1546,14 @@ export function EditorTimeline({
                                 {label}
                               </span>
                             )}
+                            {isLocked ? (
+                              <span
+                                aria-label="Clip bloqueado por el layout"
+                                className="pointer-events-none absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white ring-1 ring-white/25"
+                              >
+                                <LockSimple className="size-2.5" weight="bold" />
+                              </span>
+                            ) : null}
                             {renderTrimHandles(clipRef, isSelected, isDragging)}
                           </div>
                         );
@@ -1596,8 +1650,76 @@ export function EditorTimeline({
               );
             }
 
-            // --- HOOKS / GRAPHICS LANE ---
-            const clips = timeline.graphicClips.filter((c) => c.trackId === lane.id);
+            // --- ELEMENTOS LANE (custom HTML elements: stickers, bubbles, arrows) ---
+            // Synthetic lane: never text. Visibility follows the graphics tracks.
+            if (lane.role === 'elements') {
+              const elementClips = timeline.graphicClips.filter((c) => Boolean(c.html));
+              return (
+                <div
+                  key={lane.id}
+                  ref={setLaneRowRef(lane.id)}
+                  className={cn(
+                    'relative h-[38px] w-full shrink-0 bg-card',
+                    isDropTarget && 'bg-ai-surface/40',
+                  )}
+                >
+                  <div className="absolute inset-y-0 left-0 z-20 flex w-14 items-center justify-center bg-card text-muted-foreground">
+                    <Sticker className="size-4" weight="bold" aria-label="Elementos" />
+                  </div>
+                  <div className="relative h-full w-full overflow-hidden">
+                    <div
+                      ref={setLaneTrackRef(lane.id)}
+                      className="absolute left-1/2 top-1 h-[30px] will-change-transform"
+                    >
+                      {renderDropGhost(lane, 'h-[30px]', 'rounded-[5px]')}
+                      {elementClips.map((clip) => {
+                        const isSelected = selectedClip?.id === clip.id;
+                        const clipRef: SelectedClipRef = {
+                          id: clip.id,
+                          kind: 'graphic',
+                          trackId: clip.trackId,
+                          label: 'Elemento',
+                          startSec: clip.startSec,
+                          endSec: clip.endSec,
+                          durationSec: clip.durationSec,
+                        };
+                        const { startSec, durationSec, isDragging, isTrimming } =
+                          getVisualGeometry(clipRef);
+
+                        return (
+                          <div
+                            key={clip.id}
+                            role="button"
+                            tabIndex={0}
+                            onPointerDown={(e) => handleClipPointerDown(e, clipRef)}
+                            onPointerMove={handleClipPointerMove}
+                            onPointerUp={(e) => handleClipPointerUp(e, clipRef)}
+                            onPointerCancel={(e) => handleClipPointerUp(e, clipRef)}
+                            className={cn(
+                              'absolute top-0 flex h-[30px] items-center overflow-hidden rounded-[5px] border border-dashed border-ai bg-ai-surface px-2.5 text-[11px] font-bold text-ai cursor-pointer',
+                              !isTrimming &&
+                                'transition-[left,width,opacity] duration-200 ease-[var(--ease-out)]',
+                              isSelected && !isDragging && 'z-10 ring-2 ring-[#fce588]',
+                              isDragging && 'opacity-25',
+                            )}
+                            style={{
+                              left: `${startSec * pxPerSec}px`,
+                              width: `${Math.max(44, durationSec * pxPerSec - 3)}px`,
+                            }}
+                          >
+                            <span className={cn('truncate', isSelected && 'px-2.5')}>Elemento</span>
+                            {renderTrimHandles(clipRef, isSelected, isDragging)}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            // --- HOOKS / GRAPHICS LANE (plain text only; html lives in Elementos) ---
+            const clips = timeline.graphicClips.filter((c) => c.trackId === lane.id && !c.html);
             return (
               <div
                 key={lane.id}

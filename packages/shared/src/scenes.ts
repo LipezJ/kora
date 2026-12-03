@@ -154,6 +154,12 @@ export const SceneSchema = z.object({
   cutoutEnabled: z.boolean().default(false),
   captionsEnabled: z.boolean().default(true),
   deliveredClipIds: z.array(z.string()).default([]),
+  /** Voice-over: visuals run delivered/B-roll muted while the selected take's
+   * audio carries the voice. Requires a take + at least one delivered clip. */
+  voiceover: z.boolean().default(false),
+  /** Graphic card: full-screen designed moment (paper collage, end card) with
+   * no footage. Needs no take and no delivered clips; graphics/captions carry it. */
+  graphicCard: z.boolean().default(false),
   takes: z.array(SceneTakeSchema).default([]),
   hook: SceneHookConfigSchema.optional(),
 });
@@ -170,6 +176,11 @@ export type ScriptRevision = z.infer<typeof ScriptRevisionSchema>;
 export type SceneReadinessStatus = 'ready' | 'missing_clip';
 
 export function getSceneReadiness(scene: Scene): SceneReadinessStatus {
+  if (scene.graphicCard) return 'ready';
+  if (scene.voiceover) {
+    const hasTake = scene.takes.some((t) => t.selected);
+    return hasTake && scene.deliveredClipIds.length > 0 ? 'ready' : 'missing_clip';
+  }
   if (!scene.requiresRecording) {
     return scene.deliveredClipIds.length > 0 ? 'ready' : 'missing_clip';
   }

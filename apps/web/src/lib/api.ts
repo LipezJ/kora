@@ -172,11 +172,36 @@ export class KoraApiClient {
   }
 
   // ---------- Script & Scenes ----------
+  //
+  // La generación corre en segundo plano (202 + job): el POST responde al
+  // instante y el frontend sondea GET .../script/job hasta done/error. Así
+  // una recarga a mitad del turno no mata nada ni duplica trabajo.
+
+  getScriptJob(projectId: string): Promise<{
+    job: {
+      jobId: string;
+      turnId: string;
+      mode: string;
+      status: 'running' | 'done' | 'error' | 'interrupted';
+      reply?: string;
+      error?: string;
+    } | null;
+    scenes: Scene[];
+    canUndoScript: boolean;
+  }> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/script/job`);
+  }
 
   generateScript(
     projectId: string,
     regenerate?: boolean,
-  ): Promise<{ turnId: string; scenes: Scene[]; canUndoScript: boolean }> {
+  ): Promise<{
+    jobId: string;
+    turnId: string;
+    status: 'running';
+    scenes: Scene[];
+    canUndoScript: boolean;
+  }> {
     return this.jsonRequest(
       `/api/projects/${encodeURIComponent(projectId)}/script/generate`,
       'POST',
@@ -187,7 +212,14 @@ export class KoraApiClient {
   adjustScript(
     projectId: string,
     instruction: string,
-  ): Promise<{ turnId: string; reply: string; scenes: Scene[]; canUndoScript: boolean }> {
+  ): Promise<{
+    jobId: string;
+    turnId: string;
+    status: 'running';
+    reply: string;
+    scenes: Scene[];
+    canUndoScript: boolean;
+  }> {
     return this.jsonRequest(
       `/api/projects/${encodeURIComponent(projectId)}/script/adjust`,
       'POST',
@@ -287,6 +319,21 @@ export class KoraApiClient {
       `/api/projects/${encodeURIComponent(projectId)}/draft/build`,
       'POST',
       opts ?? {},
+    );
+  }
+
+  // Borrador con IA: corre en segundo plano (202 + job), igual que el guion.
+  generateAiDraft(projectId: string): Promise<{
+    jobId: string;
+    turnId: string;
+    status: 'running';
+    scenes: Scene[];
+    canUndoScript: boolean;
+  }> {
+    return this.jsonRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/draft/generate`,
+      'POST',
+      {},
     );
   }
 

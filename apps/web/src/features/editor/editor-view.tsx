@@ -15,6 +15,7 @@ import {
   SpeakerHigh as Volume2,
   SpeakerSlash,
   Stack as SquareStack,
+  Sticker,
   TextAa as Type,
   Trash,
   UserFocus as ScanFace,
@@ -23,9 +24,17 @@ import {
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { useMemo, useRef, useState } from 'react';
 import type { WizardStage } from '@/components/layout/wizard-header';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
+import { toast } from '@/components/ui/toaster';
 import { usePlaybackClock } from '@/hooks/use-playback-clock';
 import { mediaBasename } from '@/lib/format';
+import { hookDraftKey, useDraft } from '@/lib/use-draft';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 import { parseStudioDocument } from './document-parser';
@@ -42,19 +51,21 @@ export interface EditorViewProps {
 }
 
 const TOOL_RAIL: Array<{
-  id: Exclude<EditorToolSheet, null>;
+  id: string;
   label: string;
   icon: typeof Sparkles;
   accent?: boolean;
+  sheet?: Exclude<EditorToolSheet, null>;
+  action?: () => void;
 }> = [
-  { id: 'copilot', label: 'Copiloto', icon: Sparkles, accent: true },
-  { id: 'audio', label: 'Audio', icon: Music },
-  { id: 'hook', label: 'Texto', icon: Type },
-  { id: 'voice', label: 'Voz', icon: Mic },
-  { id: 'captions', label: 'Subtítulos', icon: Captions },
-  { id: 'overlay', label: 'Overlay', icon: SquareStack },
-  { id: 'cutout', label: 'Recorte', icon: ScanFace },
-  { id: 'layout', label: 'Layout', icon: LayoutPanelTop },
+  { id: 'copilot', label: 'Copiloto', icon: Sparkles, accent: true, sheet: 'copilot' },
+  { id: 'audio', label: 'Audio', icon: Music, sheet: 'audio' },
+  { id: 'hook', label: 'Texto', icon: Type, sheet: 'hook' },
+  { id: 'voice', label: 'Voz', icon: Mic, sheet: 'voice' },
+  { id: 'captions', label: 'Subtítulos', icon: Captions, sheet: 'captions' },
+  { id: 'overlay', label: 'Overlay', icon: SquareStack, sheet: 'overlay' },
+  { id: 'cutout', label: 'Recorte', icon: ScanFace, sheet: 'cutout' },
+  { id: 'layout', label: 'Layout', icon: LayoutPanelTop, sheet: 'layout' },
 ];
 
 export function EditorView({
@@ -63,11 +74,18 @@ export function EditorView({
   onOpenLibrary,
   onNavigateWizardStep,
 }: EditorViewProps) {
-  const { api, state, dispatchCommand, undoDocument, redoDocument } = useStudio();
+  const { api, state, dispatchCommand, undoDocument, redoDocument, renameProject, deleteProject, closeProject } =
+    useStudio();
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameName, setRenameName] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [projectBusy, setProjectBusy] = useState(false);
   const [sheet, setSheet] = useState<EditorToolSheet>(null);
   const [selectedClip, setSelectedClip] = useState<SelectedClipRef | null>(null);
   const [transitionAtSec, setTransitionAtSec] = useState<number | null>(null);
-  const [hookText, setHookText] = useState('');
+  // Borrador persistente por clip: si la pestaña se descarta, el texto sin guardar se restaura.
+  const hookScopeId = selectedClip?.kind === 'graphic' ? selectedClip.id : 'new';
+  const [hookText, setHookText] = useDraft(hookDraftKey(hookScopeId), '');
   const [hookLayer, setHookLayer] = useState<'front' | 'behind'>('behind');
   const [hookStyle, setHookStyle] = useState<string>('bold');
   const [hookColor, setHookColor] = useState<string>('#FCE588');
@@ -112,6 +130,37 @@ export function EditorView({
       atSec: Number(atSec.toFixed(2)),
     });
     setSelectedClip(null);
+  };
+
+  const handleRenameProject = async () => {
+    const clean = renameName.trim();
+    if (!clean || projectBusy) return;
+    setProjectBusy(true);
+    try {
+      await renameProject(clean);
+      toast.success('Nombre actualizado');
+      setRenameOpen(false);
+    } catch (err) {
+      toast.error('No se pudo renombrar', err instanceof Error ? err.message : undefined);
+    } finally {
+      setProjectBusy(false);
+    }
+  };
+
+  const handleDeleteProject = async () => {
+    const projectId = state.summary?.id ?? state.activeProjectId;
+    if (!projectId || projectBusy) return;
+    setProjectBusy(true);
+    try {
+      await deleteProject(projectId);
+      closeProject();
+      setDeleteOpen(false);
+      onClose();
+    } catch (err) {
+      toast.error('No se pudo eliminar', err instanceof Error ? err.message : undefined);
+    } finally {
+      setProjectBusy(false);
+    }
   };
 
   const handleDeleteSelected = () => {
@@ -181,7 +230,41 @@ export function EditorView({
         { id: 'cutout', label: 'Recorte', icon: ScanFace, onClick: () => setSheet('cutout') },
       );
     } else if (selectedClip.kind === 'media') {
+      const ovClip = timeline.mediaOverlayClips.find((c) => c.id === selectedClip.id);
+      const overlappingNav = ovClip
+        ? timeline.narrativeClips.find(
+            (n) => n.startSec < ovClip.endSec && n.endSec > ovClip.startSec,
+          )
+        : undefined;
+      const isSplitOverlay =
+        overlappingNav?.layoutMode === 'split_bottom' || overlappingNav?.layoutMode === 'split_top';
+
       actions.push(
+        { id: 'layout', label: 'Layout', icon: LayoutPanelTop, onClick: () => setSheet('layout') },
+        ...(isSplitOverlay && overlappingNav
+          ? [
+              {
+                id: 'invert-split',
+                label: 'Invertir',
+                icon: ArrowsLeftRight,
+                onClick: () => {
+                  const nextLayout =
+                    overlappingNav.layoutMode === 'split_bottom' ? 'reaction_top' : 'split_screen';
+                  void dispatchCommand({
+                    type: 'set_clip_layout',
+                    clipId: overlappingNav.id,
+                    layout: nextLayout,
+                  });
+                },
+              },
+            ]
+          : []),
+        {
+          id: 'replace',
+          label: 'Cambiar',
+          icon: ArrowsLeftRight,
+          onClick: () => setSheet('replace'),
+        },
         { id: 'split', label: 'Dividir', icon: Scissors, onClick: handleSplitSelected },
         { id: 'voice', label: 'Volumen', icon: Volume2, onClick: () => setSheet('voice') },
         {
@@ -192,17 +275,15 @@ export function EditorView({
         },
         { id: 'overlay', label: 'Posición', icon: SquareStack, onClick: () => setSheet('overlay') },
         { id: 'duplicate', label: 'Duplicar', icon: CopySimple, onClick: handleDuplicateSelected },
-        {
-          id: 'replace',
-          label: 'Reemplazar',
-          icon: ArrowsLeftRight,
-          onClick: () => setSheet('replace'),
-        },
-        { id: 'cutout', label: 'Recorte', icon: ScanFace, onClick: () => setSheet('cutout') },
+        { id: 'cutout', label: 'Quitar fondo', icon: ScanFace, onClick: () => setSheet('cutout') },
       );
     } else if (selectedClip.kind === 'graphic') {
+      const isElement =
+        timeline.graphicClips.find((g) => g.id === selectedClip.id)?.html != null;
       actions.push(
-        { id: 'edit-hook', label: 'Editar', icon: PencilSimple, onClick: () => setSheet('hook') },
+        isElement
+          ? { id: 'edit-element', label: 'Cambiar', icon: Sticker, onClick: () => setSheet('elementos') }
+          : { id: 'edit-hook', label: 'Editar', icon: PencilSimple, onClick: () => setSheet('hook') },
         { id: 'duplicate', label: 'Duplicar', icon: CopySimple, onClick: handleDuplicateSelected },
       );
     } else if (selectedClip.kind === 'caption') {
@@ -313,6 +394,25 @@ export function EditorView({
               >
                 <span>Tomas</span>
               </MenuItem>
+              <MenuItem
+                value="rename"
+                label="Renombrar proyecto"
+                onSelect={() => {
+                  setRenameName(state.summary?.title ?? '');
+                  setRenameOpen(true);
+                }}
+                className="flex h-11 items-center justify-between px-4 text-[14px] font-medium text-foreground outline-none transition-colors data-[highlighted]:bg-secondary/70 cursor-pointer"
+              >
+                <span>Renombrar</span>
+              </MenuItem>
+              <MenuItem
+                value="delete"
+                label="Eliminar proyecto"
+                onSelect={() => setDeleteOpen(true)}
+                className="flex h-11 items-center justify-between px-4 text-[14px] font-medium text-destructive outline-none transition-colors data-[highlighted]:bg-destructive/10 cursor-pointer"
+              >
+                <span>Eliminar proyecto</span>
+              </MenuItem>
             </MenuContent>
           </Menu>
         </div>
@@ -335,10 +435,25 @@ export function EditorView({
         hasClips={hasClips}
         selectedClip={selectedClip}
         onSelectClip={setSelectedClip}
-        onOpenClipEdit={(kind) => setSheet(kind === 'graphic' ? 'hook' : 'captions')}
+        onOpenClipEdit={(kind) => {
+          if (kind === 'graphic') {
+            const isElement =
+              selectedClip?.kind === 'graphic' &&
+              timeline.graphicClips.find((g) => g.id === selectedClip.id)?.html != null;
+            // Custom elements are not text: re-tapping opens the library, never the text drawer.
+            if (isElement) {
+              onOpenLibrary();
+              return;
+            }
+            setSheet('hook');
+            return;
+          }
+          setSheet('captions');
+        }}
         onDispatchCommand={dispatchCommand}
         engineRef={engineRef}
         draftHook={draftHook}
+        layoutSheetOpen={sheet === 'layout'}
         onTogglePlay={handleTogglePlay}
       />
 
@@ -376,14 +491,25 @@ export function EditorView({
                 : 'scale-100 opacity-100 blur-0',
             )}
           >
-            {TOOL_RAIL.map((tool) => {
+            {[
+              ...TOOL_RAIL,
+              {
+                id: 'elementos',
+                label: 'Elementos',
+                icon: Sticker,
+                sheet: 'elementos' as const,
+              },
+            ].map((tool) => {
               const Icon = tool.icon;
               return (
                 <button
                   key={tool.id}
                   type="button"
                   tabIndex={selectedClip ? -1 : 0}
-                  onClick={() => setSheet(tool.id)}
+                  onClick={() => {
+                    if (tool.action) tool.action();
+                    else if (tool.sheet) setSheet(tool.sheet);
+                  }}
                   className="flex min-w-[60px] shrink-0 flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-medium text-foreground/85 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
                 >
                   <Icon
@@ -494,6 +620,65 @@ export function EditorView({
         onDispatchCommand={dispatchCommand}
         onOpenLibrary={onOpenLibrary}
       />
+
+      {/* Rename project */}
+      <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
+        <DialogContent showClose={false} className="max-w-sm">
+          <DialogTitle>Renombrar proyecto</DialogTitle>
+          <input
+            value={renameName}
+            onChange={(e) => setRenameName(e.target.value)}
+            maxLength={80}
+            placeholder="Nombre del proyecto"
+            className="h-12 rounded-2xl border border-border bg-background px-4 text-[15px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary"
+          />
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setRenameOpen(false)}
+              className="inline-flex h-11 items-center justify-center rounded-2xl border border-border bg-card text-sm font-semibold text-foreground cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={projectBusy}
+              onClick={() => void handleRenameProject()}
+              className="inline-flex h-11 items-center justify-center rounded-2xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50 cursor-pointer"
+            >
+              Guardar
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete project */}
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent showClose={false} className="max-w-sm">
+          <DialogTitle>¿Eliminar el proyecto?</DialogTitle>
+          <DialogDescription>
+            Se eliminará “{state.summary?.title ?? projectTitle}” con su guion, tomas y
+            borrador. Esta acción no se puede deshacer.
+          </DialogDescription>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setDeleteOpen(false)}
+              className="inline-flex h-11 items-center justify-center rounded-2xl border border-border bg-card text-sm font-semibold text-foreground cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={projectBusy}
+              onClick={() => void handleDeleteProject()}
+              className="inline-flex h-11 items-center justify-center rounded-2xl bg-destructive px-4 text-sm font-semibold text-destructive-foreground disabled:opacity-50 cursor-pointer"
+            >
+              Eliminar
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -150,7 +150,7 @@ describe('@kora/shared contracts', () => {
     });
   });
 
-  it('validates manual editor commands and exposes all 20 MCP tool names', () => {
+  it('validates manual editor commands and exposes all 24 MCP tool names', () => {
     const cmd = ManualEditorCommandSchema.parse({
       type: 'set_hook_config',
       text: 'SIN CÁMARA',
@@ -158,6 +158,12 @@ describe('@kora/shared contracts', () => {
       styleId: 'bold',
     });
     expect(cmd.type).toBe('set_hook_config');
-    expect(KORA_MCP_TOOL_NAMES).toHaveLength(20);
+    expect(KORA_MCP_TOOL_NAMES).toHaveLength(30);
+    expect(KORA_MCP_TOOL_NAMES).toContain('fetch_reference_media');
+    expect(KORA_MCP_TOOL_NAMES).toContain('attach_brand_asset');
+    expect(KORA_MCP_TOOL_NAMES).toContain('inspect_reference_video');
+    expect(KORA_MCP_TOOL_NAMES).toContain('render_motion_clip');
+    expect(KORA_MCP_TOOL_NAMES).toContain('inspect_reference');
+    expect(KORA_MCP_TOOL_NAMES).toContain('place_library_element');
   });
 });

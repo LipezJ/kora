@@ -7,7 +7,7 @@ import {
   CircleNotch as Loader2,
   Sparkle as Sparkles,
 } from '@phosphor-icons/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { WizardHeader, type WizardStage } from '@/components/layout/wizard-header';
 import { toast } from '@/components/ui/toaster';
 import { useSceneDrawer } from '@/hooks/use-scene-drawer';
@@ -39,9 +39,35 @@ export function ScriptStep({
   onNextScenes,
   onReturnToEditor,
 }: ScriptStepProps) {
-  const { state, generateScript, adjustScript, undoScript, createScene, updateScene } = useStudio();
+  const { state, generateScript, adjustScript, resumeScriptJob, undoScript, createScene, updateScene } =
+    useStudio();
   const [adjustPrompt, setAdjustPrompt] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Si se entra al paso con un turno en curso (recarga a mitad de generar),
+  // reanuda la espera; si el turno ya terminó, aplica lo que quedó en disco.
+  useEffect(() => {
+    if (!state.activeProjectId || state.scenes.length > 0) return;
+    let cancelled = false;
+    setBusy(true);
+    void resumeScriptJob()
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(
+            'No se pudo reanudar el guión',
+            err instanceof Error ? err.message : undefined,
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Solo al montar / cambiar de proyecto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.activeProjectId]);
   const [savingScene, setSavingScene] = useState(false);
   const drawer = useSceneDrawer();
 
@@ -55,6 +81,14 @@ export function ScriptStep({
     if (scene) drawer.openEdit(scene, index);
   };
 
+  // El tipo de plano define los flags: tarjeta no se graba, voz en off graba voz.
+  const shotFlags =
+    drawer.shotType === 'card'
+      ? { voiceover: false, graphicCard: true, requiresRecording: false }
+      : drawer.shotType === 'voiceover'
+        ? { voiceover: true, graphicCard: false, requiresRecording: true }
+        : { voiceover: false, graphicCard: false, requiresRecording: true };
+
   const handleSaveScene = async () => {
     setSavingScene(true);
     try {
@@ -64,6 +98,7 @@ export function ScriptStep({
           spokenText: drawer.spokenText.trim(),
           recordingHint: drawer.recordingHint.trim(),
           targetDurationSec: Math.max(1, drawer.durationSec),
+          ...shotFlags,
         });
         toast.success('Escena añadida');
       } else if (drawer.sceneId) {
@@ -72,6 +107,7 @@ export function ScriptStep({
           spokenText: drawer.spokenText.trim(),
           recordingHint: drawer.recordingHint.trim(),
           targetDurationSec: Math.max(1, drawer.durationSec),
+          ...shotFlags,
         });
       }
       drawer.close();
@@ -279,6 +315,8 @@ export function ScriptStep({
         mode={drawer.mode}
         sceneIndex={drawer.sceneIndex}
         requiresRecording={drawer.requiresRecording}
+        shotType={drawer.shotType}
+        onChangeShotType={drawer.setShotType}
         title={drawer.title}
         spokenText={drawer.spokenText}
         recordingHint={drawer.recordingHint}

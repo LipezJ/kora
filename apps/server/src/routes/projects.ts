@@ -299,15 +299,23 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
 
     const takeId = nanoid(8);
     const assetId = `take_${takeId}`;
-    const ext = safeExt(file.name, '.mov');
+    const isAudioOnly =
+      file.type.startsWith('audio/') ||
+      /\.(m4a|mp3|wav|ogg|aac)$/i.test(file.name) ||
+      (scene.voiceover === true && /\.webm$/i.test(file.name));
+    const ext = safeExt(file.name, isAudioOnly ? '.m4a' : '.mov');
     const filename = `${assetId}${ext}`;
     const absPath = join(store.projectMediaDir(projectId), filename);
     await writeFile(absPath, new Uint8Array(await file.arrayBuffer()));
-    await normalizeRecordedMp4(absPath);
+    if (!isAudioOnly) {
+      await normalizeRecordedMp4(absPath);
+    }
 
     const probe = await probeMediaFile(absPath);
     const thumbName = `${assetId}.thumb.jpg`;
-    const thumbOk = await generateVideoThumbnail(absPath, join(store.projectMediaDir(projectId), thumbName));
+    const thumbOk = isAudioOnly
+      ? false
+      : await generateVideoThumbnail(absPath, join(store.projectMediaDir(projectId), thumbName));
 
     const take: SceneTake = {
       id: takeId,

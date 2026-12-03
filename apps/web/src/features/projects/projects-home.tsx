@@ -1,10 +1,13 @@
+import type { ProjectSummary } from '@kora/shared';
 import { ArrowsDownUp as ArrowUpDown, Check, Plus } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import { FloatingActionButton, SearchableTabHeader } from '@/components/layout/tab-header';
 import { ProjectsEmptyIcon } from '@/components/ui/empty-state-icons';
-import { formatTimecode } from '@/lib/format';
+import { useLongPress } from '@/hooks/use-long-press';
+import { formatTimecode, mediaBasename } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
+import { ProjectActionsSheet } from './project-actions-sheet';
 
 type ProjectFilter = 'all' | 'drafts' | 'exported';
 
@@ -14,11 +17,16 @@ export interface ProjectsHomeProps {
 }
 
 export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps) {
-  const { state, refreshProjects } = useStudio();
+  const { state, refreshProjects, api } = useStudio();
   const [filter, setFilter] = useState<ProjectFilter>('all');
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [sortNewestFirst, setSortNewestFirst] = useState(true);
+  const [actionsProject, setActionsProject] = useState<ProjectSummary | null>(null);
+  // Mantener oprimido abre renombrar/eliminar; el tap que sigue se ignora.
+  const cardLongPress = useLongPress<ProjectSummary>({
+    onLongPress: (proj) => setActionsProject(proj),
+  });
 
   useEffect(() => {
     void refreshProjects();
@@ -130,10 +138,25 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
               <button
                 key={proj.id}
                 type="button"
-                onClick={() => onOpenProject(proj.id)}
-                className="flex flex-col gap-1.5 text-left transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
+                onClick={() => {
+                  if (cardLongPress.consumeLongPress()) return;
+                  onOpenProject(proj.id);
+                }}
+                {...cardLongPress.getHandlers(proj)}
+                className="flex flex-col gap-1.5 select-none text-left transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] cursor-pointer"
               >
                 <div className="relative aspect-[9/14] w-full overflow-hidden rounded-2xl border border-border bg-card">
+                  {(() => {
+                    const thumb = mediaBasename(proj.thumbnailPath);
+                    return thumb ? (
+                      <img
+                        src={api.getMediaUrl(proj.id, thumb)}
+                        alt=""
+                        loading="lazy"
+                        className="absolute inset-0 h-full w-full object-cover"
+                      />
+                    ) : null;
+                  })()}
                   {exported ? (
                     <span className="absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#1a2c22] text-[var(--status-ready)]">
                       <Check className="size-3" strokeWidth={2.75} />
@@ -161,6 +184,8 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
       {hasAnyProjects ? (
         <FloatingActionButton ariaLabel="Nuevo proyecto" onClick={onNewProject} />
       ) : null}
+
+      <ProjectActionsSheet project={actionsProject} onClose={() => setActionsProject(null)} />
     </div>
   );
 }

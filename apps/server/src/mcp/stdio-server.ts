@@ -46,8 +46,15 @@ export async function startKoraMcpStdioServer(): Promise<void> {
         turnId,
         undoGroupId,
       });
+      const content: Array<
+        | { type: 'text'; text: string }
+        | { type: 'image'; data: string; mimeType: string }
+      > = [{ type: 'text', text: JSON.stringify({ ...result, image: undefined }) }];
+      if (result.image) {
+        content.push({ type: 'image', data: result.image.data, mimeType: result.image.mimeType });
+      }
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content,
         isError: !result.ok,
       };
     });

@@ -98,6 +98,43 @@ describe('Editor Document Parser & Playback Frame Evaluator', () => {
     expect(f1.narrative?.sourceTimeSec).toBeCloseTo(1.5);
     expect(f1.narrative?.clip.zoom).toBe(1.15);
     expect(f1.graphics[0]?.text).toBe('¿Mi piel cambió?');
+
+    // Curated Lottie stickers flow through for player rendering.
+    expect(parseStudioDocument({
+      timeline: { fps: 30, tracks: [{ id: 't', role: 'graphics', clips: [{ id: 'l1', kind: 'graphic', startFrame: 0, durationFrames: 30, enabled: true, block: { text: 'Star', lottieJson: '{"v":"5.6.5"}', libraryItemId: 'lot_star' } }] }], transitions: [] },
+    }).graphicClips[0]?.lottieJson).toContain('5.6.5');
+
+    // Library compositions flow through with their motion for full-frame preview.
+    const libDoc = {
+      timeline: {
+        fps: 30,
+        tracks: [
+          {
+            id: 't_gfx2',
+            role: 'graphics',
+            clips: [
+              {
+                id: 'el1',
+                kind: 'graphic',
+                startFrame: 0,
+                durationFrames: 90,
+                enabled: true,
+                block: {
+                  text: 'Hook',
+                  html: '<div class="hk">x</div>',
+                  libraryItemId: 'lib_9',
+                  timelineBody: 'tl.from(".hk",{opacity:0,duration:0.3},0);',
+                },
+              },
+            ],
+          },
+        ],
+        transitions: [],
+      },
+    };
+    const libParsed = parseStudioDocument(libDoc);
+    expect(libParsed.graphicClips[0]?.libraryItemId).toBe('lib_9');
+    expect(libParsed.graphicClips[0]?.timelineBody).toContain('.hk');
     expect(f1.caption?.text).toBe('Te cuento sin filtro');
     expect(f1.transition).toBeNull();
 
@@ -107,5 +144,45 @@ describe('Editor Document Parser & Playback Frame Evaluator', () => {
     expect(f2.narrative?.sourceTimeSec).toBeCloseTo(1.0);
     expect(f2.transition?.effect).toBe('dissolve');
     expect(f2.transition?.progress).toBeCloseTo(0.5);
+  });
+
+  it('resolves the active karaoke word from caption word timings', () => {
+    const doc = {
+      timeline: {
+        fps: 30,
+        tracks: [
+          {
+            id: 't_cap',
+            role: 'managedCaptions',
+            clips: [
+              {
+                id: 'cap1',
+                kind: 'caption',
+                startFrame: 0,
+                durationFrames: 60,
+                enabled: true,
+                block: {
+                  text: 'hola mundo hoy',
+                  words: [
+                    { w: 'hola', s: 0, e: 0.5 },
+                    { w: 'mundo', s: 0.5, e: 1.2 },
+                    { w: 'hoy', s: 1.2, e: 2.0 },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+        transitions: [],
+      },
+    };
+    const parsed = parseStudioDocument(doc);
+    expect(parsed.captionClips[0]?.words).toHaveLength(3);
+    // t=0.2 -> first word; t=0.7 -> second; t=1.9 -> third (last window).
+    expect(evaluatePlaybackFrame(parsed, 0.2).caption?.activeWordIndex).toBe(0);
+    expect(evaluatePlaybackFrame(parsed, 0.7).caption?.activeWordIndex).toBe(1);
+    expect(evaluatePlaybackFrame(parsed, 1.9).caption?.activeWordIndex).toBe(2);
+    // Outside the caption there is no active word.
+    expect(evaluatePlaybackFrame(parsed, 5.0).caption).toBeNull();
   });
 });

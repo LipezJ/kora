@@ -1,24 +1,37 @@
 import type { LibraryCategory, LibraryItem } from '@kora/shared';
 import {
+  Check,
   Columns,
   Lightning,
   MagnifyingGlass,
+  Pause,
+  Play,
   Plus,
   Sparkle,
+  Trash,
   Waveform,
   X,
 } from '@phosphor-icons/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import {
   HooksEmptyIcon,
   SavedSoundsEmptyIcon,
   SearchEmptyIcon,
 } from '@/components/ui/empty-state-icons';
+import { toast } from '@/components/ui/toaster';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 
 const CATEGORY_FILTERS: Record<LibraryCategory, string[]> = {
-  hook: ['Todos', 'Pop', 'Editorial', 'Míos'],
+  hook: ['Todos', 'Aprobados', 'Sin aprobar', 'Pop', 'Editorial', 'Míos'],
   background: ['Todos', 'Transiciones', 'Fondos', 'Texturas'],
   sound: ['SFX', 'Música', 'Guardados'],
 };
@@ -31,6 +44,81 @@ export function LibraryView() {
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [selectedItem, setSelectedItem] = useState<LibraryItem | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<LibraryItem | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      audioRef.current?.pause();
+      audioRef.current = null;
+    };
+  }, []);
+
+  const handleToggleSound = (item: LibraryItem) => {
+    if (playingId === item.id) {
+      audioRef.current?.pause();
+      setPlayingId(null);
+      return;
+    }
+    const file = item.filePath?.replace(/^library\/assets\//, '');
+    if (!file) return;
+    audioRef.current?.pause();
+    const audio = new Audio(api.getLibraryAssetUrl(file));
+    audioRef.current = audio;
+    setPlayingId(item.id);
+    audio.onended = () => setPlayingId(null);
+    void audio.play().catch(() => setPlayingId(null));
+  };
+
+  const handleToggleApprove = async (item: LibraryItem) => {
+    const nextApproved = item.approved !== true;
+    try {
+      const res = await api.updateLibraryItem(item.id, { approved: nextApproved });
+      setItems((prev) => prev.map((it) => (it.id === item.id ? res.item : it)));
+      setSelectedItem((prev) => (prev?.id === item.id ? res.item : prev));
+      toast.success(
+        nextApproved
+          ? 'Hook aprobado: ya se puede reutilizar en proyectos'
+          : 'Aprobación quitada: la IA no lo reutilizará',
+      );
+    } catch (err) {
+      toast.error(
+        'No se pudo actualizar el hook',
+        err instanceof Error ? err.message : undefined,
+      );
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDelete) return;
+    const id = confirmDelete.id;
+    if (playingId === id) {
+      audioRef.current?.pause();
+      setPlayingId(null);
+    }
+    try {
+      await api.deleteLibraryItem(id);
+      setItems((prev) => prev.filter((it) => it.id !== id));
+      if (selectedItem?.id === id) setSelectedItem(null);
+      setConfirmDelete(null);
+      toast.info('Elemento eliminado de la librería');
+    } catch (err) {
+      toast.error('No se pudo eliminar', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const visibleItems = items.filter((item) => {
+    if (category !== 'hook' || searchOpen) return true;
+    if (filter === 'Aprobados') return item.approved === true;
+    if (filter === 'Sin aprobar') return item.approved !== true;
+    if (filter === 'Míos') return item.source === 'user';
+    if (filter === 'Pop' || filter === 'Editorial') {
+      return (item.style ?? '').toLowerCase() === filter.toLowerCase();
+    }
+    return true;
+  });
 
   useEffect(() => {
     setFilter(CATEGORY_FILTERS[category][0]);
@@ -275,30 +363,222 @@ export function LibraryView() {
       ) : null}
 
       {/* Real Library Items Grid */}
-      {items.length > 0 ? (
+      {visibleItems.length > 0 ? (
         <div className="mt-4 grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5">
-          {items.map((item) => (
-            <div key={item.id} className="flex flex-col gap-1.5">
-              <div className="relative flex aspect-[9/14] w-full items-center justify-center overflow-hidden rounded-2xl border border-white/[0.06] bg-card p-2 text-center">
-                {item.source === 'ai' ? (
-                  <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-0.5 rounded-full bg-[#241c3d] px-1.5 py-0.5 text-[9px] font-bold text-[#c7b9ff]">
-                    <Sparkle className="size-2.5" weight="fill" />
-                    IA
-                  </span>
-                ) : null}
-                <span className="text-xs font-bold leading-tight text-foreground">{item.name}</span>
-              </div>
-              <div className="min-w-0 px-0.5">
-                <div className="truncate text-[12px] font-semibold leading-tight">{item.name}</div>
-                <div className="truncate text-[10.5px] text-muted-foreground">
-                  {item.durationSec ? `${item.durationSec.toFixed(1)} s` : item.category}
-                  {item.style ? ` · ${item.style}` : ''}
+          {visibleItems.map((item) => {
+            const isSound = item.category === 'sound';
+            const isHook = item.category === 'hook';
+            const isPlaying = playingId === item.id;
+            const isApproved = item.approved === true;
+            return (
+              <div key={item.id} className="group flex flex-col gap-1.5">
+                <div
+                  onClick={() => {
+                    if (!isSound) setSelectedItem(item);
+                  }}
+                  role={isSound ? undefined : 'button'}
+                  tabIndex={isSound ? undefined : 0}
+                  onKeyDown={(e) => {
+                    if (!isSound && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      setSelectedItem(item);
+                    }
+                  }}
+                  className={cn(
+                    'relative flex aspect-[9/14] w-full items-center justify-center overflow-hidden rounded-2xl border border-white/[0.08] p-2 text-center',
+                    isSound
+                      ? 'bg-gradient-to-b from-[#231f33] to-[#15141c]'
+                      : 'cursor-pointer bg-[#1f1e28] bg-[radial-gradient(rgba(255,255,255,0.08)_1px,transparent_1px)] [background-size:12px_12px] transition-transform active:scale-[0.97]',
+                  )}
+                >
+                  {isHook ? (
+                    <span
+                      className={cn(
+                        'absolute left-1.5 top-1.5 z-10 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-bold',
+                        isApproved
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-amber-500/20 text-amber-300',
+                      )}
+                    >
+                      {isApproved ? <Check className="size-2.5" weight="bold" /> : null}
+                      {isApproved ? 'Aprobado' : 'Sin aprobar'}
+                    </span>
+                  ) : item.source === 'ai' ? (
+                    <span className="absolute left-1.5 top-1.5 z-10 inline-flex items-center gap-0.5 rounded-full bg-[#241c3d]/90 px-1.5 py-0.5 text-[9px] font-bold text-[#c7b9ff]">
+                      <Sparkle className="size-2.5" weight="fill" />
+                      IA
+                    </span>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    aria-label={`Eliminar ${item.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmDelete(item);
+                    }}
+                    className="absolute right-1.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-black/55 text-white/75 opacity-80 transition-opacity hover:bg-red-500/80 hover:text-white hover:opacity-100 cursor-pointer"
+                  >
+                    <Trash className="size-3" />
+                  </button>
+
+                  {isSound ? (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSound(item)}
+                      aria-label={isPlaying ? `Pausar ${item.name}` : `Escuchar ${item.name}`}
+                      className="flex flex-col items-center gap-2 text-foreground cursor-pointer"
+                    >
+                      <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/12 text-white transition-transform active:scale-95">
+                        {isPlaying ? (
+                          <Pause className="size-5" weight="fill" />
+                        ) : (
+                          <Play className="size-5 translate-x-0.5" weight="fill" />
+                        )}
+                      </span>
+                      <Waveform className="size-5 text-[#b8a4ff]" />
+                    </button>
+                  ) : item.previewImagePath ? (
+                    <img
+                      src={api.getLibraryAssetUrl(item.previewImagePath.replace(/^library\/assets\//, ''))}
+                      alt={item.name}
+                      className="h-full w-full object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <span className="px-2 text-xs font-bold leading-tight text-foreground">
+                      {item.element?.label || item.name}
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0 px-0.5">
+                  <div className="truncate text-[12px] font-semibold leading-tight">{item.name}</div>
+                  <div className="truncate text-[10.5px] text-muted-foreground">
+                    {item.durationSec ? `${item.durationSec.toFixed(1)} s` : item.category}
+                    {item.style ? ` · ${item.style}` : ''}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : null}
+
+      {/* Hook Detail Drawer: Preview + Approve/Unapprove + Params + Delete */}
+      <Drawer open={selectedItem !== null} onOpenChange={(o) => !o && setSelectedItem(null)}>
+        <DrawerContent>
+          {selectedItem ? (
+            <div className="flex flex-col gap-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <DrawerTitle className="truncate text-base font-bold">
+                    {selectedItem.name}
+                  </DrawerTitle>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {selectedItem.approved === true
+                      ? 'Aprobado · disponible para reutilizar en proyectos'
+                      : 'Sin aprobar · la IA no puede reutilizarlo hasta que lo apruebes'}
+                  </p>
+                </div>
+                {selectedItem.category === 'hook' ? (
+                  <span
+                    className={cn(
+                      'shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold',
+                      selectedItem.approved === true
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-amber-500/20 text-amber-300',
+                    )}
+                  >
+                    {selectedItem.approved === true ? 'Aprobado' : 'Sin aprobar'}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="mx-auto flex aspect-[9/14] w-44 items-center justify-center overflow-hidden rounded-2xl border border-border bg-[#1f1e28] bg-[radial-gradient(rgba(255,255,255,0.08)_1px,transparent_1px)] [background-size:12px_12px] p-3">
+                {selectedItem.previewImagePath ? (
+                  <img
+                    src={api.getLibraryAssetUrl(
+                      selectedItem.previewImagePath.replace(/^library\/assets\//, ''),
+                    )}
+                    alt={selectedItem.name}
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <span className="text-center text-sm font-bold text-foreground">
+                    {selectedItem.element?.label || selectedItem.name}
+                  </span>
+                )}
+              </div>
+
+              {selectedItem.element?.params && selectedItem.element.params.length > 0 ? (
+                <div className="rounded-2xl border border-border bg-secondary/40 p-3">
+                  <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    Parámetros reutilizables
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedItem.element.params.map((p) => (
+                      <span
+                        key={p.key}
+                        className="rounded-full border border-border bg-background/70 px-2.5 py-1 text-xs font-medium text-foreground"
+                      >
+                        {`{{${p.key}}}`} · {p.label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex flex-col gap-2">
+                {selectedItem.category === 'hook' ? (
+                  <Button
+                    type="button"
+                    onClick={() => void handleToggleApprove(selectedItem)}
+                    variant={selectedItem.approved === true ? 'secondary' : 'default'}
+                    className="w-full"
+                  >
+                    <Check className="size-4" weight="bold" />
+                    {selectedItem.approved === true
+                      ? 'Quitar aprobación'
+                      : 'Aprobar para reutilizar'}
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setConfirmDelete(selectedItem)}
+                  className="w-full text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                >
+                  <Trash className="size-4" />
+                  Eliminar de la librería
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </DrawerContent>
+      </Drawer>
+
+      {/* Confirm Delete Dialog (same pattern as Brands) */}
+      <Dialog open={confirmDelete !== null} onOpenChange={(o) => !o && setConfirmDelete(null)}>
+        <DialogContent>
+          <DialogTitle>Eliminar de la librería</DialogTitle>
+          <DialogDescription>
+            ¿Seguro que quieres eliminar <strong>{confirmDelete?.name}</strong>? Esta acción no se
+            puede deshacer.
+          </DialogDescription>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setConfirmDelete(null)}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void handleConfirmDelete()}
+            >
+              Eliminar
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

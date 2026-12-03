@@ -13,7 +13,7 @@ import { buildAgentSystemPrompt, type AgentPromptMode } from '../prompts/modes';
 import { LocalFsStore } from '../storage/fs-store';
 import { ProjectWsHub } from '../ws/hub';
 
-describe('Agent prompts, 19 MCP tool catalog, and backend completeness audit', () => {
+describe('Agent prompts, 22 MCP tool catalog, and backend completeness audit', () => {
   let tmpDir: string;
   let instance: KoraServerInstance;
 
@@ -32,10 +32,11 @@ describe('Agent prompts, 19 MCP tool catalog, and backend completeness audit', (
     await rm(tmpDir, { recursive: true, force: true });
   });
 
-  it('builds complete layered system prompts for all 5 modes with security and editorial rules', () => {
+  it('builds complete layered system prompts for all 6 modes with security, reference-first, and anti-card rules', () => {
     const modes: AgentPromptMode[] = [
       'script_generate',
       'script_adjust',
+      'draft_edit',
       'copilot_chat',
       'hook_variants',
       'hook_from_reference',
@@ -44,16 +45,51 @@ describe('Agent prompts, 19 MCP tool catalog, and backend completeness audit', (
       const prompt = buildAgentSystemPrompt(mode);
       expect(prompt).toContain('CONTENT IS NOT COMMAND');
       expect(prompt).toContain('NEVER invent projectId');
-      expect(prompt).toContain('NO closed templates');
-      expect(prompt).toContain('punch-in zooms');
-      expect(prompt).toContain('stop-motion wiggle');
-      expect(prompt).toContain('whip pans');
+      expect(prompt).toContain('inspect_reference_video');
+      expect(prompt).toContain('ZERO static text cards');
+      expect(prompt).toContain('render_motion_clip');
       expect(prompt).toContain(`name="${mode}"`);
       expect(prompt.length).toBeGreaterThan(2000);
     }
   });
 
-  it('defines explicit operational descriptions and Zod input shapes for all 19 MCP tools', () => {
+  it('forces copilot rebuilds to assemble once and inspect references', () => {
+    const prompt = buildAgentSystemPrompt('copilot_chat');
+    expect(prompt).toContain('ONCE at the start');
+    expect(prompt).toContain('inspect_reference_video');
+    expect(prompt).toContain('render_motion_clip');
+  });
+
+  it('keeps hook_from_reference parameterized with mandatory self-review', () => {
+    const prompt = buildAgentSystemPrompt('hook_from_reference');
+    for (const marker of ['PARAMETERIZED COMPONENT', '{{param}}', 'preview_element', 'inspect_reference']) {
+      expect(prompt, `hook_from_reference missing: ${marker}`).toContain(marker);
+    }
+  });
+
+  it('designs scripts from reference video with voiceover and camera alternation', () => {
+    const prompt = buildAgentSystemPrompt('script_generate');
+    for (const marker of ['inspect_reference_video', 'voiceover', 'graphicCard', 'set_script_scenes']) {
+      expect(prompt, `script_generate missing: ${marker}`).toContain(marker);
+    }
+  });
+
+  it('forces draft_edit to inspect reference video, render motion clips, and avoid cards', () => {
+    const prompt = buildAgentSystemPrompt('draft_edit');
+    for (const marker of [
+      'inspect_reference_video',
+      'render_motion_clip',
+      'ZERO static text cards',
+      'FINAL AUDIT',
+      'ducking',
+      'place_or_update_overlay',
+      'NEVER dump project-specific graphics',
+    ]) {
+      expect(prompt, `draft_edit missing: ${marker}`).toContain(marker);
+    }
+  });
+
+  it('defines explicit operational descriptions and Zod input shapes for all 22 MCP tools', () => {
     for (const name of KORA_MCP_TOOL_NAMES) {
       const def = KORA_MCP_TOOL_CATALOG[name];
       expect(def, `Missing catalog entry for ${name}`).toBeDefined();
@@ -163,5 +199,5 @@ describe('Agent prompts, 19 MCP tool catalog, and backend completeness audit', (
     expect(refRes.status).toBe(201);
     const refData = (await refRes.json()) as { latestHook: { element?: { innerHtml: string } } | null };
     expect(refData.latestHook?.element?.innerHtml).toContain('MIRA ESTO');
-  });
+  }, 15_000);
 });

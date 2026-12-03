@@ -1,5 +1,6 @@
 import fastJsonPatch, { type Operation } from 'fast-json-patch';
 import { nanoid } from 'nanoid';
+import { basename, join } from 'node:path';
 import { emptyEditorDocumentV2 } from '@pireel/studio-engine/editor-document/create';
 import type {
   AudioTimelineClip,
@@ -11,6 +12,7 @@ import type {
   NarrativeTimelineClip,
 } from '@pireel/studio-engine/editor-document/types';
 import {
+  renderParameterizedHookHtml,
   SCENE_LAYOUT_SPECS,
   type CopilotChangeCard,
   type ManualEditorCommand,
@@ -19,6 +21,7 @@ import {
 } from '@kora/shared';
 import type { LocalFsStore } from '../storage/fs-store';
 import type { ProjectWsHub } from '../ws/hub';
+import { probeMediaFile } from '../providers/media-probe';
 
 const DEFAULT_FPS = 30;
 const CANVAS_W = 1080;
@@ -27,6 +30,11 @@ const CANVAS_H = 1920;
 const secToStartFrame = (sec: number, fps = DEFAULT_FPS) => Math.max(0, Math.round(sec * fps));
 const secToFrames = (sec: number, fps = DEFAULT_FPS) => Math.max(1, Math.round(sec * fps));
 const framesToSec = (frames: number, fps = DEFAULT_FPS) => Number((frames / fps).toFixed(2));
+
+/** Filler narrative asset for graphic-card scenes: no footage, so the
+ * preview draws its background and the export renders a color segment.
+ * Never registered as a real asset (no file behind it). */
+export const CARD_BG_ASSET_ID = '__card_bg';
 
 function ensureTrack(
   doc: EditorDocumentV2,
@@ -121,6 +129,175 @@ function resyncCaptionsWithPrimaryClips(
   capTrack.clips = nextCaptions;
 }
 
+/**
+ * Structural coverage check for AI draft edits. Returns human-readable gaps
+ * when the timeline is still a bare assembly (no layouts, no transitions, no
+ * audio, no graphics) so the caller can send ONE focused follow-up turn
+ * instead of shipping text-only output. Prompts alone don't enforce this.
+ */
+export function draftEditCoverageGaps(
+  doc: EditorDocumentV2,
+  opts?: { hasImageRefs?: boolean },
+): string[] {
+  const gaps: string[] = [];
+  const allTracks = doc?.timeline?.tracks ?? [];
+  // Clips on hidden tracks are invisible in preview AND export: they count as absent.
+  const hiddenWithClips: string[] = [];
+  const tracks = allTracks.filter((t) => {
+    const track = t as { hidden?: unknown; clips?: unknown[]; name?: unknown };
+    const clips = Array.isArray(track?.clips) ? track.clips : [];
+    const visible = track?.hidden !== true;
+    if (!visible && clips.some((c) => (c as Record<string, unknown> | null)?.enabled !== false)) {
+      hiddenWithClips.push(String(track?.name ?? 'pista'));
+    }
+    return visible;
+  });
+  if (hiddenWithClips.length > 0) {
+    gaps.push(
+      `Tracks with clips are HIDDEN so nothing shows (${hiddenWithClips.join(', ')}): unhide them with toggle_track_visibility — hidden work reads as missing work.`,
+    );
+  }
+  let layoutClips = 0;
+  let overlayClips = 0;
+  let audioClips = 0;
+  let hasBed = false;
+  let graphicClips = 0;
+  let speciesClips = 0;
+  let libraryClips = 0;
+  let captionClips = 0;
+  let cardSegs = 0;
+  for (const t of tracks) {
+    const clips = (t as { clips?: unknown[] })?.clips ?? [];
+    for (const c of clips) {
+      const clip = c as Record<string, unknown> | null | undefined;
+      if (!clip || clip.enabled === false) continue;
+      const kind = clip.kind as string | undefined;
+      if (kind === 'narrative') {
+        const props = (clip.properties ?? {}) as Record<string, unknown>;
+        if (String(props.layoutMode ?? 'fullscreen') !== 'fullscreen') layoutClips += 1;
+        if ((clip as unknown as { assetId?: unknown }).assetId === CARD_BG_ASSET_ID) cardSegs += 1;
+      } else if (kind === 'media') {
+        overlayClips += 1;
+      } else if (kind === 'audio') {
+        audioClips += 1;
+        const dur = (clip as unknown as { durationFrames?: unknown }).durationFrames;
+        if (typeof dur === 'number' && dur >= 200) hasBed = true;
+      } else if (kind === 'graphic') {
+        graphicClips += 1;
+        const block = (clip as unknown as { block?: Record<string, unknown> }).block ?? {};
+        if (typeof block.species === 'string' && block.species.trim().length > 0) {
+          speciesClips += 1;
+        }
+        if (typeof block.libraryItemId === 'string' && block.libraryItemId.trim().length > 0)
+          libraryClips += 1;
+      } else if (kind === 'caption') {
+        captionClips += 1;
+      }
+    }
+  }
+  const transitions = Array.isArray(doc?.timeline?.transitions) ? doc.timeline.transitions.length : 0;
+  // Graphic-card scenes (black filler) with no designed full-bleed cover read as dead air:
+  // every card segment needs an overlapping library composition.
+  {
+    const rawFps = (doc as unknown as { canvas?: { fps?: unknown } })?.canvas?.fps;
+    const fps = (typeof rawFps === 'number' && rawFps > 0 ? rawFps : 30) || 30;
+    const toNum = (v: unknown, fb: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
+    const cardRanges: Array<[number, number]> = [];
+    const libRanges: Array<[number, number]> = [];
+    for (const t of tracks) {
+      const clips = (t as { clips?: unknown[] })?.clips ?? [];
+      for (const c of clips) {
+        const clip = c as Record<string, unknown> | null | undefined;
+        if (!clip || clip.enabled === false) continue;
+        const kind = clip.kind as string | undefined;
+        const s = toNum(clip.startFrame, 0) / fps;
+        const e = s + toNum(clip.durationFrames, 0) / fps;
+        if (kind === 'narrative' && (clip as unknown as { assetId?: unknown }).assetId === CARD_BG_ASSET_ID) {
+          cardRanges.push([s, e]);
+        } else if (kind === 'graphic') {
+          const block = (clip as unknown as { block?: Record<string, unknown> }).block ?? {};
+          if (typeof block.libraryItemId === 'string' && block.libraryItemId.trim().length > 0) {
+            libRanges.push([s, e]);
+          }
+        }
+      }
+    }
+    const uncovered = cardRanges.filter(
+      ([cs, ce]) => !libRanges.some(([ls, le]) => ls < ce && le > cs),
+    ).length;
+    if (uncovered > 0) {
+      gaps.push(
+        `${uncovered} designed card scene(s) play on a black filler with no composition over them: place a full-bleed library element (hook_from_reference + place_library_element) covering each card's exact range.`,
+      );
+    }
+  }
+  if (layoutClips === 0 && overlayClips === 0 && cardSegs === 0) {
+    gaps.push(
+      'No layouts applied: give talking-head scenes text_behind or presenter_cutout (with cutout ON), demo beats split_screen or pip_bubble, multi-clip beats a collage or montage_sequence.',
+    );
+  }
+  if (transitions < 2) {
+    gaps.push(
+      `Only ${transitions} transition(s) on the timeline: add at least 2 (whip_pan into reveals, flash on beats, shake on hard cuts), each exactly on a real cut.`,
+    );
+  }
+  if (audioClips === 0) {
+    gaps.push(
+      'No audio edits: add a music bed (-14dB, fadeIn ~1s, ducking true) and SFX from search_library synced to cuts or reveals.',
+    );
+  } else if (!hasBed) {
+    gaps.push(
+      'Only short SFX on the timeline, no music bed: add a bed that runs under whole scenes (-14dB, fadeIn ~1s, ducking true).',
+    );
+  }
+  // Species presets (pills, badges, boxed text) are banned outright: every
+  // preset looks the same no matter the reference.
+  if (speciesClips > 0) {
+    gaps.push(
+      `${speciesClips} species preset graphic(s) on the timeline — boxed text-card presets are banned, not even one: remove or replace with clean floating typography or a real animated clip via render_motion_clip.`,
+    );
+  }
+  if (captionClips === 0) {
+    gaps.push(
+      'No captions on the timeline: enable synced captions per scene with set_captions matching the reference style.',
+    );
+  }
+  // Check that audio-only (voiceover) narrative clips have a visual clip covering them on broll.
+  {
+    const rawFps = (doc as unknown as { canvas?: { fps?: unknown } })?.canvas?.fps;
+    const fps = (typeof rawFps === 'number' && rawFps > 0 ? rawFps : 30) || 30;
+    const toNum = (v: unknown, fb: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
+    const voRanges: Array<[number, number]> = [];
+    const visualOverlayRanges: Array<[number, number]> = [];
+    for (const t of tracks) {
+      const clips = (t as { clips?: unknown[] })?.clips ?? [];
+      for (const c of clips) {
+        const clip = c as Record<string, unknown> | null | undefined;
+        if (!clip || clip.enabled === false) continue;
+        const kind = clip.kind as string | undefined;
+        const s = toNum(clip.startFrame, 0) / fps;
+        const e = s + toNum(clip.durationFrames, 0) / fps;
+        const aid = typeof clip.assetId === 'string' ? clip.assetId : '';
+        const asset = aid ? (doc.assets as Record<string, { kind?: string } | undefined>)[aid] : undefined;
+        if (kind === 'narrative' && asset?.kind === 'audio') {
+          voRanges.push([s, e]);
+        } else if (kind === 'media' && asset?.kind !== 'audio') {
+          visualOverlayRanges.push([s, e]);
+        }
+      }
+    }
+    const uncoveredVo = voRanges.filter(
+      ([vs, ve]) => !visualOverlayRanges.some(([os, oe]) => os < ve - 0.1 && oe > vs + 0.1),
+    ).length;
+    if (uncoveredVo > 0) {
+      gaps.push(
+        `${uncoveredVo} voiceover scene(s) have no visual clip covering them (they show blank/black): generate a real animated motion clip with render_motion_clip matching the reference style and place it with place_or_update_overlay over that exact time range.`,
+      );
+    }
+  }
+  return gaps;
+}
+
 function buildSceneCaptionClips(
   scene: Scene,
   selectedTake: Scene['takes'][number] | undefined,
@@ -147,6 +324,12 @@ function buildSceneCaptionClips(
         anchor: { type: 'timeline' },
         block: {
           text: chunk.map((w) => w.word).join(' '),
+          // Relative word windows power karaoke highlight in preview + export.
+          words: chunk.map((w) => ({
+            w: w.word,
+            s: Math.max(0, Number((w.startSec - startSec).toFixed(3))),
+            e: Math.max(0.05, Number((w.endSec - startSec).toFixed(3))),
+          })),
         } as unknown as CaptionTimelineClip['block'],
       });
     }
@@ -171,6 +354,18 @@ function buildSceneCaptionClips(
     const durSec = Math.max(0.25, (weights[idx]! / totalWeight) * sceneDurationSec);
     const startSec = cursorSec;
     cursorSec += durSec;
+    // Split the chunk window across words by character weight so karaoke
+    // works even without Whisper timestamps.
+    const toks = text.split(' ');
+    const wWeights = toks.map((t) => Math.max(1, t.length));
+    const wTotal = wWeights.reduce((a, b) => a + b, 0);
+    let wCursor = 0;
+    const words = toks.map((t, wi) => {
+      const wd = (wWeights[wi]! / wTotal) * durSec;
+      const s = wCursor;
+      wCursor += wd;
+      return { w: t, s: Number(s.toFixed(3)), e: Number(Math.max(s + 0.05, wCursor).toFixed(3)) };
+    });
     out.push({
       id: `cap_${scene.id}_${idx}`,
       kind: 'caption',
@@ -181,6 +376,7 @@ function buildSceneCaptionClips(
       anchor: { type: 'timeline' },
       block: {
         text,
+        words,
       } as unknown as CaptionTimelineClip['block'],
     });
   });
@@ -376,6 +572,13 @@ export class DocumentService {
 
           const layoutSpec = SCENE_LAYOUT_SPECS[scene.layout];
           const useCutout = scene.cutoutEnabled || layoutSpec.defaultCutoutEnabled;
+          // Voice-over: visuals run delivered/B-roll only; the take's audio
+          // carries the voice (added on the audio track below).
+          const isVoiceover = scene.voiceover === true && !!selectedTake && delivered.length > 0;
+          const visualTake = isVoiceover ? undefined : selectedTake;
+          // Graphic card: full-screen designed moment with no footage. The
+          // filler narrative clip keeps timing contiguous for ripple edits.
+          const isCardScene = scene.graphicCard === true;
           const sceneStartFrame = cursorFrame;
           const sceneDurationSec = Math.max(
             0.5,
@@ -405,10 +608,13 @@ export class DocumentService {
           // Register ALL takes for the scene so multi-take montages/collages work seamlessly
           for (const tk of scene.takes) {
             if (!doc.assets[tk.assetId]) {
+              const isAudioTake =
+                /\.(m4a|mp3|wav|ogg|aac)$/i.test(tk.filePath) ||
+                (scene.voiceover === true && /\.webm$/i.test(tk.filePath));
               doc.assets[tk.assetId] = {
                 id: tk.assetId,
-                kind: 'video',
-                label: `${scene.title} (toma)`,
+                kind: isAudioTake ? 'audio' : 'video',
+                label: isAudioTake ? `${scene.title} (voz en off)` : `${scene.title} (toma)`,
                 locator: { remoteUrl: `/api/projects/${projectId}/${tk.filePath}` },
                 metadata: {
                   durationSec: tk.durationSec,
@@ -419,15 +625,16 @@ export class DocumentService {
             }
           }
 
-          // Collect ordered pool of scene assets (selected take + delivered clips + any extra takes)
+          // Collect ordered pool of scene assets (selected take + delivered clips + any extra takes).
+          // Voice-over scenes exclude takes from visuals entirely.
           const sceneAssetPool: Array<{ id: string; durationSec: number }> = [];
           const seenPool = new Set<string>();
-          if (selectedTake) {
+          if (visualTake) {
             sceneAssetPool.push({
-              id: selectedTake.assetId,
-              durationSec: selectedTake.durationSec || sceneDurationSec,
+              id: visualTake.assetId,
+              durationSec: visualTake.durationSec || sceneDurationSec,
             });
-            seenPool.add(selectedTake.assetId);
+            seenPool.add(visualTake.assetId);
           }
           for (const att of delivered) {
             if (!seenPool.has(att.id)) {
@@ -439,7 +646,7 @@ export class DocumentService {
             }
           }
           for (const tk of scene.takes) {
-            if (!seenPool.has(tk.assetId)) {
+            if (!isVoiceover && !seenPool.has(tk.assetId)) {
               sceneAssetPool.push({
                 id: tk.assetId,
                 durationSec: tk.durationSec || sceneDurationSec,
@@ -453,7 +660,27 @@ export class DocumentService {
             Boolean(layoutSpec.sequentialMontage) ||
             (!scene.requiresRecording && !isSimultaneousCollage && delivered.length > 1);
 
-          if (isSequentialMontage && sceneAssetPool.length > 1) {
+          if (isCardScene) {
+            // Graphic card: filler clip keeps timing contiguous; preview draws
+            // its background (no asset behind the id) and export renders color.
+            const clipId = `clip_${scene.id}_main`;
+            const clip: NarrativeTimelineClip = {
+              id: clipId,
+              kind: 'narrative',
+              assetId: CARD_BG_ASSET_ID,
+              startFrame: sceneStartFrame,
+              durationFrames: sceneDurationFrames,
+              sourceInSec: 0,
+              sourceOutSec: sceneDurationSec,
+              enabled: true,
+              properties: {
+                treatment: 'full',
+              },
+            };
+            primaryTrack.clips.push(clip);
+            sceneClipIds.push(clipId);
+            sceneClipCount += 1;
+          } else if (isSequentialMontage && sceneAssetPool.length > 1) {
             // Sequential montage: divide sceneDurationFrames across all scene clips back-to-back
             const segCount = sceneAssetPool.length;
             let segCursor = sceneStartFrame;
@@ -476,6 +703,7 @@ export class DocumentService {
                 properties: {
                   treatment: 'full',
                   ...(useCutout ? { personMatte: true } : {}),
+                  ...(isVoiceover ? { audioMuted: true } : {}),
                 },
               };
               primaryTrack.clips.push(clip);
@@ -485,7 +713,7 @@ export class DocumentService {
             });
           } else {
             // Place primary clip (either creator take or delivered clip)
-            const primaryAssetId = selectedTake?.assetId ?? delivered[0]?.id;
+            const primaryAssetId = visualTake?.assetId ?? delivered[0]?.id;
             if (primaryAssetId) {
               const clipId = `clip_${scene.id}_main`;
               const clip: NarrativeTimelineClip = {
@@ -500,6 +728,7 @@ export class DocumentService {
                 properties: {
                   treatment: 'full',
                   ...(useCutout ? { personMatte: true } : {}),
+                  ...(isVoiceover ? { audioMuted: true } : {}),
                 },
               };
               primaryTrack.clips.push(clip);
@@ -551,7 +780,7 @@ export class DocumentService {
                 cellTrack.clips.push(cellClip);
                 sceneClipIds.push(cellClipId);
               });
-            } else if (selectedTake && delivered[0] && layoutSpec.pipLayout) {
+            } else if (visualTake && delivered[0] && layoutSpec.pipLayout) {
               // Composite 2-layer layout (presenter_cutout, split_screen, pip_bubble, reaction_top)
               const overlayClipId = `clip_${scene.id}_delivered`;
               const overlayClip: MediaTimelineClip = {
@@ -573,6 +802,24 @@ export class DocumentService {
               brollTrack.clips.push(overlayClip);
               sceneClipIds.push(overlayClipId);
             }
+          }
+
+          // Voice-over: the take's audio carries the voice on the audio track
+          // while muted delivered visuals play on screen.
+          if (isVoiceover && selectedTake) {
+            const voiceTrack = ensureTrack(doc, 'music', 'audio', 'Música / SFX', 40);
+            voiceTrack.clips.push({
+              id: `clip_${scene.id}_vo`,
+              kind: 'audio',
+              assetId: selectedTake.assetId,
+              startFrame: sceneStartFrame,
+              durationFrames: sceneDurationFrames,
+              sourceInSec: 0,
+              enabled: true,
+              anchor: { type: 'timeline' },
+              properties: { volumeDb: 0 } as unknown as AudioTimelineClip['properties'],
+            });
+            sceneClipIds.push(`clip_${scene.id}_vo`);
           }
 
           // Text-behind-person global flag
@@ -691,6 +938,49 @@ export class DocumentService {
     card?: CopilotChangeCard;
   }> {
     let card: CopilotChangeCard | undefined;
+
+    // Resolve library HTML elements BEFORE the (sync) mutation: custom elements
+    // are never synthesized, they always come from the user's library.
+    let resolvedElement: { html: string; label: string; timelineBody: string; lottieJson: string } | null = null;
+    // Resolve real audio durations BEFORE the (sync) mutation, or short SFX
+    // would stretch the timeline and the export with a 30s fallback.
+    let resolvedAudioDurSec: number | null = null;
+    if (cmd.type === 'add_element_from_library') {
+      const lib = await this.store.listLibrary({ category: 'hook' });
+      const item = lib.items.find((i) => i.id === cmd.libraryItemId);
+      const rawHtml = item?.element?.innerHtml?.trim() ?? '';
+      const html = rawHtml
+        ? renderParameterizedHookHtml(rawHtml, item?.element?.params, cmd.params)
+        : '';
+      const lottieJson = item?.element?.lottieJson?.trim() ?? '';
+      if (!item || (!html && !lottieJson)) {
+        throw new Error(`Library element not found: ${cmd.libraryItemId}`);
+      }
+      resolvedElement = {
+        html,
+        label: item.name,
+        timelineBody: item.element?.timelineBody ?? '',
+        lottieJson,
+      };
+    }
+    let resolvedAudioItem: { id: string; name: string; filePath?: string } | undefined;
+    if (cmd.type === 'add_audio_from_library') {
+      try {
+        const lib = await this.store.listLibrary({ category: 'sound' });
+        const item = lib.items.find((i) => i.id === cmd.libraryItemId);
+        if (item) {
+          resolvedAudioItem = { id: item.id, name: item.name, filePath: item.filePath };
+        }
+        if (item?.durationSec && item.durationSec > 0) {
+          resolvedAudioDurSec = item.durationSec;
+        } else if (item?.filePath) {
+          const probed = await probeMediaFile(join(this.store.libraryAssetsDir, basename(item.filePath)));
+          if (probed.durationSec && probed.durationSec > 0) resolvedAudioDurSec = probed.durationSec;
+        }
+      } catch {
+        /* fall back to 30s */
+      }
+    }
 
     const res = await this.commitMutation(
       projectId,
@@ -1130,7 +1420,7 @@ export class DocumentService {
             break;
           }
           case 'set_clip_layout': {
-            this.applyLayoutToClip(doc, cmd.clipId, cmd.layout, cmd.assetIds);
+            this.applyLayoutToClip(doc, cmd.clipId, cmd.layout, cmd.assetIds, cmd.splitRatio);
             card = {
               id: nanoid(6),
               icon: 'layout',
@@ -1220,12 +1510,66 @@ export class DocumentService {
             };
             break;
           }
+          case 'add_element_from_library': {
+            if (!resolvedElement) {
+              throw new Error(`Library element not found: ${cmd.libraryItemId}`);
+            }
+            const graphics = ensureTrack(doc, 'graphics', 'graphics', 'Hooks y texto', 20);
+            // REPLACE, not stack: when replacing a text/species clip, inherit
+            // its timing and remove it so graphics never pile up.
+            let startSec = cmd.startSec;
+            let dur = cmd.durationSec;
+            if (cmd.replaceClipId) {
+              const idx = graphics.clips.findIndex(
+                (c) => c.id === cmd.replaceClipId && c.kind === 'graphic',
+              );
+              if (idx === -1) {
+                throw new Error(`Graphic clip to replace not found: ${cmd.replaceClipId}`);
+              }
+              const old = graphics.clips[idx] as Extract<
+                (typeof graphics.clips)[number],
+                { kind: 'graphic' }
+              >;
+              if (dur === undefined) dur = Math.max(0.2, old.durationFrames / fps);
+              startSec = framesToSec(old.startFrame, fps);
+              graphics.clips.splice(idx, 1);
+            }
+            dur ??= 3;
+            const clip: GraphicTimelineClip = {
+              id: `el_${nanoid(6)}`,
+              kind: 'graphic',
+              startFrame: secToStartFrame(startSec, fps),
+              durationFrames: secToFrames(dur, fps),
+              enabled: true,
+              anchor: { type: 'timeline' },
+              block: {
+                text: resolvedElement.label,
+                html: resolvedElement.html,
+                style: 'bold',
+                personLayer: 'front',
+                libraryItemId: cmd.libraryItemId,
+                // Denormalized so preview/export can run the motion without a library lookup.
+                timelineBody: resolvedElement.timelineBody,
+                ...(resolvedElement.lottieJson ? { lottieJson: resolvedElement.lottieJson } : {}),
+              } as unknown as GraphicTimelineClip['block'],
+            };
+            graphics.clips.push(clip);
+            card = {
+              id: nanoid(6),
+              icon: 'hook',
+              title: 'Elemento añadido',
+              detail: resolvedElement.label,
+              jumpToSec: cmd.startSec,
+            };
+            break;
+          }
           case 'update_text_block': {
             for (const track of doc.timeline.tracks) {
               const clip = track.clips.find((c) => c.id === cmd.clipId && c.kind === 'graphic');
               if (clip && clip.kind === 'graphic') {
                 const block = clip.block as Record<string, unknown>;
                 if (cmd.text !== undefined) block.text = cmd.text;
+                if (cmd.html !== undefined) block.html = cmd.html;
                 if (cmd.styleId !== undefined) block.style = cmd.styleId;
                 if (cmd.fontSizePt !== undefined) block.fontSizePt = cmd.fontSizePt;
                 if (cmd.color !== undefined) block.color = cmd.color;
@@ -1264,17 +1608,36 @@ export class DocumentService {
             break;
           }
           case 'add_audio_from_library': {
+            if (resolvedAudioItem?.filePath && !doc.assets[cmd.libraryItemId]) {
+              doc.assets[cmd.libraryItemId] = {
+                id: cmd.libraryItemId,
+                kind: 'audio',
+                label: resolvedAudioItem.name,
+                locator: {
+                  remoteUrl: `/api/library/assets/${basename(resolvedAudioItem.filePath)}`,
+                },
+                metadata: {
+                  durationSec: resolvedAudioDurSec ?? 30,
+                  hasAudio: true,
+                },
+              };
+            }
             const audioTrack = ensureTrack(doc, 'music', 'audio', 'Música / SFX', 40);
             const clip: AudioTimelineClip = {
               id: `aud_${nanoid(6)}`,
               kind: 'audio',
               assetId: cmd.libraryItemId,
               startFrame: secToStartFrame(cmd.startSec, fps),
-              durationFrames: secToFrames(30, fps),
+              durationFrames: secToFrames(resolvedAudioDurSec ?? 30, fps),
               sourceInSec: 0,
               enabled: true,
               anchor: { type: 'timeline' },
-              properties: { volumeDb: cmd.volumeDb } as unknown as AudioTimelineClip['properties'],
+              properties: {
+                volumeDb: cmd.volumeDb,
+                ...(cmd.fadeInSec !== undefined ? { fadeInSec: cmd.fadeInSec } : {}),
+                ...(cmd.fadeOutSec !== undefined ? { fadeOutSec: cmd.fadeOutSec } : {}),
+                ...(cmd.ducking !== undefined ? { ducking: cmd.ducking } : {}),
+              } as unknown as AudioTimelineClip['properties'],
             };
             audioTrack.clips.push(clip);
             card = {
@@ -1348,13 +1711,15 @@ export class DocumentService {
           }
           case 'set_caption_style': {
             const prev = (doc.appearance.captionStyle ?? {}) as Record<string, unknown>;
+            // Belt and suspenders with the zod band: captions must stay on screen.
+            const cy = typeof cmd.y === 'number' ? Math.min(8, Math.max(-35, cmd.y)) : undefined;
             doc.appearance.captionStyle = {
               ...prev,
               ...(cmd.styleId !== undefined ? { preset: cmd.styleId } : {}),
               ...(cmd.color !== undefined ? { color: cmd.color } : {}),
               ...(cmd.fontFamily !== undefined ? { fontFamily: cmd.fontFamily } : {}),
               ...(cmd.x !== undefined ? { x: cmd.x } : {}),
-              ...(cmd.y !== undefined ? { y: cmd.y } : {}),
+              ...(cy !== undefined ? { y: cy } : {}),
               ...(cmd.scale !== undefined ? { scale: cmd.scale } : {}),
               ...(cmd.rotation !== undefined ? { rotation: cmd.rotation } : {}),
             } as unknown as EditorDocumentV2['appearance']['captionStyle'];
@@ -1541,6 +1906,7 @@ export class DocumentService {
     clipId: string,
     layout: SceneLayoutId,
     extraAssetIds?: string[],
+    splitRatio?: number,
   ): void {
     const spec = SCENE_LAYOUT_SPECS[layout];
     const fps = doc.canvas.fps || DEFAULT_FPS;
@@ -1548,12 +1914,33 @@ export class DocumentService {
       doc.appearance.personFx = { ...(doc.appearance.personFx ?? {}), personFront: true };
     }
 
+    const effectiveRatio =
+      typeof splitRatio === 'number'
+        ? Math.min(0.75, Math.max(0.25, splitRatio))
+        : layout === 'reaction_top'
+          ? 0.42
+          : 0.5;
+
     let anchorClip: NarrativeTimelineClip | MediaTimelineClip | null = null;
     for (const track of doc.timeline.tracks) {
       const clip = track.clips.find((c) => c.id === clipId);
       if (!clip) continue;
       if (clip.kind === 'narrative') {
         clip.properties.personMatte = spec.defaultCutoutEnabled;
+        const navProps = clip.properties as Record<string, unknown>;
+        if (layout === 'split_screen') {
+          navProps.layoutMode = 'split_bottom';
+          navProps.splitRatio = effectiveRatio;
+        } else if (layout === 'reaction_top') {
+          navProps.layoutMode = 'split_top';
+          navProps.splitRatio = effectiveRatio;
+        } else if (layout === 'presenter_cutout') {
+          navProps.layoutMode = 'presenter_front';
+          delete navProps.splitRatio;
+        } else {
+          navProps.layoutMode = 'full';
+          delete navProps.splitRatio;
+        }
         anchorClip = clip;
       } else if (clip.kind === 'media') {
         clip.pipLayout = spec.pipLayout;
@@ -1565,25 +1952,27 @@ export class DocumentService {
       }
     }
 
-    // If collage layout (collage_2x2 / collage_3_stack), arrange overlapping overlays or extraAssetIds into grid cells
-    if (anchorClip && spec.collageBoxes && spec.collageBoxes.length > 0) {
-      const startF = anchorClip.startFrame;
-      const endF = startF + anchorClip.durationFrames;
-      const durSec = framesToSec(anchorClip.durationFrames, fps);
+    if (!anchorClip) return;
 
-      // Find existing media clips overlapping this time window
-      const overlappingMedia: MediaTimelineClip[] = [];
-      for (const track of doc.timeline.tracks) {
-        if (track.role !== 'broll') continue;
-        for (const c of track.clips) {
-          if (c.kind === 'media' && c.startFrame < endF && c.startFrame + c.durationFrames > startF) {
-            overlappingMedia.push(c);
-          }
+    const startF = anchorClip.startFrame;
+    const endF = startF + anchorClip.durationFrames;
+    const durSec = framesToSec(anchorClip.durationFrames, fps);
+
+    // Find existing media clips overlapping this time window
+    const overlappingMedia: Array<{ track: EditorTrack; clip: MediaTimelineClip }> = [];
+    for (const track of doc.timeline.tracks) {
+      if (track.role !== 'broll') continue;
+      for (const c of track.clips) {
+        if (c.kind === 'media' && c.startFrame < endF && c.startFrame + c.durationFrames > startF) {
+          overlappingMedia.push({ track, clip: c });
         }
       }
+    }
 
+    // 1. Collage layouts (collage_2x2 / collage_3_stack)
+    if (spec.collageBoxes && spec.collageBoxes.length > 0) {
       if (extraAssetIds && extraAssetIds.length > 0) {
-        const pool = [anchorClip.assetId, ...extraAssetIds.filter((id) => id !== anchorClip.assetId)];
+        const pool = extraAssetIds;
         spec.collageBoxes.forEach((cellBox, cellIdx) => {
           const assetId = pool[cellIdx % pool.length]!;
           const cellTrackId = cellIdx === 0 ? 'track_broll' : `track_broll_cell_${cellIdx + 1}`;
@@ -1603,7 +1992,6 @@ export class DocumentService {
             };
             doc.timeline.tracks.push(cellTrack);
           }
-          // Replace any clip overlapping this window on the cell track
           cellTrack.clips = cellTrack.clips.filter(
             (c) => c.startFrame >= endF || c.startFrame + c.durationFrames <= startF,
           );
@@ -1612,7 +2000,7 @@ export class DocumentService {
             kind: 'media',
             assetId,
             startFrame: startF,
-            durationFrames: anchorClip.durationFrames,
+            durationFrames: anchorClip!.durationFrames,
             sourceInSec: 0,
             sourceOutSec: durSec,
             enabled: true,
@@ -1625,11 +2013,82 @@ export class DocumentService {
           };
           cellTrack.clips.push(cellClip);
         });
-      } else if (overlappingMedia.length > 0) {
-        overlappingMedia.forEach((c, idx) => {
+      } else if (overlappingMedia.length > 0 && spec.collageBoxes && spec.collageBoxes.length > 0) {
+        overlappingMedia.forEach(({ clip: c }, idx) => {
           const cellBox = spec.collageBoxes![idx % spec.collageBoxes!.length]!;
           c.box = { x: cellBox.x, y: cellBox.y, w: cellBox.w, h: cellBox.h };
         });
+      }
+      return;
+    }
+
+    // 2. Clean up extra collage tracks for this time window when switching to a non-collage layout
+    for (const track of doc.timeline.tracks) {
+      if (track.id.startsWith('track_broll_cell_')) {
+        track.clips = track.clips.filter(
+          (c) => c.startFrame >= endF || c.startFrame + c.durationFrames <= startF,
+        );
+      }
+    }
+    doc.timeline.tracks = doc.timeline.tracks.filter(
+      (t) => !t.id.startsWith('track_broll_cell_') || t.clips.length > 0,
+    );
+
+    // 2b. When switching to `fullscreen` ("Quitar layout"), remove layout-bound overlays in this window
+    if (layout === 'fullscreen') {
+      for (const track of doc.timeline.tracks) {
+        if (track.role !== 'broll') continue;
+        track.clips = track.clips.filter(
+          (c) => c.startFrame >= endF || c.startFrame + c.durationFrames <= startF,
+        );
+      }
+      return;
+    }
+
+    // 3. Composite 2-layer layouts (split_screen, reaction_top, presenter_cutout, pip_bubble)
+    if (spec.pipLayout) {
+      const boxByLayout: Record<string, { x: number; y: number; w: number; h: number; borderRadius: number; layer: 'front' | 'behind_person' }> = {
+        split_screen: { x: 0, y: 0, w: 1, h: effectiveRatio, borderRadius: 0, layer: 'front' },
+        reaction_top: { x: 0, y: effectiveRatio, w: 1, h: 1 - effectiveRatio, borderRadius: 0, layer: 'front' },
+        presenter_cutout: { x: 0, y: 0, w: 1, h: 1, borderRadius: 0, layer: 'behind_person' },
+        pip_bubble: { x: 0.58, y: 0.07, w: 0.36, h: 0.26, borderRadius: spec.circularMask ? 999 : 20, layer: 'front' },
+      };
+      const targetBox = boxByLayout[layout];
+      if (!targetBox) return;
+
+      const brollTrack = ensureTrack(doc, 'broll', 'visual', 'Overlay / B-roll', 10);
+      let primaryOverlay = brollTrack.clips.find(
+        (c): c is MediaTimelineClip =>
+          c.kind === 'media' && c.startFrame < endF && c.startFrame + c.durationFrames > startF,
+      );
+
+      const chosenAssetId = extraAssetIds?.[0];
+      if (!primaryOverlay && chosenAssetId) {
+        const assetDur = doc.assets[chosenAssetId]?.metadata?.durationSec || durSec;
+        primaryOverlay = {
+          id: `ov_${nanoid(6)}`,
+          kind: 'media',
+          assetId: chosenAssetId,
+          startFrame: startF,
+          durationFrames: anchorClip.durationFrames,
+          sourceInSec: 0,
+          sourceOutSec: Math.min(durSec, assetDur),
+          enabled: true,
+          video: { treatment: 'full', audioMuted: true },
+        };
+        brollTrack.clips.push(primaryOverlay);
+      } else if (primaryOverlay && chosenAssetId) {
+        primaryOverlay.assetId = chosenAssetId;
+      }
+
+      if (primaryOverlay) {
+        primaryOverlay.box = { x: targetBox.x, y: targetBox.y, w: targetBox.w, h: targetBox.h };
+        primaryOverlay.pipLayout = {
+          ...spec.pipLayout,
+          borderRadius: targetBox.borderRadius,
+          layer: targetBox.layer,
+          ...(spec.circularMask ? { circularMask: true } : {}),
+        } as unknown as MediaTimelineClip['pipLayout'];
       }
     }
   }
@@ -1640,7 +2099,9 @@ export class DocumentService {
     const tracks = doc.timeline.tracks.map((track) => {
       const clips = track.clips.map((clip) => {
         const end = clip.startFrame + clip.durationFrames;
-        if (end > maxEndFrame) maxEndFrame = end;
+        // Disabled clips and hidden tracks don't count toward duration:
+        // stale hidden cues otherwise inflate the reported total.
+        if (clip.enabled !== false && track.hidden !== true && end > maxEndFrame) maxEndFrame = end;
         return {
           id: clip.id,
           kind: clip.kind,

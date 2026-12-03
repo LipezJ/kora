@@ -48,27 +48,32 @@ export function TeleprompterRecorder({
   const [elapsedSec, setElapsedSec] = useState(0);
 
   const scene = scenes[activeIndex];
+  const isVoiceover = scene?.voiceover === true;
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
 
-    const startCamera = async () => {
+    const startCaptureStream = async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
         setCameraReady(false);
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', aspectRatio: { ideal: 9 / 16 } },
-          audio: true,
-        });
+        const stream = await navigator.mediaDevices.getUserMedia(
+          isVoiceover
+            ? { audio: true, video: false }
+            : {
+                video: { facingMode: 'user', aspectRatio: { ideal: 9 / 16 } },
+                audio: true,
+              },
+        );
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
-        if (videoRef.current) {
+        if (!isVoiceover && videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play().catch(() => undefined);
         }
@@ -78,7 +83,7 @@ export function TeleprompterRecorder({
       }
     };
 
-    void startCamera();
+    void startCaptureStream();
 
     return () => {
       cancelled = true;
@@ -91,7 +96,7 @@ export function TeleprompterRecorder({
       setRecording(false);
       setElapsedSec(0);
     };
-  }, [open]);
+  }, [open, isVoiceover]);
 
   useEffect(() => {
     if (!recording) {
@@ -130,11 +135,17 @@ export function TeleprompterRecorder({
 
     try {
       chunksRef.current = [];
-      const mimeType = MediaRecorder.isTypeSupported('video/mp4')
-        ? 'video/mp4'
-        : MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
-          ? 'video/webm;codecs=vp8,opus'
-          : 'video/webm';
+      const mimeType = isVoiceover
+        ? MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
+          : MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+            ? 'audio/webm;codecs=opus'
+            : 'audio/webm'
+        : MediaRecorder.isTypeSupported('video/mp4')
+          ? 'video/mp4'
+          : MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
+            ? 'video/webm;codecs=vp8,opus'
+            : 'video/webm';
       const rec = new MediaRecorder(streamRef.current, { mimeType });
       recorderRef.current = rec;
       const targetSceneId = scene.id;
@@ -144,8 +155,15 @@ export function TeleprompterRecorder({
       };
       rec.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: mimeType });
-        const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
-        const file = new File([blob], `take-${Date.now()}.${ext}`, { type: mimeType });
+        const ext = isVoiceover
+          ? mimeType.includes('mp4')
+            ? 'm4a'
+            : 'webm'
+          : mimeType.includes('mp4')
+            ? 'mp4'
+            : 'webm';
+        const prefix = isVoiceover ? 'voiceover' : 'take';
+        const file = new File([blob], `${prefix}-${Date.now()}.${ext}`, { type: mimeType });
         void onCaptureFile(targetSceneId, file);
       };
 
@@ -165,29 +183,56 @@ export function TeleprompterRecorder({
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[#0b0b0e] text-white">
-      {/* Live Camera Feed */}
-      <video
-        ref={videoRef}
-        playsInline
-        muted
-        className={cn(
-          'absolute inset-0 h-full w-full object-cover scale-x-[-1] transition-opacity duration-300',
-          cameraReady ? 'opacity-100' : 'opacity-0',
-        )}
-      />
-      {!cameraReady ? (
+      {/* Live Camera Feed (hidden in audio-only voiceover mode) */}
+      {!isVoiceover ? (
+        <video
+          ref={videoRef}
+          playsInline
+          muted
+          className={cn(
+            'absolute inset-0 h-full w-full object-cover scale-x-[-1] transition-opacity duration-300',
+            cameraReady ? 'opacity-100' : 'opacity-0',
+          )}
+        />
+      ) : null}
+      {isVoiceover || !cameraReady ? (
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-[#1a191d]"
-        />
+          className={cn(
+            'absolute inset-0 flex flex-col items-center justify-center',
+            isVoiceover
+              ? 'bg-gradient-to-b from-[#1a1628] via-[#121118] to-[#0b0b0e]'
+              : 'bg-[#1a191d]',
+          )}
+        >
+          {isVoiceover ? (
+            <div className="mb-24 flex flex-col items-center gap-3">
+              <div
+                className={cn(
+                  'flex h-20 w-20 items-center justify-center rounded-full border transition-all',
+                  recording
+                    ? 'scale-110 border-red-400/70 bg-red-500/20 shadow-[0_0_40px_rgba(239,68,68,0.35)]'
+                    : 'border-white/15 bg-white/8',
+                )}
+              >
+                <span className="text-xs font-bold tracking-wider uppercase text-white/90">
+                  {recording ? 'REC' : 'MIC'}
+                </span>
+              </div>
+              <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white/85">
+                Voz en off · Solo micrófono
+              </span>
+            </div>
+          ) : null}
+        </div>
       ) : null}
 
       {/* Hidden native camera & gallery fallbacks */}
       <input
         ref={nativeCameraRef}
         type="file"
-        accept="video/*"
-        capture="user"
+        accept={isVoiceover ? 'audio/*' : 'video/*'}
+        capture={isVoiceover ? undefined : 'user'}
         className="hidden"
         onChange={(e) => {
           void handleFilePicked(e.target.files);

@@ -129,7 +129,7 @@ export interface NarrativeTimelineClip extends TimelineClipBase {
   sourceInSec: number;
   sourceOutSec: number;
   /** Canvas-relative placement of the decoded video layer. May extend outside the canvas; omitted means full canvas. */
-  box?: { x: number; y: number; w: number; h: number };
+  box?: { x: number; y: number; w: number; h: number; rotation?: number; zoom?: number; focusX?: number; focusY?: number };
   /** Canonical layer transform/crop. Kept at clip level so primary and ordinary visual media share it. */
   mediaFraming?: AtomicMediaFraming;
   properties: NarrativeProperties;
@@ -156,7 +156,7 @@ export interface MediaTimelineClip extends TimelineClipBase {
   sourceOutSec: number;
   fit?: 'contain' | 'cover';
   /** Canvas-relative region occupied by this visual. May extend outside the canvas; omitted means full canvas. */
-  box?: { x: number; y: number; w: number; h: number };
+  box?: { x: number; y: number; w: number; h: number; rotation?: number; zoom?: number; focusX?: number; focusY?: number };
   mediaFraming?: AtomicMediaFraming;
   /** Present for video media. Images do not acquire shot/audio semantics. */
   video?: MediaVideoProperties;

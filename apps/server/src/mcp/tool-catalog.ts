@@ -274,19 +274,33 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
       grid: z.enum(['3x3', '4x4', '5x5']).optional().describe('Mosaic grid size (default "4x4" for mosaic, "3x3" for clip_range).'),
     },
   },
+  generate_visual_asset: {
+    name: 'generate_visual_asset',
+    description:
+      'Generate a real high-craft illustration, hand-drawn character, textured sticker, or torn-paper visual asset via an image generation model (Gemini Imagen/Flash-Image or OpenAI gpt-image-1), optionally matching a reference video/image frame style and removing the background to transparent PNG. Use this INSTEAD of drawing lazy geometric SVGs whenever the reference has hand-drawn characters, brushwork, or tactile textures. Embed the returned assetId inside render_motion_clip via `{{asset:ID}}` or place it directly via place_or_update_overlay.',
+    inputShape: {
+      projectId: z.string().optional(),
+      label: z.string().min(1).describe('Short descriptive label, e.g. "Personaje reloj crayón".'),
+      prompt: z.string().min(1).describe('Detailed art-direction prompt describing the subject, brushwork/texture, exact palette, and pose.'),
+      referenceAttachmentId: z.string().optional().describe('Optional reference image or video attachment ID to match its exact visual style.'),
+      referenceAtSec: z.number().nonnegative().optional().describe('If referenceAttachmentId is a video, exact timestamp in seconds of the frame to match.'),
+      transparent: z.boolean().optional().describe('If true, request/cutout transparent background PNG so it composites cleanly over paper/video.'),
+      aspectRatio: z.enum(['1:1', '9:16', '16:9', '4:5']).optional().describe('Output aspect ratio (default "1:1" for stickers/characters, "9:16" for full-frame scenes).'),
+    },
+  },
   render_motion_clip: {
     name: 'render_motion_clip',
     description:
-      'Render a real animated MP4 video clip from self-contained HTML + CSS + SVG + GSAP (`timelineBody` receives `tl, gsap, t, frame, duration` and is stepped frame-by-frame to MP4). Use this for voiceover visual scenes, animated collages, torn-paper/grain motion graphics, or split-screen animated panels — NEVER static boxed text cards. Registers the resulting MP4 as a project asset and returns a 3x3 mosaic preview image so you immediately SEE your animation before placing it with place_or_update_overlay.',
+      'Render a smooth 30–60fps animated MP4 video clip from self-contained HTML + CSS + SVG + GSAP (`timelineBody` receives `tl, gsap, t, frame, duration` and is stepped frame-by-frame via persistent Chromium CDP). Embed real project images/generated illustrations with `{{asset:ID}}` inside `<img src="{{asset:ID}}" />`. Always match `width` and `height` to the exact layout slot (e.g. 1080x1920 fullscreen, 1080x960 split-screen half, 540x960 collage cell) — never force 9:16 into a non-9:16 slot. Returns a 3x3 mosaic preview so you immediately verify your animation.',
     inputShape: {
       projectId: z.string().optional(),
       label: z.string().min(1).describe('Short descriptive label, e.g. "Collage 100 clips papel azul".'),
-      html: z.string().min(1).describe('Self-contained HTML + CSS + inline SVG (use SVG feTurbulence/noise for real paper grain, organic paths, crisp typography; design viewport is width/2 x height/2 rendered at 2x).'),
+      html: z.string().min(1).describe('Self-contained HTML + CSS + inline SVG (can embed real generated/uploaded images with `{{asset:ID}}`; viewport is width/2 x height/2 rendered at 2x).'),
       timelineBody: z.string().optional().describe('GSAP timeline / JS body receiving (tl, gsap, t, frame, duration) — e.g. tl.from(".strip", { y: 40, opacity: 0, stagger: 0.15, duration: 0.35, ease: "back.out(1.7)" }).'),
       durationSec: z.number().min(0.5).max(12).describe('Clip duration in seconds (match the target scene duration).'),
-      fps: z.number().int().min(6).max(24).optional().describe('Animation frame rate (default 10; 8-12 is ideal for snappy editorial/stop-motion feel).'),
-      width: z.number().int().min(360).max(1080).optional().describe('Output video width in px (default 1080; match slot aspect ratio for split-screen panels, e.g. 1080x960 for half-height!).'),
-      height: z.number().int().min(360).max(1920).optional().describe('Output video height in px (default 1920; e.g. 960 for top half of split_screen).'),
+      fps: z.number().int().min(6).max(60).optional().describe('Animation frame rate (default 30; use 30 or 60 for smooth motion, or 8-12 only if specifically replicating low-fps stop-motion).'),
+      width: z.number().int().min(360).max(1080).optional().describe('Output video width in px (default 1080; match target layout slot aspect ratio!).'),
+      height: z.number().int().min(360).max(1920).optional().describe('Output video height in px (default 1920; e.g. 960 for top half of split_screen!).'),
       backgroundColor: z.string().optional().describe('CSS background color (default "#F4EFE6").'),
     },
   },

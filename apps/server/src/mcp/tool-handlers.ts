@@ -1206,17 +1206,238 @@ export class KoraMcpToolExecutor {
         }
       }
 
+      case 'generate_visual_asset': {
+        const prompt = String(args.prompt ?? '').trim();
+        const label = String(args.label ?? 'Ilustración generada').slice(0, 80);
+        const transparent = args.transparent === true;
+        const aspectRatio = typeof args.aspectRatio === 'string' ? args.aspectRatio : '1:1';
+        const refAttId = typeof args.referenceAttachmentId === 'string' ? args.referenceAttachmentId : undefined;
+        const refAtSec = typeof args.referenceAtSec === 'number' ? args.referenceAtSec : undefined;
+
+        if (!prompt) return { ok: false, error: 'prompt is required for generate_visual_asset.' };
+
+        const geminiKey = process.env.GEMINI_API_KEY?.trim();
+        const openaiKey = process.env.OPENAI_API_KEY?.trim();
+        if (!geminiKey && !openaiKey) {
+          return {
+            ok: false,
+            error:
+              'No image generation API key configured on the Kora server. Set GEMINI_API_KEY (recommended: Gemini Flash-Image / Imagen with reference style transfer) or OPENAI_API_KEY (gpt-image-1) in .env to enable high-craft illustration generation.',
+          };
+        }
+
+        const { basename } = await import('node:path');
+        const { readFile, writeFile, rm } = await import('node:fs/promises');
+        let refImgBase64: string | null = null;
+        let refMime = 'image/jpeg';
+
+        // If a reference attachment (image or video) was provided, extract a style reference frame.
+        if (refAttId) {
+          const metaG = await this.store.getProjectMeta(projectId);
+          const refAtt = metaG?.brief.attachments.find((a) => a.id === refAttId);
+          if (refAtt?.filePath) {
+            const refPath = join(this.store.projectMediaDir(projectId), basename(refAtt.filePath));
+            const tmpRef = join(this.store.projectMediaDir(projectId), `styletmp_${nanoid(6)}.jpg`);
+            try {
+              if (refAtt.kind === 'video') {
+                const at = refAtSec ?? Math.max(0.5, (refAtt.durationSec ?? 4) / 3);
+                await execFileAsync(
+                  resolveFfmpegBin(),
+                  ['-y', '-ss', at.toFixed(2), '-i', refPath, '-frames:v', '1', '-vf', 'scale=w=min(iw\\,1024):h=-2', '-q:v', '3', tmpRef],
+                  { timeout: 45000 },
+                );
+              } else if (refAtt.kind === 'image') {
+                await execFileAsync(
+                  resolveFfmpegBin(),
+                  ['-y', '-i', refPath, '-vf', 'scale=w=min(iw\\,1024):h=-2', '-q:v', '3', tmpRef],
+                  { timeout: 45000 },
+                );
+              }
+              refImgBase64 = (await readFile(tmpRef)).toString('base64');
+            } catch {
+              refImgBase64 = null;
+            } finally {
+              await rm(tmpRef, { force: true }).catch(() => undefined);
+            }
+          }
+        }
+
+        let pngBuf: Buffer | null = null;
+        if (geminiKey) {
+          const parts: Array<Record<string, unknown>> = [];
+          if (refImgBase64) {
+            parts.push({ inline_data: { mime_type: refMime, data: refImgBase64 } });
+          }
+          parts.push({
+            text:
+              (refImgBase64
+                ? 'Match the EXACT hand-drawn illustration style, brush texture, print grain, line weight, and color palette of the provided reference image. '
+                : '') +
+              prompt +
+              (transparent
+                ? ' Place the subject cleanly centered on a pure solid flat background with no shadows touching the edges so it can be cleanly cut out.'
+                : ''),
+          });
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image-preview:generateContent?key=${encodeURIComponent(geminiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts }],
+                generationConfig: { responseModalities: ['IMAGE'] },
+              }),
+            },
+          );
+          if (!res.ok) {
+            const errText = await res.text().catch(() => '');
+            return { ok: false, error: `Gemini image generation failed (${res.status}): ${errText.slice(0, 240)}` };
+          }
+          const json = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { data?: string }; inline_data?: { data?: string } }> } }>;
+          };
+          const b64 =
+            json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data || p.inline_data?.data)?.inlineData?.data ??
+            json.candidates?.[0]?.content?.parts?.find((p) => p.inline_data?.data)?.inline_data?.data;
+          if (b64) pngBuf = Buffer.from(b64, 'base64');
+        } else if (openaiKey) {
+          const sizeMap: Record<string, string> = {
+            '1:1': '1024x1024',
+            '9:16': '1024x1536',
+            '16:9': '1536x1024',
+            '4:5': '1024x1536',
+          };
+          const res = await fetch('https://api.openai.com/v1/images/generations', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${openaiKey}`,
+            },
+            body: JSON.stringify({
+              model: 'gpt-image-1',
+              prompt,
+              size: sizeMap[aspectRatio] ?? '1024x1024',
+              background: transparent ? 'transparent' : 'opaque',
+              output_format: 'png',
+            }),
+          });
+          if (!res.ok) {
+            const errText = await res.text().catch(() => '');
+            return { ok: false, error: `OpenAI image generation failed (${res.status}): ${errText.slice(0, 240)}` };
+          }
+          const json = (await res.json()) as { data?: Array<{ b64_json?: string }> };
+          const b64 = json.data?.[0]?.b64_json;
+          if (b64) pngBuf = Buffer.from(b64, 'base64');
+        }
+
+        if (!pngBuf) {
+          return { ok: false, error: 'Image generation provider returned no image bytes.' };
+        }
+
+        const genId = `gen_${nanoid(6)}`;
+        const fileName = `${genId}.png`;
+        const absPath = join(this.store.projectMediaDir(projectId), fileName);
+        await writeFile(absPath, pngBuf);
+
+        // If Gemini generated a non-transparent image and transparent=true was requested, run local rembg cutout.
+        if (transparent && geminiKey) {
+          const cutOut = join(this.store.projectMediaDir(projectId), `${genId}_cut.png`);
+          try {
+            await execFileAsync(
+              'python3',
+              [
+                '-c',
+                `from PIL import Image;from rembg import remove,new_session;im=Image.open(${JSON.stringify(absPath)});remove(im,session=new_session("u2net")).save(${JSON.stringify(cutOut)})`,
+              ],
+              { timeout: 120000 },
+            );
+            const cutBuf = await readFile(cutOut);
+            await writeFile(absPath, cutBuf);
+            pngBuf = cutBuf;
+          } catch {
+            /* keep original png if cutout fails */
+          } finally {
+            await rm(cutOut, { force: true }).catch(() => undefined);
+          }
+        }
+
+        const probe = await probeMediaFile(absPath).catch(() => null);
+        await this.store.addAttachment(projectId, {
+          id: genId,
+          kind: 'image',
+          role: 'delivered_clip',
+          label,
+          filePath: `media/${fileName}`,
+          thumbnailPath: `media/${fileName}`,
+          width: probe?.width,
+          height: probe?.height,
+        });
+
+        await this.docs.commitMutation(
+          projectId,
+          `Recurso visual generado: ${label}`,
+          'agent',
+          (doc) => {
+            doc.assets[genId] = {
+              id: genId,
+              kind: 'image',
+              label,
+              locator: { remoteUrl: `/api/projects/${projectId}/media/${fileName}` },
+              metadata: {
+                durationSec: 5,
+                ...(probe?.width ? { width: probe.width } : {}),
+                ...(probe?.height ? { height: probe.height } : {}),
+                hasAudio: false,
+              },
+            };
+          },
+          undoGroupId,
+        );
+
+        const card: CopilotChangeCard = {
+          id: nanoid(6),
+          icon: 'layout',
+          title: 'Ilustración generada',
+          detail: label,
+          jumpToSec: 0,
+        };
+        this.emitCard(ctx, card);
+
+        return {
+          ok: true,
+          data: {
+            assetId: genId,
+            label,
+            width: probe?.width,
+            height: probe?.height,
+            note: `Embed inside render_motion_clip via <img src="{{asset:${genId}}}" /> or place on timeline via place_or_update_overlay(assetId="${genId}").`,
+          },
+          image: { data: pngBuf.toString('base64'), mimeType: 'image/png' },
+          card,
+        };
+      }
+
       case 'render_motion_clip': {
         const html = String(args.html ?? '');
         const label = String(args.label ?? 'Clip animado').slice(0, 80);
         const durationSec = typeof args.durationSec === 'number' ? clampNum(args.durationSec, 0.5, 12) : 3;
-        const fps = typeof args.fps === 'number' ? Math.round(clampNum(args.fps, 6, 24)) : 10;
+        const fps = typeof args.fps === 'number' ? Math.round(clampNum(args.fps, 6, 60)) : 30;
         const width = typeof args.width === 'number' ? Math.round(clampNum(args.width, 360, 1080)) : 1080;
         const height = typeof args.height === 'number' ? Math.round(clampNum(args.height, 360, 1920)) : 1920;
         const backgroundColor = typeof args.backgroundColor === 'string' ? args.backgroundColor : '#F4EFE6';
         const timelineBody = typeof args.timelineBody === 'string' ? args.timelineBody : '';
 
         if (!html.trim()) return { ok: false, error: 'html is required for render_motion_clip.' };
+
+        // Build map of project attachment IDs -> absolute local file paths for {{asset:ID}} embeds.
+        const { basename: motBasename } = await import('node:path');
+        const metaMot = await this.store.getProjectMeta(projectId);
+        const assetFileMap: Record<string, string> = {};
+        for (const a of metaMot?.brief.attachments ?? []) {
+          if (a.filePath) {
+            assetFileMap[a.id] = join(this.store.projectMediaDir(projectId), motBasename(a.filePath));
+          }
+        }
 
         const { renderMotionClipToMp4 } = await import('../providers/export-ffmpeg');
         const { copyFile, readFile, rm } = await import('node:fs/promises');
@@ -1228,6 +1449,7 @@ export class KoraMcpToolExecutor {
           width,
           height,
           backgroundColor,
+          assetFileMap,
         });
 
         try {

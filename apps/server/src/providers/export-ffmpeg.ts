@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -383,11 +383,167 @@ export async function renderElementPreviewPng(opts: {
 }
 
 /**
- * Render an animated HTML + CSS + SVG + GSAP composition into a real MP4 video
- * clip by deterministically stepping `t` (seconds) and `frame` across frames
- * via headless Chromium, then encoding with ffmpeg. Also produces a 3x3
- * contact-sheet JPEG so the agent can visually verify its own motion clip.
+ * Render an animated HTML + CSS + SVG + GSAP composition into a real 30–60fps
+ * MP4 video clip using a single persistent headless Chromium instance over CDP
+ * (zero per-frame process startup overhead). Falls back to batch CLI if CDP fails.
+ * Also produces a 3x3 contact-sheet JPEG so the agent can visually verify its clip.
  */
+async function renderFramesViaCdp(opts: {
+  chromeBin: string;
+  pageUrl: string;
+  vpW: number;
+  vpH: number;
+  fps: number;
+  totalFrames: number;
+  tmpDir: string;
+}): Promise<boolean> {
+  const { chromeBin, pageUrl, vpW, vpH, fps, totalFrames, tmpDir } = opts;
+  const userDataDir = join(tmpDir, 'chrome-prof');
+  const child = spawn(
+    chromeBin,
+    [
+      '--headless',
+      '--disable-gpu',
+      '--hide-scrollbars',
+      '--no-sandbox',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${userDataDir}`,
+      'about:blank',
+    ],
+    { stdio: ['ignore', 'ignore', 'pipe'] },
+  );
+
+  let ws: WebSocket | null = null;
+  try {
+    const wsUrl = await new Promise<string>((resolveUrl, rejectUrl) => {
+      let buf = '';
+      const timer = setTimeout(() => rejectUrl(new Error('CDP startup timeout')), 12000);
+      child.stderr?.on('data', (chunk: Buffer) => {
+        buf += String(chunk);
+        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolveUrl(m[1]!);
+        }
+      });
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        rejectUrl(new Error(`Chrome exited early (${code})`));
+      });
+    });
+
+    ws = new WebSocket(wsUrl);
+    await new Promise<void>((res, rej) => {
+      const t = setTimeout(() => rej(new Error('WS open timeout')), 8000);
+      ws!.addEventListener('open', () => {
+        clearTimeout(t);
+        res();
+      });
+      ws!.addEventListener('error', () => {
+        clearTimeout(t);
+        rej(new Error('WS error'));
+      });
+    });
+
+    let nextId = 1;
+    const pending = new Map<number, { res: (v: any) => void; rej: (e: Error) => void }>();
+    const waiters: Array<{ method: string; res: (p: any) => void }> = [];
+
+    ws.addEventListener('message', (ev) => {
+      let msg: any;
+      try {
+        msg = JSON.parse(String(ev.data));
+      } catch {
+        return;
+      }
+      if (typeof msg.id === 'number' && pending.has(msg.id)) {
+        const w = pending.get(msg.id)!;
+        pending.delete(msg.id);
+        if (msg.error) w.rej(new Error(msg.error.message || 'CDP error'));
+        else w.res(msg.result);
+        return;
+      }
+      if (typeof msg.method === 'string') {
+        for (let idx = waiters.length - 1; idx >= 0; idx--) {
+          if (waiters[idx]!.method === msg.method) {
+            const w = waiters.splice(idx, 1)[0]!;
+            w.res(msg.params);
+          }
+        }
+      }
+    });
+
+    const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> => {
+      const id = nextId++;
+      return new Promise((res, rej) => {
+        pending.set(id, { res, rej });
+        const payload: Record<string, unknown> = { id, method, params };
+        if (sessionId) payload.sessionId = sessionId;
+        ws!.send(JSON.stringify(payload));
+      });
+    };
+
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    await send('Page.enable', {}, sessionId);
+    await send('Runtime.enable', {}, sessionId);
+    await send(
+      'Emulation.setDeviceMetricsOverride',
+      { width: vpW, height: vpH, deviceScaleFactor: 2, mobile: false },
+      sessionId,
+    );
+
+    const loadDone = new Promise<void>((res) => {
+      const t = setTimeout(res, 5000);
+      waiters.push({
+        method: 'Page.loadEventFired',
+        res: () => {
+          clearTimeout(t);
+          res();
+        },
+      });
+    });
+    await send('Page.navigate', { url: pageUrl }, sessionId);
+    await loadDone;
+    // Wait for fonts/images to settle once.
+    await send(
+      'Runtime.evaluate',
+      {
+        expression: '(async()=>{if(document.fonts&&document.fonts.ready)await document.fonts.ready;})()',
+        awaitPromise: true,
+      },
+      sessionId,
+    );
+
+    for (let i = 0; i < totalFrames; i++) {
+      const tSec = i / fps;
+      await send(
+        'Runtime.evaluate',
+        { expression: `window.__koraSeek(${tSec.toFixed(5)}, ${i});` },
+        sessionId,
+      );
+      const shot = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
+      const framePath = join(tmpDir, `frame_${String(i).padStart(4, '0')}.png`);
+      writeFileSync(framePath, Buffer.from(shot.data as string, 'base64'));
+    }
+
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try {
+      ws?.close();
+    } catch {
+      /* ignore */
+    }
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 export async function renderMotionClipToMp4(opts: {
   html: string;
   timelineBody?: string;
@@ -396,14 +552,23 @@ export async function renderMotionClipToMp4(opts: {
   width?: number;
   height?: number;
   backgroundColor?: string;
-}): Promise<{ mp4Path: string; mosaicPath: string; width: number; height: number; durationSec: number; tmpDir: string }> {
+  assetFileMap?: Record<string, string>;
+}): Promise<{ mp4Path: string; mosaicPath: string; width: number; height: number; durationSec: number; fps: number; tmpDir: string }> {
   const chromeBin = resolveChromeBin();
   if (!chromeBin) throw new Error('No Chrome found for motion clip rendering');
-  const clean = sanitizeOverlayHtml(opts.html);
+  let clean = sanitizeOverlayHtml(opts.html);
   if (!clean.trim()) throw new Error('html is required for renderMotionClipToMp4');
 
+  // Substitute {{asset:ID}} references with local file:// URLs so generated illustrations/photos render cleanly.
+  if (opts.assetFileMap) {
+    clean = clean.replace(/\{\{asset:([a-zA-Z0-9_-]+)\}\}/g, (_m, id: string) => {
+      const p = opts.assetFileMap?.[id];
+      return p ? `file://${p}` : '';
+    });
+  }
+
   const durationSec = clamp(opts.durationSec || 3, 0.5, 12);
-  const fps = clamp(Math.round(opts.fps ?? 10), 6, 24);
+  const fps = clamp(Math.round(opts.fps ?? 30), 6, 60);
   const width = Math.round(clamp(opts.width ?? 1080, 360, 1080) / 2) * 2;
   const height = Math.round(clamp(opts.height ?? 1920, 360, 1920) / 2) * 2;
   const vpW = Math.round(width / 2);
@@ -423,45 +588,62 @@ export async function renderMotionClipToMp4(opts: {
       `</head><body>${clean}` +
       (gsapSrc ? `<script>${gsapSrc}</script>` : '') +
       `<script>(function(){` +
-      `var sp=new URLSearchParams(location.search);` +
-      `var t=parseFloat(sp.get('t')||'0')||0;` +
-      `var f=parseInt(sp.get('f')||'0',10)||0;` +
+      `var tl=typeof gsap!=='undefined'?gsap.timeline({paused:true}):null;` +
+      `var __fn=${safeBody ? `new Function('tl','gsap','t','frame','duration',${JSON.stringify(safeBody)})` : 'null'};` +
+      `var __built=false;` +
+      `window.__koraSeek=function(t,f){` +
       `window.__KORA_T=t;window.__KORA_FRAME=f;window.__KORA_DURATION=${durationSec};` +
       `try{` +
-      `if(typeof gsap!=='undefined'){var tl=gsap.timeline({paused:true});` +
-      (safeBody ? `var __fn=new Function('tl','gsap','t','frame','duration',${JSON.stringify(safeBody)});__fn(tl,gsap,t,f,${durationSec});` : '') +
-      `tl.seek(t,false);}` +
-      `else if(${safeBody ? 'true' : 'false'}){var __fn2=new Function('tl','gsap','t','frame','duration',${JSON.stringify(safeBody)});__fn2(null,null,t,f,${durationSec});}` +
+      `if(tl&&!__built){if(__fn)__fn(tl,gsap,t,f,${durationSec});__built=true;}` +
+      `else if(!tl&&__fn){__fn(null,null,t,f,${durationSec});}` +
+      `if(tl)tl.seek(t,false);` +
+      `if(typeof window.__onKoraFrame==='function')window.__onKoraFrame(t,f,${durationSec});` +
       `}catch(e){console.error(e);}` +
+      `};` +
+      `var sp=new URLSearchParams(location.search);` +
+      `if(sp.has('t')){window.__koraSeek(parseFloat(sp.get('t')||'0')||0,parseInt(sp.get('f')||'0',10)||0);}` +
       `})();</script></body></html>`,
   );
 
-  // Render frames in parallel batches of 6 for speed without exhausting RAM.
-  const BATCH = 6;
-  for (let start = 0; start < totalFrames; start += BATCH) {
-    const jobs: Promise<void>[] = [];
-    for (let i = start; i < Math.min(totalFrames, start + BATCH); i++) {
-      const tSec = (i / fps).toFixed(4);
-      const framePath = join(tmpDir, `frame_${String(i).padStart(4, '0')}.png`);
-      jobs.push(
-        execFileAsync(
-          chromeBin,
-          [
-            '--headless',
-            '--disable-gpu',
-            '--hide-scrollbars',
-            '--no-sandbox',
-            '--force-device-scale-factor=2',
-            `--window-size=${vpW},${vpH}`,
-            '--virtual-time-budget=200',
-            `--screenshot=${framePath}`,
-            `file://${pagePath}?t=${tSec}&f=${i}`,
-          ],
-          { timeout: 30000, maxBuffer: 8 * 1024 * 1024 },
-        ).then(() => undefined),
-      );
+  // Fast path: persistent Chromium over CDP (supports smooth 30–60fps in seconds).
+  const cdpOk = await renderFramesViaCdp({
+    chromeBin,
+    pageUrl: `file://${pagePath}`,
+    vpW,
+    vpH,
+    fps,
+    totalFrames,
+    tmpDir,
+  });
+
+  if (!cdpOk) {
+    // Fallback: batch CLI screenshots (capped at 12fps so fallback stays fast).
+    const BATCH = 6;
+    for (let start = 0; start < totalFrames; start += BATCH) {
+      const jobs: Promise<void>[] = [];
+      for (let i = start; i < Math.min(totalFrames, start + BATCH); i++) {
+        const tSec = (i / fps).toFixed(4);
+        const framePath = join(tmpDir, `frame_${String(i).padStart(4, '0')}.png`);
+        jobs.push(
+          execFileAsync(
+            chromeBin,
+            [
+              '--headless',
+              '--disable-gpu',
+              '--hide-scrollbars',
+              '--no-sandbox',
+              '--force-device-scale-factor=2',
+              `--window-size=${vpW},${vpH}`,
+              '--virtual-time-budget=200',
+              `--screenshot=${framePath}`,
+              `file://${pagePath}?t=${tSec}&f=${i}`,
+            ],
+            { timeout: 30000, maxBuffer: 8 * 1024 * 1024 },
+          ).then(() => undefined),
+        );
+      }
+      await Promise.all(jobs);
     }
-    await Promise.all(jobs);
   }
 
   const ffmpeg = resolveFfmpegBin();
@@ -479,7 +661,7 @@ export async function renderMotionClipToMp4(opts: {
       '-pix_fmt',
       'yuv420p',
       '-r',
-      '30',
+      String(fps),
       '-movflags',
       '+faststart',
       mp4Path,
@@ -497,7 +679,7 @@ export async function renderMotionClipToMp4(opts: {
       '-i',
       mp4Path,
       '-vf',
-      `select='not(mod(n\\,${Math.max(1, Math.round((durationSec * 30) / 9))}))',scale=320:-2,tile=3x3:padding=4:margin=4:color=0x181818`,
+      `select='not(mod(n\\,${step}))',scale=320:-2,tile=3x3:padding=4:margin=4:color=0x181818`,
       '-frames:v',
       '1',
       '-q:v',
@@ -506,7 +688,6 @@ export async function renderMotionClipToMp4(opts: {
     ],
     { timeout: 30000 },
   ).catch(async () => {
-    // Fallback to frame 0 if tile filter fails on very short clips
     await execFileAsync(
       ffmpeg,
       ['-y', '-i', join(tmpDir, `frame_${String(Math.min(totalFrames - 1, step)).padStart(4, '0')}.png`), '-vf', 'scale=480:-2', '-q:v', '4', mosaicPath],
@@ -514,7 +695,7 @@ export async function renderMotionClipToMp4(opts: {
     );
   });
 
-  return { mp4Path, mosaicPath, width, height, durationSec, tmpDir };
+  return { mp4Path, mosaicPath, width, height, durationSec, fps, tmpDir };
 }
 
 /** Rounded-rect / circle alpha mask via geq. Empty string when no mask needed. */

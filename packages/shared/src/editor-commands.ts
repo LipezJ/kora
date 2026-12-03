@@ -324,6 +324,7 @@ export const KORA_MCP_TOOL_NAMES = [
   'attach_brand_asset',
   'inspect_reference',
   'inspect_reference_video',
+  'generate_visual_asset',
   'render_motion_clip',
   'place_library_element',
   'preview_element',

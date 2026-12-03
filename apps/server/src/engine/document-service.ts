@@ -963,6 +963,24 @@ export class DocumentService {
         lottieJson,
       };
     }
+    let resolvedReplaceAtt:
+      | { id: string; kind: 'video' | 'image'; label: string; filePath: string; durationSec?: number; width?: number; height?: number }
+      | undefined;
+    if (cmd.type === 'replace_clip_asset') {
+      const metaRep = await this.store.getProjectMeta(projectId);
+      const att = metaRep?.brief.attachments.find((a) => a.id === cmd.assetId);
+      if (att && att.filePath && (att.kind === 'video' || att.kind === 'image')) {
+        resolvedReplaceAtt = {
+          id: att.id,
+          kind: att.kind,
+          label: att.label,
+          filePath: att.filePath,
+          durationSec: att.durationSec,
+          width: att.width,
+          height: att.height,
+        };
+      }
+    }
     let resolvedAudioItem: { id: string; name: string; filePath?: string } | undefined;
     if (cmd.type === 'add_audio_from_library') {
       try {
@@ -1121,6 +1139,22 @@ export class DocumentService {
             break;
           }
           case 'replace_clip_asset': {
+            if (resolvedReplaceAtt && !doc.assets[cmd.assetId]) {
+              doc.assets[cmd.assetId] = {
+                id: resolvedReplaceAtt.id,
+                kind: resolvedReplaceAtt.kind,
+                label: resolvedReplaceAtt.label || resolvedReplaceAtt.id,
+                locator: {
+                  remoteUrl: `/api/projects/${projectId}/media/${basename(resolvedReplaceAtt.filePath)}`,
+                },
+                metadata: {
+                  durationSec: resolvedReplaceAtt.durationSec ?? 5,
+                  ...(resolvedReplaceAtt.width ? { width: resolvedReplaceAtt.width } : {}),
+                  ...(resolvedReplaceAtt.height ? { height: resolvedReplaceAtt.height } : {}),
+                  hasAudio: resolvedReplaceAtt.kind === 'video',
+                },
+              };
+            }
             for (const track of doc.timeline.tracks) {
               const clip = track.clips.find((c) => c.id === cmd.clipId);
               if (clip && (clip.kind === 'narrative' || clip.kind === 'media')) {

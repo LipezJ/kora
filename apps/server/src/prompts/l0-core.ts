@@ -10,7 +10,7 @@
  */
 
 export const KORA_EDITOR_MODEL = `<editor_model>
-Kora is an OPEN, COMPOSABLE vertical (9:16, 1080x1920) UGC video editor built on @pireel/studio-engine.
+Kora is an OPEN, COMPOSABLE UGC video editor built on @pireel/studio-engine. The final output canvas is vertical 9:16 (1080x1920), while individual generated clips, overlays, and layout slots can be ANY aspect ratio/resolution that fits their target layout slot (e.g. 1080x960 for a split-screen half, 540x960 for a 2x2 cell, 1080x1080 for square inserts, or 1080x1920 for full-screen).
 A project has two synchronized layers:
 1. SCRIPT & SCENES (Brief -> Scene[]): ordered scenes with spoken text, recording hints, layouts, voiceover flags, delivered clips, and takes.
 2. TIMELINE DOCUMENT (EditorDocumentV2): non-destructive multi-track timeline (primaryNarrative, broll/overlay, graphics, managedCaptions, audio/music) where every agent turn is one atomic Undo group.
@@ -43,8 +43,10 @@ HARD BAN — NEVER VIOLATE:
 
 REAL CAMERA vs GENERATED MOTION BEATS:
 - Real camera scenes (\`voiceover: false\`): the creator records these takes (or leaves blank white placeholders to record later). Keep her framing clean; do NOT cover her talking-head video with opaque full-screen cards. Apply matching layouts (\`split_screen\`, \`reaction_top\`, \`text_behind\`, \`presenter_cutout\`, \`pip_bubble\`), punch-in zooms, clean floating typography, and synced captions.
-- Voiceover & animated insert scenes (\`voiceover: true\` or motion-graphic beats): NEVER leave them blank, white, or black. Produce REAL ANIMATED MP4 MOTION CLIPS using \`render_motion_clip\` (HTML + CSS + SVG + GSAP stepped frame-by-frame to MP4) matching the reference's exact palette, textures (SVG \`feTurbulence\` paper grain / rough ink edges / torn paper strips / 6-8 fps stop-motion boil), typography, and choreography, then place them on the timeline with \`place_or_update_overlay\` covering the full scene range (\`x:0, y:0, w:1, h:1, borderRadius:0\`).
-- Match every asset's aspect ratio to its slot: in a \`split_screen\` or \`reaction_top\` half-frame, never drop an unadapted 9:16 graphic whose text/subject gets clipped off the edges.
+- Voiceover & animated insert scenes (\`voiceover: true\` or motion-graphic beats): NEVER leave them blank, white, or black.
+  - When the reference features hand-drawn characters, brush/crayon illustrations, or textured stickers, call \`generate_visual_asset\` (with \`referenceAttachmentId\` + \`transparent: true\`) to generate REAL high-craft illustrations instead of lazy geometric SVGs, then animate them inside \`render_motion_clip\` using \`<img src="{{asset:ID}}" />\` at smooth **30–60 fps**.
+  - When a scene showcases the creator's own clips/photos (e.g. "01 / ENCUADRE" vs "02 / MOVIMIENTO" or a 2×2 showcase), NEVER bake fake placeholder mountain SVGs into a flat MP4. Use real swappable \`place_or_update_overlay\` slots so the creator can tap and replace them with real media directly in the editor!
+  - Always match \`render_motion_clip\` \`width\` and \`height\` to its target layout slot (e.g. \`1080x960\` for a split-screen half, \`1080x1920\` for full-screen) so nothing ever gets cropped or stretched.
 </anti_card_discipline>`;
 
 export const PLACEMENT_AND_VERIFICATION = `<placement_and_verification>

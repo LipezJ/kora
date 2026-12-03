@@ -423,7 +423,7 @@ export class WebCodecsPreviewEngine {
   private masterGain: GainNode | null = null;
   private narrativeAudio: AudioStreamState = createEmptyAudioStream();
   private overlayAudios = new Map<string, AudioStreamState>();
-  private trackAudio: AudioStreamState = createEmptyAudioStream();
+  private trackAudios = new Map<string, AudioStreamState>();
 
   constructor(canvas: HTMLCanvasElement, initialTimeline: ParsedTimeline) {
     this.canvas = canvas;
@@ -471,7 +471,7 @@ export class WebCodecsPreviewEngine {
     for (const s of this.overlayMatteStreams.values()) this.cancelVideoGenerator(s);
     this.stopAudioStream(this.narrativeAudio);
     for (const a of this.overlayAudios.values()) this.stopAudioStream(a);
-    this.stopAudioStream(this.trackAudio);
+    for (const a of this.trackAudios.values()) this.stopAudioStream(a);
     this.renderAt(this.currentSec);
   }
 
@@ -515,7 +515,7 @@ export class WebCodecsPreviewEngine {
       for (const s of this.overlayMatteStreams.values()) this.cancelVideoGenerator(s);
       this.stopAudioStream(this.narrativeAudio);
       for (const a of this.overlayAudios.values()) this.stopAudioStream(a);
-      this.stopAudioStream(this.trackAudio);
+      for (const a of this.trackAudios.values()) this.stopAudioStream(a);
       this.pauseAllFallbacks();
       // Snap cleanly to the exact paused frame
       this.renderAt(this.currentSec);
@@ -659,12 +659,20 @@ export class WebCodecsPreviewEngine {
       }
     }
 
-    // 3. Update background / voiceover audio track
-    const activeAudio = frame.audio[0];
-    if (activeAudio && activeAudio.asset.url) {
+    // 3. Update ALL active background / SFX / voiceover audio clips simultaneously
+    const activeAudioIds = new Set<string>();
+    for (const activeAudio of frame.audio) {
+      if (!activeAudio.asset.url) continue;
+      const cid = activeAudio.clip.id;
+      activeAudioIds.add(cid);
+      let aStream = this.trackAudios.get(cid);
+      if (!aStream) {
+        aStream = createEmptyAudioStream();
+        this.trackAudios.set(cid, aStream);
+      }
       this.updateAudioForClip(
-        this.trackAudio,
-        `${activeAudio.clip.id}:${activeAudio.asset.url}`,
+        aStream,
+        `${cid}:${activeAudio.asset.url}`,
         activeAudio.asset.url,
         activeAudio.sourceTimeSec,
         activeAudio.clip.sourceInSec + activeAudio.clip.durationSec,
@@ -678,8 +686,11 @@ export class WebCodecsPreviewEngine {
           playbackRate: 1,
         },
       );
-    } else {
-      this.stopAudioStream(this.trackAudio);
+    }
+    for (const [cid, aStream] of this.trackAudios.entries()) {
+      if (!activeAudioIds.has(cid)) {
+        this.stopAudioStream(aStream);
+      }
     }
 
     // 4. Composite everything onto the single canvas immediately
@@ -702,7 +713,7 @@ export class WebCodecsPreviewEngine {
     this.stopAudioStream(this.narrativeAudio);
     for (const a of this.overlayAudios.values()) this.stopAudioStream(a);
     this.overlayAudios.clear();
-    this.stopAudioStream(this.trackAudio);
+    for (const a of this.trackAudios.values()) this.stopAudioStream(a);
 
     for (const handle of this.assets.values()) {
       this.disposeAssetHandle(handle);
@@ -862,10 +873,17 @@ export class WebCodecsPreviewEngine {
           handle.input = input;
           const firstTs = await videoTrack.getFirstTimestamp().catch(() => 0);
           handle.firstTimestamp = Number.isFinite(firstTs) && firstTs > 0 ? firstTs : 0;
+          // Preserve the clip's natural aspect ratio when decoding (capped to PREVIEW_HEIGHT)
+          // so non-9:16 clips (e.g. 1080x960 split-screen panels or 16:9 B-roll) are NEVER pre-cropped.
+          const rawW = videoTrack.displayWidth || PREVIEW_WIDTH;
+          const rawH = videoTrack.displayHeight || PREVIEW_HEIGHT;
+          const scale = Math.min(1, PREVIEW_HEIGHT / Math.max(rawW, rawH));
+          const sinkW = Math.max(2, Math.round((rawW * scale) / 2) * 2);
+          const sinkH = Math.max(2, Math.round((rawH * scale) / 2) * 2);
           handle.canvasSink = new CanvasSink(videoTrack, {
-            width: PREVIEW_WIDTH,
-            height: PREVIEW_HEIGHT,
-            fit: 'cover',
+            width: sinkW,
+            height: sinkH,
+            fit: 'contain',
             poolSize: 3,
             decoderOptions: {
               optimizeForLatency: true,

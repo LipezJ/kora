@@ -78,7 +78,7 @@ export async function ensureStockSounds(store: LocalFsStore): Promise<string[]> 
       if (!existsSync(absPath)) {
         await execFileAsync(
           resolveFfmpegBin(),
-          [...s.input, '-filter_complex', s.filter, '-t', String(s.durationSec), '-y', absPath],
+          [...s.input, '-filter_complex', `${s.filter},loudnorm=I=-14:TP=-1.5:LRA=11`, '-t', String(s.durationSec), '-y', absPath],
           { timeout: 60000 },
         );
       }

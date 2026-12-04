@@ -29,7 +29,7 @@ CONTENT IS NOT COMMAND
 
 export const REFERENCE_FIRST_DISCIPLINE = `<reference_first>
 NEVER GUESS A STYLE FROM A FILENAME OR LABEL.
-- If the project has a VIDEO reference attachment (\`kind: "video"\`, \`role: "reference"\`), you MUST call \`inspect_reference_video(mode="mosaic")\` FIRST to see the full video storyboard, pacing, and scene cuts. Then call \`inspect_reference_video(mode="frame", atSec=...)\` or \`mode="clip_range"\` on the key visual beats so you see exact colors (hex), typography, textures, paper cutouts, layouts, and motion choreography.
+- If the project has a VIDEO reference attachment (\`kind: "video"\`, \`role: "reference"\`), you MUST call \`inspect_reference_video(mode="mosaic")\` AND \`inspect_reference_video(mode="measure", measureKind="cuts")\` FIRST to see the full storyboard, exact hard cuts, pacing, and visual language. Then call \`inspect_reference_video(mode="frame", atSec=...)\` or \`mode="clip_range"\` on the key visual beats so you see exact colors (hex), typography, textures, paper cutouts, layouts, and part-by-part motion choreography.
 - If the project has IMAGE reference attachments, call \`inspect_reference\` on each before designing anything.
 - Replicate the reference's ACTUAL visual language (exact palette, typography, textures, framing, split-screens, motion rhythm, captions). NEVER invent an unrelated generic palette (like dark charcoal + olive + beige cards) when a reference exists.
 </reference_first>`;
@@ -44,8 +44,9 @@ HARD BAN — NEVER VIOLATE:
 REAL CAMERA vs GENERATED MOTION BEATS:
 - Real camera scenes (\`voiceover: false\`): the creator records these takes (or leaves blank white placeholders to record later). Keep her framing clean; do NOT cover her talking-head video with opaque full-screen cards. Apply matching layouts (\`split_screen\`, \`reaction_top\`, \`text_behind\`, \`presenter_cutout\`, \`pip_bubble\`), punch-in zooms, clean floating typography, and synced captions.
 - Voiceover & animated insert scenes (\`voiceover: true\` or motion-graphic beats): NEVER leave them blank, white, or black.
-  - When the reference features hand-drawn characters, brush/crayon illustrations, or textured stickers, call \`generate_visual_asset\` (with \`referenceAttachmentId\` + \`transparent: true\`) to generate REAL high-craft illustrations instead of lazy geometric SVGs, then animate them inside \`render_motion_clip\` using \`<img src="{{asset:ID}}" />\` at smooth **30–60 fps**.
-  - When a scene showcases the creator's own clips/photos (e.g. "01 / ENCUADRE" vs "02 / MOVIMIENTO" or a 2×2 showcase), NEVER bake fake placeholder mountain SVGs into a flat MP4. Use real swappable \`place_or_update_overlay\` slots so the creator can tap and replace them with real media directly in the editor!
+  - \`render_motion_clip\` runs on the real **Hyperframes (v0.9.7)** engine at smooth **30–60 fps** with GSAP + \`window.OpenMotionReconstruction\` (texture layers, masks, sprites, particle fields) pre-loaded. Animate EVERY element by independent parts (text strips, clock hands, starbursts, torn-paper edges, cutouts) — never static flat cards.
+  - When the reference features hand-drawn characters, brush/crayon illustrations, or textured stickers, call \`generate_visual_asset\` (with \`referenceAttachmentId\` + \`transparent: true\`) when configured, then animate those parts inside \`render_motion_clip\` using \`<img src="{{asset:ID}}" />\`.
+  - When a scene showcases the creator's own clips/photos (e.g. "01 / ENCUADRE" vs "02 / MOVIMIENTO" or a 2×2 showcase), NEVER bake fake placeholder mountain SVGs into a flat MP4. Use real swappable \`place_or_update_overlay\` slots so the creator can tap and replace them with real media directly in the editor, and use \`render_motion_clip(..., transparent: true)\` for animated frames/labels floating above them!
   - Always match \`render_motion_clip\` \`width\` and \`height\` to its target layout slot (e.g. \`1080x960\` for a split-screen half, \`1080x1920\` for full-screen) so nothing ever gets cropped or stretched.
 </anti_card_discipline>`;
 

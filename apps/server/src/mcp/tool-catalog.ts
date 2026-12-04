@@ -263,14 +263,18 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
   inspect_reference_video: {
     name: 'inspect_reference_video',
     description:
-      'SEE and analyze a reference VIDEO attachment. Supports 3 modes: "mosaic" (default: builds a 4x4 or 5x5 contact-sheet grid across the full video with timestamps + detects scene cut timestamps and video metadata), "frame" (returns one full-resolution frame at exact atSec to inspect exact hex colors, typography, textures, and layout), and "clip_range" (returns a dense 3x3 mini-mosaic across [startSec, endSec] to study motion/animation choreography). ALWAYS call mode="mosaic" first on any reference video before designing scripts or edits.',
+      'SEE and measure a reference VIDEO attachment using Hyperframes measure + OpenMotion vision-tools + FFmpeg. Supports 6 modes: "mosaic" (default: 4x4/5x5 contact-sheet grid + scene cuts + metadata), "frame" (one full-res frame at atSec to inspect exact hex colors, typography, textures, and layout), "clip_range" (dense 3x3 mini-mosaic across [startSec, endSec]), "measure" (runs `hyperframes measure <cuts|events|look|ink|curve|probe>`), "observe" (runs OpenMotion `observe_marks.py` to measure mark sizes, foreground coverage, luminance, and extract sprite candidates), and "motion" (runs OpenMotion `measure_motion.py` optical-flow tracking across [startSec, endSec]).',
     inputShape: {
       projectId: z.string().optional(),
       attachmentId: z.string().min(1).describe('Exact video attachment ID from get_project_context brief.attachments.'),
-      mode: z.enum(['mosaic', 'frame', 'clip_range']).optional().describe('"mosaic" (default), "frame" (requires atSec), or "clip_range" (requires startSec & endSec).'),
-      atSec: z.number().nonnegative().optional().describe('Exact timestamp in seconds (used when mode="frame").'),
-      startSec: z.number().nonnegative().optional().describe('Range start in seconds (for "clip_range" or zoomed "mosaic").'),
-      endSec: z.number().positive().optional().describe('Range end in seconds (for "clip_range" or zoomed "mosaic").'),
+      mode: z.enum(['mosaic', 'frame', 'clip_range', 'measure', 'observe', 'motion']).optional().describe('"mosaic" (default), "frame", "clip_range", "measure", "observe", or "motion".'),
+      measureKind: z.enum(['cuts', 'events', 'look', 'ink', 'curve', 'probe']).optional().describe('Used when mode="measure" (default "cuts").'),
+      atSec: z.number().nonnegative().optional().describe('Exact timestamp in seconds (for mode="frame", measureKind="ink", or observe spritesAtSec).'),
+      startSec: z.number().nonnegative().optional().describe('Range start in seconds (for "clip_range", zoomed "mosaic", "measure", or "motion").'),
+      endSec: z.number().positive().optional().describe('Range end in seconds (for "clip_range", zoomed "mosaic", "measure", or "motion").'),
+      timesSec: z.array(z.number().nonnegative()).optional().describe('Timestamps in seconds for mode="observe".'),
+      roi: z.string().optional().describe('Optional pixel ROI "x,y,width,height" for mode="observe" or mode="motion".'),
+      matte: z.enum(['black', 'white']).optional().describe('Background matte ("black" or "white") for mode="observe".'),
       grid: z.enum(['3x3', '4x4', '5x5']).optional().describe('Mosaic grid size (default "4x4" for mosaic, "3x3" for clip_range).'),
     },
   },
@@ -291,17 +295,18 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
   render_motion_clip: {
     name: 'render_motion_clip',
     description:
-      'Render a smooth 30–60fps animated MP4 video clip from self-contained HTML + CSS + SVG + GSAP (`timelineBody` receives `tl, gsap, t, frame, duration` and is stepped frame-by-frame via persistent Chromium CDP). Embed real project images/generated illustrations with `{{asset:ID}}` inside `<img src="{{asset:ID}}" />`. Always match `width` and `height` to the exact layout slot (e.g. 1080x1920 fullscreen, 1080x960 split-screen half, 540x960 collage cell) — never force 9:16 into a non-9:16 slot. Returns a 3x3 mosaic preview so you immediately verify your animation.',
+      'Render a smooth 30–60fps animated MP4 (or transparent WebM overlay when transparent=true) via the real Hyperframes engine (v0.9.7) with GSAP + OpenMotionReconstruction (`window.OpenMotionReconstruction` for texture layers, masks, and sprites) pre-loaded. Embed real project images/generated illustrations with `{{asset:ID}}` inside `<img src="{{asset:ID}}" />`. Always match `width` and `height` to the exact layout slot (e.g. 1080x1920 fullscreen, 1080x960 split-screen half, 540x960 collage cell). Returns a 3x3 mosaic preview so you immediately verify your animation.',
     inputShape: {
       projectId: z.string().optional(),
       label: z.string().min(1).describe('Short descriptive label, e.g. "Collage 100 clips papel azul".'),
-      html: z.string().min(1).describe('Self-contained HTML + CSS + inline SVG (can embed real generated/uploaded images with `{{asset:ID}}`; viewport is width/2 x height/2 rendered at 2x).'),
+      html: z.string().min(1).describe('Self-contained HTML + CSS + inline SVG (can embed real generated/uploaded images with `{{asset:ID}}` and use `window.OpenMotionReconstruction`; design viewport is width/2 x height/2 rendered at 2x).'),
       timelineBody: z.string().optional().describe('GSAP timeline / JS body receiving (tl, gsap, t, frame, duration) — e.g. tl.from(".strip", { y: 40, opacity: 0, stagger: 0.15, duration: 0.35, ease: "back.out(1.7)" }).'),
       durationSec: z.number().min(0.5).max(12).describe('Clip duration in seconds (match the target scene duration).'),
-      fps: z.number().int().min(6).max(60).optional().describe('Animation frame rate (default 30; use 30 or 60 for smooth motion, or 8-12 only if specifically replicating low-fps stop-motion).'),
+      fps: z.number().int().min(6).max(60).optional().describe('Animation frame rate (default 30; use 30 or 60 for smooth motion).'),
       width: z.number().int().min(360).max(1080).optional().describe('Output video width in px (default 1080; match target layout slot aspect ratio!).'),
       height: z.number().int().min(360).max(1920).optional().describe('Output video height in px (default 1920; e.g. 960 for top half of split_screen!).'),
-      backgroundColor: z.string().optional().describe('CSS background color (default "#F4EFE6").'),
+      backgroundColor: z.string().optional().describe('CSS background color (default "#F4EFE6"; ignored if transparent=true).'),
+      transparent: z.boolean().optional().describe('If true, renders a transparent WebM overlay so animated labels/frames float over real swappable user clips.'),
     },
   },
   make_cutout: {

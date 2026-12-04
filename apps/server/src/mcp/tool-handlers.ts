@@ -1085,14 +1085,104 @@ export class KoraMcpToolExecutor {
         const absPath = join(this.store.projectMediaDir(projectId), srcName);
         const probe = await probeMediaFile(absPath).catch(() => null);
         const totalDur = Math.max(0.5, probe?.durationSec ?? att.durationSec ?? 10);
-        const mode = (args.mode === 'frame' || args.mode === 'clip_range' ? args.mode : 'mosaic') as
-          | 'mosaic'
-          | 'frame'
-          | 'clip_range';
+        const mode = (
+          args.mode === 'frame' ||
+          args.mode === 'clip_range' ||
+          args.mode === 'measure' ||
+          args.mode === 'observe' ||
+          args.mode === 'motion'
+            ? args.mode
+            : 'mosaic'
+        ) as 'mosaic' | 'frame' | 'clip_range' | 'measure' | 'observe' | 'motion';
         const outPath = join(this.store.projectMediaDir(projectId), `vview_${nanoid(6)}.jpg`);
         const ffmpeg = resolveFfmpegBin();
 
         try {
+          if (mode === 'observe') {
+            const { observeReferenceVideoWithOpenMotion } = await import('../providers/hyperframes-engine');
+            const timesSec = Array.isArray(args.timesSec) && args.timesSec.length > 0
+              ? args.timesSec.filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+              : [Math.max(0.2, totalDur * 0.25), Math.max(0.4, totalDur * 0.5), Math.max(0.6, totalDur * 0.75)];
+            const obs = await observeReferenceVideoWithOpenMotion({
+              videoPath: absPath,
+              timesSec,
+              roi: typeof args.roi === 'string' ? args.roi : undefined,
+              matte: args.matte === 'white' ? 'white' : 'black',
+              spritesAtSec: typeof args.atSec === 'number' ? args.atSec : undefined,
+            });
+            try {
+              const imgBuf = obs.contactSheetPath ? await readFile(obs.contactSheetPath) : null;
+              return {
+                ok: true,
+                data: {
+                  attachmentId: att.id,
+                  label: att.label,
+                  mode: 'observe',
+                  observations: obs.observations,
+                },
+                ...(imgBuf ? { image: { data: imgBuf.toString('base64'), mimeType: 'image/jpeg' } } : {}),
+              };
+            } finally {
+              await rm(obs.tmpDir, { recursive: true, force: true }).catch(() => undefined);
+            }
+          }
+
+          if (mode === 'motion') {
+            const { measureMotionWithOpenMotion } = await import('../providers/hyperframes-engine');
+            const startSec = clampNum(typeof args.startSec === 'number' ? args.startSec : 0, 0, Math.max(0, totalDur - 0.2));
+            const endSec = clampNum(
+              typeof args.endSec === 'number' ? args.endSec : Math.min(totalDur, startSec + 3),
+              Math.min(totalDur, startSec + 0.2),
+              totalDur,
+            );
+            const motion = await measureMotionWithOpenMotion({
+              videoPath: absPath,
+              startSec,
+              endSec,
+              roi: typeof args.roi === 'string' ? args.roi : undefined,
+            });
+            return {
+              ok: true,
+              data: {
+                attachmentId: att.id,
+                label: att.label,
+                mode: 'motion',
+                startSec,
+                endSec,
+                motion,
+              },
+            };
+          }
+
+          if (mode === 'measure') {
+            const { measureVideoWithHyperframes } = await import('../providers/hyperframes-engine');
+            const kind =
+              args.measureKind === 'events' ||
+              args.measureKind === 'look' ||
+              args.measureKind === 'ink' ||
+              args.measureKind === 'curve' ||
+              args.measureKind === 'probe'
+                ? args.measureKind
+                : 'cuts';
+            const measurement = await measureVideoWithHyperframes({
+              videoPath: absPath,
+              kind,
+              startSec: typeof args.startSec === 'number' ? args.startSec : undefined,
+              endSec: typeof args.endSec === 'number' ? args.endSec : undefined,
+              atSec: typeof args.atSec === 'number' ? args.atSec : undefined,
+            });
+            return {
+              ok: true,
+              data: {
+                attachmentId: att.id,
+                label: att.label,
+                mode: 'measure',
+                measureKind: kind,
+                measurement,
+              },
+            };
+          }
+
           if (mode === 'frame') {
             const atSec = clampNum(typeof args.atSec === 'number' ? args.atSec : totalDur / 2, 0, Math.max(0, totalDur - 0.05));
             await execFileAsync(
@@ -1439,9 +1529,10 @@ export class KoraMcpToolExecutor {
           }
         }
 
-        const { renderMotionClipToMp4 } = await import('../providers/export-ffmpeg');
+        const { renderHyperframesMotionClip } = await import('../providers/hyperframes-engine');
         const { copyFile, readFile, rm } = await import('node:fs/promises');
-        const rendered = await renderMotionClipToMp4({
+        const transparent = args.transparent === true;
+        const rendered = await renderHyperframesMotionClip({
           html,
           timelineBody,
           durationSec,
@@ -1449,12 +1540,14 @@ export class KoraMcpToolExecutor {
           width,
           height,
           backgroundColor,
+          transparent,
           assetFileMap,
         });
 
         try {
           const motionId = `mot_${nanoid(6)}`;
-          const fileName = `${motionId}.mp4`;
+          const outExt = transparent && rendered.mp4Path.endsWith('.webm') ? '.webm' : '.mp4';
+          const fileName = `${motionId}${outExt}`;
           const destPath = join(this.store.projectMediaDir(projectId), fileName);
           await copyFile(rendered.mp4Path, destPath);
           const thumbName = `${motionId}.thumb.jpg`;
@@ -1476,7 +1569,7 @@ export class KoraMcpToolExecutor {
           // Register immediately in doc.assets so preview plays it with zero black frames.
           await this.docs.commitMutation(
             projectId,
-            `Clip animado generado: ${label}`,
+            `Clip animado generado (${rendered.engine}): ${label}`,
             'agent',
             (doc) => {
               doc.assets[motionId] = {
@@ -1501,7 +1594,7 @@ export class KoraMcpToolExecutor {
             id: nanoid(6),
             icon: 'layout',
             title: 'Clip animado generado',
-            detail: `${label} (${rendered.durationSec}s, ${rendered.width}x${rendered.height})`,
+            detail: `${label} (${rendered.durationSec}s @ ${rendered.fps}fps · ${rendered.engine})`,
             jumpToSec: 0,
           };
           this.emitCard(ctx, card);
@@ -1514,6 +1607,9 @@ export class KoraMcpToolExecutor {
               durationSec: rendered.durationSec,
               width: rendered.width,
               height: rendered.height,
+              fps: rendered.fps,
+              engine: rendered.engine,
+              lintWarnings: rendered.lintWarnings,
               note: 'Inspect the returned 3x3 animation mosaic right now. If it matches the reference cleanly, place it on the timeline via place_or_update_overlay with this assetId.',
             },
             image: { data: mosaicBuf.toString('base64'), mimeType: 'image/jpeg' },

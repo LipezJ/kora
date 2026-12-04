@@ -28,6 +28,8 @@ export interface RenderExportOptions {
   resolution: ExportResolution;
   fps: 30 | 60;
   outputPath: string;
+  /** Fast video-only 540x960 ultrafast render for visual QA frame-grid inspection. */
+  qaFast?: boolean;
 }
 
 type AnyRec = Record<string, any>;
@@ -136,6 +138,10 @@ export function buildKaraokeAss(
 function assetFilePath(projectDir: string, projectId: string, asset: AnyRec | undefined): string | null {
   const remoteUrl = typeof asset?.locator?.remoteUrl === 'string' ? asset.locator.remoteUrl : '';
   if (!remoteUrl) return null;
+  if (remoteUrl.startsWith('/api/library/')) {
+    const libRel = remoteUrl.replace(/^\/api\/library\//, '');
+    return libRel ? resolve(projectDir, '../../library', libRel) : null;
+  }
   const relPath = remoteUrl.replace(/^\/api\/projects\/[^/]+\//, '');
   if (!relPath) return null;
   return resolve(projectDir, relPath);
@@ -748,7 +754,11 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
   sizeBytes: number;
 }> {
   const ffmpeg = resolveFfmpegBin();
-  const { width: W, height: H, crf } = RESOLUTION_MAP[opts.resolution];
+  const baseRes = RESOLUTION_MAP[opts.resolution];
+  const W = opts.qaFast ? 540 : baseRes.width;
+  const H = opts.qaFast ? 960 : baseRes.height;
+  const crf = opts.qaFast ? '28' : baseRes.crf;
+  const effectiveFps = opts.qaFast ? 10 : opts.fps;
   const doc = opts.document as unknown as AnyRec;
   const fps = num(doc?.canvas?.fps, 30) || 30;
   const tmpTexts = mkdtempSync(join(tmpdir(), 'kora-export-'));
@@ -1513,65 +1523,69 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
     });
     filterParts.push(`${runV.join('')}concat=n=${runV.length}:v=1:a=0[vcat]`);
 
-    // Audio bed: narrative concat + timeline music/voiceover mixed.
-    filterParts.push(`${runA.join('')}concat=n=${runA.length}:v=0:a=1[amain]`);
-    const bedClips: AnyRec[] = [];
-    for (const t of audioTracks) {
-      if (t?.muted === true) continue;
-      for (const c of t?.clips ?? []) {
-        if (!c || c?.enabled === false || c?.muted === true || c?.kind !== 'audio') continue;
-        bedClips.push(c);
-      }
-    }
+    // Audio bed: narrative concat + timeline music/voiceover mixed (sunk in qaFast video-only mode).
     let audioOut = '[amain]';
-    if (bedClips.length > 0) {
-      const duckingTags: string[] = [];
-      for (const c of bedClips) {
-        const asset = assets?.[c?.assetId];
-        const p = assetFilePath(opts.projectDir, '', asset);
-        if (!p) continue;
-        const { start, end } = clipSec(c);
-        const srcIn = Math.max(0, num(c?.sourceInSec, 0));
-        const dur = Math.max(0.2, end - start);
-        const props: AnyRec = c?.properties ?? {};
-        const db = typeof props?.volumeDb === 'number' ? props.volumeDb : num(c?.volumeDb, -8);
-        const fadeIn = Math.max(0, num(props?.fadeInSec, 0));
-        const fadeOut = Math.max(0, num(props?.fadeOutSec, 0));
-        const inp = addInput(['-ss', String(srcIn), '-t', String(dur)], p);
-        const delayMs = Math.round(start * 1000);
-        let chain = `[${inp}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${f2(db)}dB,adelay=${delayMs}|${delayMs}`;
-        if (fadeIn > 0) chain += `,afade=t=in:st=0:d=${f2(fadeIn)}`;
-        if (fadeOut > 0 && dur > fadeOut) chain += `,afade=t=out:st=${f2(dur - fadeOut)}:d=${f2(fadeOut)}`;
-        const tag = `bed_${bedLabels.length}`;
-        chain += `[${tag}]`;
-        filterParts.push(chain);
-        bedLabels.push(`[${tag}]`);
-        // Music beds duck under the voice; SFX stay untouched.
-        if (props?.ducking === true) duckingTags.push(tag);
-      }
-      if (bedLabels.length > 0) {
-        const ducked = new Set(duckingTags);
-        let mixMain = '[amain]';
-        let mixBeds = bedLabels;
-        if (duckingTags.length > 0) {
-          const scLabels = duckingTags.map((_, i) => `sc${i}`);
-          filterParts.push(
-            `[amain]asplit=${1 + scLabels.length}[amain_mix]${scLabels.map((l) => `[${l}]`).join('')}`,
-          );
-          mixMain = '[amain_mix]';
-          duckingTags.forEach((tag, i) => {
-            filterParts.push(
-              `[${tag}][sc${i}]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=400:makeup=1[${tag}d]`,
-            );
-          });
-          mixBeds = bedLabels.map((b) => {
-            const bare = b.replace(/^\[|\]$/g, '');
-            return ducked.has(bare) ? `[${bare}d]` : b;
-          });
+    if (opts.qaFast) {
+      filterParts.push(`${runA.join('')}concat=n=${runA.length}:v=0:a=1,anullsink`);
+    } else {
+      filterParts.push(`${runA.join('')}concat=n=${runA.length}:v=0:a=1[amain]`);
+      const bedClips: AnyRec[] = [];
+      for (const t of audioTracks) {
+        if (t?.muted === true) continue;
+        for (const c of t?.clips ?? []) {
+          if (!c || c?.enabled === false || c?.muted === true || c?.kind !== 'audio') continue;
+          bedClips.push(c);
         }
-        const total = mixBeds.length + 1;
-        filterParts.push(`${mixMain}${mixBeds.join('')}amix=inputs=${total}:normalize=0:dropout_transition=0[aout]`);
-        audioOut = '[aout]';
+      }
+      if (bedClips.length > 0) {
+        const duckingTags: string[] = [];
+        for (const c of bedClips) {
+          const asset = assets?.[c?.assetId];
+          const p = assetFilePath(opts.projectDir, '', asset);
+          if (!p) continue;
+          const { start, end } = clipSec(c);
+          const srcIn = Math.max(0, num(c?.sourceInSec, 0));
+          const dur = Math.max(0.2, end - start);
+          const props: AnyRec = c?.properties ?? {};
+          const db = typeof props?.volumeDb === 'number' ? props.volumeDb : num(c?.volumeDb, -8);
+          const fadeIn = Math.max(0, num(props?.fadeInSec, 0));
+          const fadeOut = Math.max(0, num(props?.fadeOutSec, 0));
+          const inp = addInput(['-ss', String(srcIn), '-t', String(dur)], p);
+          const delayMs = Math.round(start * 1000);
+          let chain = `[${inp}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${f2(db)}dB,adelay=${delayMs}|${delayMs}`;
+          if (fadeIn > 0) chain += `,afade=t=in:st=0:d=${f2(fadeIn)}`;
+          if (fadeOut > 0 && dur > fadeOut) chain += `,afade=t=out:st=${f2(dur - fadeOut)}:d=${f2(fadeOut)}`;
+          const tag = `bed_${bedLabels.length}`;
+          chain += `[${tag}]`;
+          filterParts.push(chain);
+          bedLabels.push(`[${tag}]`);
+          // Music beds duck under the voice; SFX stay untouched.
+          if (props?.ducking === true) duckingTags.push(tag);
+        }
+        if (bedLabels.length > 0) {
+          const ducked = new Set(duckingTags);
+          let mixMain = '[amain]';
+          let mixBeds = bedLabels;
+          if (duckingTags.length > 0) {
+            const scLabels = duckingTags.map((_, i) => `sc${i}`);
+            filterParts.push(
+              `[amain]asplit=${1 + scLabels.length}[amain_mix]${scLabels.map((l) => `[${l}]`).join('')}`,
+            );
+            mixMain = '[amain_mix]';
+            duckingTags.forEach((tag, i) => {
+              filterParts.push(
+                `[${tag}][sc${i}]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=400:makeup=1[${tag}d]`,
+              );
+            });
+            mixBeds = bedLabels.map((b) => {
+              const bare = b.replace(/^\[|\]$/g, '');
+              return ducked.has(bare) ? `[${bare}d]` : b;
+            });
+          }
+          const total = mixBeds.length + 1;
+          filterParts.push(`${mixMain}${mixBeds.join('')}amix=inputs=${total}:normalize=0:dropout_transition=0[aout]`);
+          audioOut = '[aout]';
+        }
       }
     }
 
@@ -1581,29 +1595,52 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
         args.join(' ').replace(/ -/g, '\n-') + '\n\n' + filterParts.join(';\n'),
       );
     }
-    args.push(
-      '-filter_complex',
-      filterParts.join(';'),
-      '-map',
-      '[vcat]',
-      '-map',
-      audioOut,
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-crf',
-      crf,
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      '+faststart',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '192k',
-      opts.outputPath,
-    );
+    if (opts.qaFast) {
+      args.push(
+        '-filter_complex',
+        filterParts.join(';'),
+        '-map',
+        '[vcat]',
+        '-an',
+        '-r',
+        String(effectiveFps),
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-crf',
+        crf,
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        opts.outputPath,
+      );
+    } else {
+      args.push(
+        '-filter_complex',
+        filterParts.join(';'),
+        '-map',
+        '[vcat]',
+        '-map',
+        audioOut,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        crf,
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        opts.outputPath,
+      );
+    }
 
     try {
       await execFileAsync(ffmpeg, args, { maxBuffer: 32 * 1024 * 1024 });

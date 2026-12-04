@@ -1317,7 +1317,7 @@ export class KoraMcpToolExecutor {
         if (source === 'timeline') {
           const doc = await this.docs.ensureDocument(projectId);
           const docHash = createHash('sha1').update(JSON.stringify(doc)).digest('hex').slice(0, 12);
-          const cacheFile = join(this.store.projectMediaDir(projectId), `_qa_comp_${docHash}.mp4`);
+          const cacheFile = join(this.store.projectMediaDir(projectId), `_qa_fast_${docHash}.mp4`);
           const exists = await stat(cacheFile).then(() => true).catch(() => false);
           if (!exists) {
             const { renderDocumentToMp4 } = await import('../providers/export-ffmpeg');
@@ -1327,6 +1327,7 @@ export class KoraMcpToolExecutor {
               resolution: '1080p',
               fps: 30,
               outputPath: cacheFile,
+              qaFast: true,
             });
           }
           videoPath = cacheFile;

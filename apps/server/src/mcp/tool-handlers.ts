@@ -151,6 +151,12 @@ export class KoraMcpToolExecutor {
         const meta = await this.store.getProjectMeta(projectId);
         if (!meta) return { ok: false, error: 'Project not found' };
         const brandKit = meta.brandId ? await this.store.getBrand(meta.brandId) : null;
+        const cleanBrief = {
+          ...meta.brief,
+          attachments: meta.brief.attachments.filter(
+            (a) => !a.id.startsWith('mot_') && !a.id.startsWith('gen_'),
+          ),
+        };
         return {
           ok: true,
           data: {
@@ -159,7 +165,7 @@ export class KoraMcpToolExecutor {
             brandId: meta.brandId,
             brand: meta.brand,
             brandKit,
-            brief: meta.brief,
+            brief: cleanBrief,
             scenes: meta.scenes,
           },
         };
@@ -1339,19 +1345,35 @@ export class KoraMcpToolExecutor {
           if (!metaG) return { ok: false, error: 'Project not found' };
           const idArg = String(args.attachmentId ?? '');
           const att = metaG.brief.attachments.find((a) => a.id === idArg);
-          if (!att || !att.filePath) {
-            return {
-              ok: false,
-              error: `Video attachment "${idArg}" not found in project attachments.`,
-            };
+          if (att && att.filePath) {
+            if (att.kind !== 'video') {
+              return { ok: false, error: `Attachment "${att.id}" is ${att.kind}, not a video.` };
+            }
+            videoPath = join(this.store.projectMediaDir(projectId), basename(att.filePath));
+            const probe = await probeMediaFile(videoPath).catch(() => null);
+            totalDurationSec = Math.max(0.5, probe?.durationSec ?? att.durationSec ?? 10);
+            label = att.label || att.id;
+          } else {
+            // Also resolve generated motion clips registered in doc.assets (not in brief.attachments).
+            const docG = await this.docs.ensureDocument(projectId);
+            const docAsset = (docG.assets as Record<string, { label?: string; locator?: { remoteUrl?: string }; metadata?: { durationSec?: number } }>)?.[idArg];
+            const remoteUrl = docAsset?.locator?.remoteUrl ?? '';
+            const candidateName = remoteUrl ? basename(remoteUrl) : `${idArg}.mp4`;
+            const candidatePath = join(this.store.projectMediaDir(projectId), candidateName);
+            const candidateWebm = join(this.store.projectMediaDir(projectId), `${idArg}.webm`);
+            const hasMain = await stat(candidatePath).then(() => true).catch(() => false);
+            const hasWebm = !hasMain && (await stat(candidateWebm).then(() => true).catch(() => false));
+            if (!hasMain && !hasWebm) {
+              return {
+                ok: false,
+                error: `Video attachment or generated clip "${idArg}" not found in project.`,
+              };
+            }
+            videoPath = hasMain ? candidatePath : candidateWebm;
+            const probe = await probeMediaFile(videoPath).catch(() => null);
+            totalDurationSec = Math.max(0.5, probe?.durationSec ?? docAsset?.metadata?.durationSec ?? 10);
+            label = docAsset?.label || idArg;
           }
-          if (att.kind !== 'video') {
-            return { ok: false, error: `Attachment "${att.id}" is ${att.kind}, not a video.` };
-          }
-          videoPath = join(this.store.projectMediaDir(projectId), basename(att.filePath));
-          const probe = await probeMediaFile(videoPath).catch(() => null);
-          totalDurationSec = Math.max(0.5, probe?.durationSec ?? att.durationSec ?? 10);
-          label = att.label || att.id;
         }
 
         const grid = await extractFrameGridFromVideo({
@@ -1641,18 +1663,8 @@ export class KoraMcpToolExecutor {
           await copyFile(rendered.mosaicPath, join(this.store.projectMediaDir(projectId), thumbName));
           const mosaicBuf = await readFile(rendered.mosaicPath);
 
-          await this.store.addAttachment(projectId, {
-            id: motionId,
-            kind: 'video',
-            role: 'delivered_clip',
-            label,
-            filePath: `media/${fileName}`,
-            thumbnailPath: `media/${thumbName}`,
-            durationSec: rendered.durationSec,
-            width: rendered.width,
-            height: rendered.height,
-          });
-
+          // NOTE: Generated motion clips live ONLY in doc.assets (never in brief.attachments)
+          // so they never pollute the user's "Referencias" rail or bias future regenerations.
           // Register immediately in doc.assets so preview plays it with zero black frames.
           await this.docs.commitMutation(
             projectId,

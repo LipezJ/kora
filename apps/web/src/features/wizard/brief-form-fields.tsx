@@ -1,4 +1,4 @@
-import type { BrandSummary, Idea, ProjectAttachment } from '@kora/shared';
+import type { AttachmentRole, BrandSummary, Idea, ProjectAttachment } from '@kora/shared';
 import {
   Check,
   FileText,
@@ -38,7 +38,7 @@ export interface BriefFormFieldsProps {
   onChangeText: (text: string) => void;
 
   attachments: ProjectAttachment[];
-  onUploadFiles: (files: FileList | null) => Promise<void>;
+  onUploadFiles: (files: FileList | null, roleOverride?: AttachmentRole) => Promise<void>;
   onAddLink: (input: { url: string; label: string }) => Promise<void>;
   onRemoveAttachment: (attachmentId: string) => Promise<void>;
   uploading?: boolean;
@@ -85,6 +85,7 @@ export function BriefFormFields({
   const [linkUrl, setLinkUrl] = useState('');
   const [linkLabel, setLinkLabel] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const productFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedBrand = brands.find((b) => b.id === selectedBrandId);
   const selectedLogoName = mediaBasename(selectedBrand?.logoPath);
@@ -113,6 +114,96 @@ export function BriefFormFields({
   };
 
   const linkedItems = linkedReferenceSets.flatMap((set) => set.items);
+  const visibleAttachments = attachments.filter(
+    (att) => !att.id.startsWith('mot_') && !att.id.startsWith('gen_'),
+  );
+  const referenceAttachments = visibleAttachments.filter(
+    (att) => att.role === 'reference' || att.role === 'brand_guideline',
+  );
+  const resourceAttachments = visibleAttachments.filter(
+    (att) =>
+      att.role === 'product_asset' ||
+      att.role === 'delivered_clip' ||
+      att.role === 'screen_recording',
+  );
+
+  const renderAttachmentChip = (att: ProjectAttachment) => {
+    const thumbName = mediaBasename(
+      att.thumbnailPath ?? (att.kind === 'image' ? att.filePath : undefined),
+    );
+    const fileName = mediaBasename(att.filePath);
+    const thumbUrl = thumbName && getMediaUrl ? getMediaUrl(thumbName) : null;
+    const isVisual =
+      (att.kind === 'video' || att.kind === 'image') &&
+      Boolean(thumbUrl || (fileName && getMediaUrl));
+
+    if (isVisual) {
+      const dur =
+        att.kind === 'video' && typeof att.durationSec === 'number' && att.durationSec > 0
+          ? `${Math.floor(att.durationSec / 60)}:${String(Math.round(att.durationSec % 60)).padStart(2, '0')}`
+          : null;
+      return (
+        <div key={att.id} className="relative flex w-[68px] shrink-0 flex-col gap-1">
+          <button
+            type="button"
+            onClick={() => setPreviewAtt(att)}
+            aria-label={`Ver ${att.label}`}
+            className="relative aspect-[3/4] w-[68px] overflow-hidden rounded-xl border border-border bg-secondary text-left transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
+          >
+            {thumbUrl ? (
+              <img src={thumbUrl} alt={att.label} className="h-full w-full object-cover" />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-muted-foreground">
+                <ImageIcon className="size-5" />
+              </div>
+            )}
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/15" />
+            {att.kind === 'video' ? (
+              <span className="pointer-events-none absolute bottom-1 left-1 inline-flex items-center gap-0.5 rounded bg-black/70 px-1 py-0.5 text-[9.5px] font-semibold tabular-nums text-white">
+                <Play className="size-2.5" weight="fill" />
+                {dur ?? 'Video'}
+              </span>
+            ) : (
+              <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/70 px-1 py-0.5 text-[9px] font-semibold text-white">
+                {att.role === 'product_asset' ? 'Recurso' : 'Foto'}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            aria-label={`Quitar ${att.label}`}
+            onClick={() => void onRemoveAttachment(att.id)}
+            className="absolute -top-1 -right-1 z-10 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-background/95 text-foreground shadow-sm cursor-pointer"
+          >
+            <X className="size-3" weight="bold" />
+          </button>
+          <span className="w-[68px] truncate text-[10px] text-muted-foreground">{att.label}</span>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={att.id}
+        className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-medium text-foreground"
+      >
+        {att.kind === 'link' ? (
+          <Link2 className="size-3.5 text-muted-foreground" />
+        ) : (
+          <FileText className="size-3.5 text-muted-foreground" />
+        )}
+        <span className="max-w-[160px] truncate">{att.label}</span>
+        <button
+          type="button"
+          aria-label={`Quitar ${att.label}`}
+          onClick={() => void onRemoveAttachment(att.id)}
+          className="text-muted-foreground hover:text-foreground cursor-pointer"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+    );
+  };
 
   return (
     <>
@@ -124,6 +215,19 @@ export function BriefFormFields({
         className="hidden"
         onChange={(e) => {
           void onUploadFiles(e.target.files).finally(() => {
+            setAttachDrawerOpen(false);
+            e.target.value = '';
+          });
+        }}
+      />
+      <input
+        ref={productFileInputRef}
+        type="file"
+        multiple
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          void onUploadFiles(e.target.files, 'product_asset').finally(() => {
             setAttachDrawerOpen(false);
             e.target.value = '';
           });
@@ -289,88 +393,7 @@ export function BriefFormFields({
             </span>
           ))}
 
-          {attachments.map((att) => {
-            const thumbName = mediaBasename(att.thumbnailPath ?? (att.kind === 'image' ? att.filePath : undefined));
-            const fileName = mediaBasename(att.filePath);
-            const thumbUrl = thumbName && getMediaUrl ? getMediaUrl(thumbName) : null;
-            const isVisual = (att.kind === 'video' || att.kind === 'image') && Boolean(thumbUrl || (fileName && getMediaUrl));
-
-            if (isVisual) {
-              const dur =
-                att.kind === 'video' && typeof att.durationSec === 'number' && att.durationSec > 0
-                  ? `${Math.floor(att.durationSec / 60)}:${String(Math.round(att.durationSec % 60)).padStart(2, '0')}`
-                  : null;
-              return (
-                <div
-                  key={att.id}
-                  className="relative flex w-[68px] shrink-0 flex-col gap-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setPreviewAtt(att)}
-                    aria-label={`Ver ${att.label}`}
-                    className="relative aspect-[3/4] w-[68px] overflow-hidden rounded-xl border border-border bg-secondary text-left transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
-                  >
-                    {thumbUrl ? (
-                      <img
-                        src={thumbUrl}
-                        alt={att.label}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-                        <ImageIcon className="size-5" />
-                      </div>
-                    )}
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/15" />
-                    {att.kind === 'video' ? (
-                      <span className="pointer-events-none absolute bottom-1 left-1 inline-flex items-center gap-0.5 rounded bg-black/70 px-1 py-0.5 text-[9.5px] font-semibold tabular-nums text-white">
-                        <Play className="size-2.5" weight="fill" />
-                        {dur ?? 'Video'}
-                      </span>
-                    ) : (
-                      <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/70 px-1 py-0.5 text-[9px] font-semibold text-white">
-                        Foto
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Quitar ${att.label}`}
-                    onClick={() => void onRemoveAttachment(att.id)}
-                    className="absolute -top-1 -right-1 z-10 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-background/95 text-foreground shadow-sm cursor-pointer"
-                  >
-                    <X className="size-3" weight="bold" />
-                  </button>
-                  <span className="w-[68px] truncate text-[10px] text-muted-foreground">
-                    {att.label}
-                  </span>
-                </div>
-              );
-            }
-
-            return (
-              <div
-                key={att.id}
-                className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-medium text-foreground"
-              >
-                {att.kind === 'link' ? (
-                  <Link2 className="size-3.5 text-muted-foreground" />
-                ) : (
-                  <FileText className="size-3.5 text-muted-foreground" />
-                )}
-                <span className="max-w-[160px] truncate">{att.label}</span>
-                <button
-                  type="button"
-                  aria-label={`Quitar ${att.label}`}
-                  onClick={() => void onRemoveAttachment(att.id)}
-                  className="text-muted-foreground hover:text-foreground cursor-pointer"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </div>
-            );
-          })}
+          {referenceAttachments.map(renderAttachmentChip)}
 
           {linkedItems.slice(0, 3).map((item) => (
             <span
@@ -385,6 +408,34 @@ export function BriefFormFields({
               <span className="max-w-[140px] truncate">{item.label}</span>
             </span>
           ))}
+        </div>
+      </section>
+
+      {/* Recursos / Producto Rail */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">
+            Recursos y producto (fotos, PNG, clips)
+          </span>
+        </div>
+        <div className="no-scrollbar -mx-1.5 -my-1 flex items-center gap-2 overflow-x-auto px-1.5 py-1">
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => productFileInputRef.current?.click()}
+            aria-label="Añadir recurso o producto"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
+          >
+            <Plus className="size-4.5" />
+          </button>
+
+          {resourceAttachments.length === 0 ? (
+            <span className="text-xs text-muted-foreground/75">
+              Sube fotos de tu producto o recursos para animarlos en el video
+            </span>
+          ) : (
+            resourceAttachments.map(renderAttachmentChip)
+          )}
         </div>
       </section>
 
@@ -510,11 +561,16 @@ export function BriefFormFields({
       {/* Drawer: Add Reference (File, Reference Set, or Link) */}
       <Drawer open={attachDrawerOpen} onOpenChange={setAttachDrawerOpen}>
         <DrawerContent>
-          <DrawerTitle className="text-center">Añadir referencia</DrawerTitle>
+          <DrawerTitle className="text-center">Añadir referencia o recurso</DrawerTitle>
 
           <Button size="cta" onClick={() => fileInputRef.current?.click()}>
             <Upload className="size-4" />
-            Subir video, imagen o PDF
+            Subir referencia (video, imagen o PDF)
+          </Button>
+
+          <Button variant="secondary" onClick={() => productFileInputRef.current?.click()}>
+            <ImageIcon className="size-4" />
+            Subir recurso / producto (PNG, fotos)
           </Button>
 
           {referenceSets.length > 0 ? (

@@ -168,20 +168,22 @@ export function BriefStep({
     );
   };
 
-  const handleFilesSelected = async (files: FileList | null) => {
+  const handleFilesSelected = async (files: FileList | null, roleOverride?: AttachmentRole) => {
     if (!files || files.length === 0) return;
     setUploading(true);
     try {
       const projectId = await ensureProjectId();
       for (const file of Array.from(files)) {
-        const role: AttachmentRole = file.type.startsWith('video/')
-          ? 'delivered_clip'
-          : file.type === 'application/pdf'
-            ? 'brand_guideline'
-            : 'reference';
+        const role: AttachmentRole =
+          roleOverride ??
+          (file.type.startsWith('video/')
+            ? 'delivered_clip'
+            : file.type === 'application/pdf'
+              ? 'brand_guideline'
+              : 'reference');
         await uploadAttachment(file, { role, projectIdOverride: projectId });
       }
-      toast.success('Referencia añadida');
+      toast.success(roleOverride === 'product_asset' ? 'Recurso de producto añadido' : 'Referencia añadida');
     } catch (err) {
       toast.error('No se pudo subir el archivo', err instanceof Error ? err.message : undefined);
     } finally {

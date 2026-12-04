@@ -14,13 +14,31 @@ export interface QaVerdict {
 }
 
 function extractFencedJson<T>(text: string): T | null {
-  const m = text.match(/```json\s*([\s\S]*?)```/i) ?? text.match(/(\{[\s\S]*\})/);
+  const m = text.match(/```json\s*([\s\S]*?)```/i) ?? text.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
   if (!m) return null;
   try {
     return JSON.parse(m[1]!.trim()) as T;
   } catch {
     return null;
   }
+}
+
+async function runWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIdx = 0;
+  const runWorker = async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= items.length) break;
+      results[idx] = await worker(items[idx]!, idx);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => runWorker()));
+  return results;
 }
 
 export interface MultiAgentDraftOptions {
@@ -59,16 +77,17 @@ export async function runMultiAgentDraftPipeline(
   };
 
   // ---- STAGE 1: Agente 1 (Director de Ritmo y Referencia) ----
-  emitProgress(15, 'Agente 1/4: Analizando referencia y ritmo...');
+  emitProgress(12, 'Agente 1/4: Analizando referencia frame a frame (grillas adaptativas)...');
   const analystRes = await agent.runTurn({
     projectId,
     turnId: `turn_${nanoid(8)}`,
     undoGroupId,
     mode: 'reference_analyst',
     prompt:
-      `Analiza el proyecto ${projectId}, sus escenas y cualquier video/imagen de referencia adjunto. ` +
-      'Usa inspect_reference_video(mode="measure", measureKind="cuts") y extract_frame_grid (grillas de 12–16 frames, nunca 1 frame suelto) ' +
-      'para construir el Production Blueprint JSON completo con paleta exacta, reglas anti-slide, ritmo de cortes rápidos (0.8–2.5s), motionBeats y cameraBeats.',
+      `Analiza el proyecto ${projectId}, sus escenas, recursos product_asset y cualquier video/imagen de referencia adjunto. ` +
+      'Usa inspect_reference_video(mode="measure", measureKind="cuts") y extrae TODAS las grillas extract_frame_grid de 16 frames que necesites ' +
+      '(por ejemplo 1 grilla de 16 frames cada 5–6 segundos del video de referencia, sin limitarte a 2–3 grillas) ' +
+      'para construir el Production Blueprint JSON completo con paleta exacta, productAssetIds, velocidad cinética real, reglas anti-slide, motionBeats detallados (con refStartSec/refEndSec exactos) y cameraBeats.',
   });
 
   const blueprintJson = extractFencedJson<Record<string, unknown>>(analystRes.reply);
@@ -81,23 +100,77 @@ export async function runMultiAgentDraftPipeline(
     /* non-fatal */
   }
 
-  // ---- STAGE 2: Agente 2 (Diseñador de Escenas Animadas — Hyperframes 30fps) ----
-  emitProgress(40, 'Agente 2/4: Diseñando y renderizando escenas animadas en Hyperframes...');
-  const artistRes = await agent.runTurn({
-    projectId,
-    turnId: `turn_${nanoid(8)}`,
-    undoGroupId,
-    mode: 'scene_artist',
-    prompt:
-      `Eres Agente 2 (scene_artist) para el proyecto ${projectId}. Aquí tienes el Production Blueprint de Agente 1:\n\n` +
-      `${blueprintText}\n\n` +
-      'Para CADA beat en motionBeats: (1) primero llama a extract_frame_grid(source="reference", ..., count=12) sobre el tramo de referencia para ver la animación completa; ' +
-      '(2) renderiza el clip a 30fps con render_motion_clip usando dimensiones exactas del slot y estética orgánica ilustrada/editorial (PROHIBIDO hacer slides con "01 / ...", encabezados de presentación o cajas genéricas); ' +
-      '(3) verifica tu propio clip con extract_frame_grid(source="clip", attachmentId=..., count=12). ' +
-      'Al terminar devuelve SOLO el JSON con la lista de clips generados [{ sceneId, assetId, label, startSec, durationSec, slotBox }].',
-  });
+  // ---- STAGE 2: Agente 2 — Fan-out paralelo de micro-agentes especialistas (1 agente por beat!) ----
+  const rawBeats = Array.isArray(blueprintJson?.motionBeats)
+    ? (blueprintJson.motionBeats as Array<Record<string, unknown>>)
+    : [];
+  let generatedClipsSummary = '';
 
-  const generatedClipsSummary = artistRes.reply.slice(0, 6000);
+  if (rawBeats.length > 0) {
+    const sharedContext = JSON.stringify(
+      {
+        palette: blueprintJson?.palette,
+        visualLanguage: blueprintJson?.visualLanguage,
+        productAssetIds: blueprintJson?.productAssetIds,
+        referenceAnalysis: blueprintJson?.referenceAnalysis,
+      },
+      null,
+      2,
+    );
+    let completedBeats = 0;
+    emitProgress(25, `Agente 2/4: Lanzando ${rawBeats.length} especialistas en paralelo (1 por golpe visual)...`);
+
+    const beatResults = await runWithConcurrency(rawBeats, 3, async (beat, idx) => {
+      const beatLabel = String(beat.label ?? beat.sceneId ?? `Beat ${idx + 1}`);
+      const beatDur = Number(beat.durationSec ?? 2.5);
+      const gridHint =
+        beatDur > 3.2
+          ? 'extrae 2 grillas consecutivas de 16–25 frames (32–50 frames) para cubrir toda la coreografía sin saltos'
+          : 'extrae 1 grilla densa de 25 frames (8–15 fps reales del golpe) — o más si hay movimientos muy rápidos';
+
+      const res = await agent.runTurn({
+        projectId,
+        turnId: `turn_${nanoid(8)}`,
+        undoGroupId,
+        mode: 'scene_artist',
+        prompt:
+          `Eres el especialista dedicado EXCLUSIVAMENTE al golpe ${idx + 1}/${rawBeats.length} ("${beatLabel}") del proyecto ${projectId}.\n\n` +
+          `CONTEXTO COMPARTIDO (paleta, lenguaje visual y productAssetIds):\n${sharedContext}\n\n` +
+          `TU ÚNICO BEAT ASIGNADO:\n${JSON.stringify(beat, null, 2)}\n\n` +
+          `REGLAS OBLIGATORIAS PARA ESTE BEAT:\n` +
+          `1) Antes de programar, ${gridHint} con extract_frame_grid(source="reference", ...) sobre [refStartSec, refEndSec] para observar CADA micro-movimiento, contorno, alineación y velocidad exacta del original.\n` +
+          `2) VELOCIDAD CINÉTICA REAL: entradas snappy de 0.18–0.32s (expo.out / back.out(2.0)), staggers apretados de 0.05–0.10s, movimiento continuo desde t=0 hasta t=durationSec (CERO frames estáticos > 0.25s, CERO pantallas vacías de color plano).\n` +
+          `3) ALINEACIÓN Y DENSIDAD EXACTA: si hay ondas/contornos detrás de una botella o producto, alinea su centro, ángulo y silueta EXACTAMENTE con el producto; replica la densidad visual real de la referencia (ej. si la rueda tiene 8–10 botellas llenando el cuadro, usa 8–10 botellas, nunca 4 dispersas).\n` +
+          `4) USA LOS PNG REALES: si hay productAssetIds, móntalos siempre con <img src="{{asset:ID}}" />.\n` +
+          `5) Renderiza a 30fps con render_motion_clip y luego inspecciona TU PROPIO CLIP con extract_frame_grid(source="clip", attachmentId=..., count=16) lado a lado con la referencia. Si notas lentitud, desalineación, huecos vacíos o poca densidad, re-renderiza 1 vez inmediatamente.\n` +
+          `6) Devuelve SOLO el JSON de tu clip: { "sceneId", "assetId", "label", "startSec", "durationSec", "slotBox" }.`,
+      });
+
+      completedBeats++;
+      const pct = Math.min(60, 25 + Math.round((completedBeats / rawBeats.length) * 35));
+      emitProgress(pct, `Agente 2/4: ${completedBeats}/${rawBeats.length} escenas animadas listas...`);
+      const parsed = extractFencedJson<Record<string, unknown>>(res.reply);
+      return parsed ?? { beatIndex: idx, label: beatLabel, rawReply: res.reply.slice(0, 600) };
+    });
+
+    generatedClipsSummary = JSON.stringify(beatResults, null, 2).slice(0, 10000);
+  } else {
+    emitProgress(40, 'Agente 2/4: Diseñando y renderizando escenas animadas en Hyperframes...');
+    const artistRes = await agent.runTurn({
+      projectId,
+      turnId: `turn_${nanoid(8)}`,
+      undoGroupId,
+      mode: 'scene_artist',
+      prompt:
+        `Eres Agente 2 (scene_artist) para el proyecto ${projectId}. Aquí tienes el Production Blueprint de Agente 1:\n\n` +
+        `${blueprintText}\n\n` +
+        'Para CADA beat en motionBeats: (1) extrae grillas densas de 16–25 frames del tramo de referencia para ver la animación y velocidad completas; ' +
+        '(2) renderiza a 30fps con render_motion_clip con velocidad cinética snappy (0.18–0.32s), alineación exacta y densidad fiel a la referencia (PROHIBIDO slides "01 / ..."); ' +
+        '(3) verifica tu propio clip con extract_frame_grid(source="clip", attachmentId=..., count=16). ' +
+        'Al terminar devuelve SOLO el JSON con la lista de clips generados [{ sceneId, assetId, label, startSec, durationSec, slotBox }].',
+    });
+    generatedClipsSummary = artistRes.reply.slice(0, 6000);
+  }
 
   // ---- STAGE 3: Agente 3 (Editor de Timeline, Ritmo y Sonido) ----
   emitProgress(65, 'Agente 3/4: Montando ritmo viral, cortes, micro-SFX y subtítulos...');

@@ -108,7 +108,7 @@ Required steps:
 1. Call \`get_project_context\` to inspect brief, scenes, durations, and attachments.
 2. If a reference VIDEO exists:
    - Call \`inspect_reference_video(attachmentId, mode="measure", measureKind="cuts")\` to get exact cut cadence and shot durations.
-   - **DENSE MULTI-GRID INSPECTION (NEVER stop at 1 single 16-frame grid!):** Divide the reference video into **3 consecutive segments** (\`0 -> T/3\`, \`T/3 -> 2T/3\`, \`2T/3 -> T\`) and call \`extract_frame_grid(source="reference", attachmentId=..., startSec=..., endSec=..., count=16)\` on EACH segment (48 frames total!) so you see every fast kinetic transition, rotation, scale pop, and typography reveal.
+   - **UNLIMITED ADAPTIVE MULTI-GRID INSPECTION (NEVER cap at 2–3 grids!):** Extract as many consecutive \`extract_frame_grid(source="reference", attachmentId=..., startSec=..., endSec=..., count=16)\` grids as needed to cover the ENTIRE reference at ~3+ fps (e.g. 1 grid of 16 frames every 5–6 seconds of video). On ultra-fast kinetic moments, pull an extra 25-frame grid so you capture exact silhouette ripples, bottle count/density, rotation velocity, and alignment.
    - Check \`brief.attachments\` for any \`product_asset\` or \`delivered_clip\` images (e.g. real product PNG cutouts) and include their exact \`id\`s in \`productAssetIds\` inside the blueprint so Agente 2 animates the real product images with \`{{asset:ID}}\` instead of drawing fake placeholders.
 3. Output a single fenced \`\`\`json ... \`\`\` Production Blueprint containing:
    - \`palette\`: exact hex colors sampled from the reference (\`bgCream\`, \`bgBlue\`, \`accentYellow\`, \`ink\`, \`shadow\`).
@@ -130,12 +130,18 @@ STRICT ANTI-SLIDE RULES (hard rejection by Visual QA if violated):
   - Use asymmetric torn-paper cutouts, bold expressive starbursts, overlapping tilted layers, dynamic kinetic typography integrated INTO the illustration (not sitting as a slide title above it), and continuous part-by-part motion at 30fps.
   - Keep generous visual density and bold scale — fill the frame like a poster/reel, never tiny timid icons.
 
+KINETIC VELOCITY, ALIGNMENT & DENSITY CRAFT (mandatory — zero sluggish animations!):
+- **SNAPPY COMMERCIAL VELOCITY:** Use punchy \`0.18s–0.32s\` entrances (\`expo.out\`, \`power4.out\`, \`back.out(2.0)\`) and tight \`0.05s–0.10s\` staggers — NEVER slow \`0.8s–1.2s\` fades!
+- **ZERO DEAD OR EMPTY FRAMES:** Action MUST be alive from \`t = 0.0s\` through \`t = durationSec\`. Never leave empty solid-color gaps or static holds longer than \`0.25s\` — keep continuous orbit, drift, micro-scale bounce, or secondary sweeps running until the cut/exit.
+- **EXACT GEOMETRIC & CONTOUR ALIGNMENT:** If the reference has concentric ripples/contours radiating from a product bottle, align their exact center, aspect ratio, and rotation angle to the bottle (never generic misaligned ovals!).
+- **REFERENCE-MATCHED VISUAL DENSITY:** Match the reference's real element count and framing scale (e.g. if a radial wheel has 8–10 bottles tightly framing the text or a lineup fills 80% of canvas width, pack the same bold density — never 4 tiny sparse products floating in empty space).
+
 MANDATORY WORKFLOW PER BEAT:
-1. BEFORE coding any beat, call \`extract_frame_grid(source="reference", attachmentId=refAttachmentId, startSec=refStartSec, endSec=refEndSec, count=16)\` (and if the beat is longer than 3.5s or highly kinetic, split it into **2 grids of 16 frames = 32 frames**) so you study the **full frame-by-frame choreography** of that reference beat — NOT a single static frame!
-2. **REAL PRODUCT/STOCK RESOURCES (\`{{asset:ID}}\`):** Whenever the project has \`product_asset\` (or image) attachments in \`brief.attachments\`, ALWAYS embed those REAL images in your HTML using \`<img src="{{asset:ID}}" />\` and animate them independently with GSAP (flying across frame, radial spinning wheels, staggered lineups, scale bounce, parallax) — NEVER draw fake SVG bottles/products when real product images are provided!
-3. Call \`render_motion_clip\` (Hyperframes v0.9.7, \`fps: 30\`, exact \`renderWidth\` × \`renderHeight\` matching \`slotBox\`, \`backgroundColor\` matching reference) animating every element by independent parts with snappy spring easing (\`back.out(1.7)\`) and continuous motion across the entire duration.
-4. Call \`extract_frame_grid(source="clip", attachmentId=returnedAssetId, count=16)\` to visually inspect your OWN 16-frame animation sequence. Verify: zero slide look, zero clipped edges, lively motion across the whole clip, strong reference fidelity. If weak, re-render once immediately.
-5. Reply with a compact JSON mapping \`[{ "sceneId", "assetId", "label", "startSec", "durationSec", "slotBox" }]\` for Agente 3.
+1. BEFORE coding, call \`extract_frame_grid(source="reference", attachmentId=refAttachmentId, startSec=refStartSec, endSec=refEndSec, count=25)\` (and pull a second grid if \`durationSec > 3.2s\` — use as many grids as needed!) so you study **8–15 fps** of that exact beat's choreography, speed, contour alignment, and density.
+2. **REAL PRODUCT/STOCK RESOURCES (\`{{asset:ID}}\`):** Whenever the project has \`product_asset\` (or image) attachments in \`brief.attachments\`, ALWAYS embed those REAL images in your HTML using \`<img src="{{asset:ID}}" />\` and animate them independently with GSAP — NEVER draw fake SVG bottles/products when real product images are provided!
+3. Call \`render_motion_clip\` (Hyperframes v0.9.7, \`fps: 30\`, exact \`renderWidth\` × \`renderHeight\` matching \`slotBox\`, \`backgroundColor\` matching reference).
+4. Call \`extract_frame_grid(source="clip", attachmentId=returnedAssetId, count=16)\` to visually inspect your OWN 16-frame animation sequence side-by-side against the reference grid. Verify: snappy velocity (no static holds or empty frames), exact alignment, bold visual density, zero clipped edges. If anything is off, re-render once immediately.
+5. Reply with ONLY the compact JSON for your clip \`{ "sceneId", "assetId", "label", "startSec", "durationSec", "slotBox" }\` (or array if multiple).
 </task_mode>`,
 
   timeline_editor: `<task_mode name="timeline_editor">

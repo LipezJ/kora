@@ -532,6 +532,12 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
     void (async () => {
       try {
         const transcript = await asr.transcribe(absPath);
+        await docs.commitMutation(projectId, 'Transcripción de voz en off', 'manual', (doc) => {
+          const asset = doc.assets[`vo_${voId}`];
+          if (asset) {
+            asset.metadata.transcriptText = transcript.text;
+          }
+        });
         ws.emit(projectId, {
           event: 'job:progress',
           payload: {

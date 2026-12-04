@@ -157,6 +157,27 @@ export class KoraMcpToolExecutor {
             (a) => !a.id.startsWith('mot_') && !a.id.startsWith('gen_'),
           ),
         };
+        const existingDoc = await this.docs.ensureDocument(projectId).catch(() => null);
+        const docFps = existingDoc?.canvas.fps || 60;
+        const baseClips = (existingDoc?.timeline.tracks ?? [])
+          .filter((t) => t.role === 'primaryNarrative' || t.id.startsWith('track_voiceover'))
+          .flatMap((t) =>
+            t.clips
+              .filter((c) => c.enabled !== false)
+              .map((c) => {
+                const aid = (c as unknown as { assetId?: string }).assetId;
+                const asset = aid ? existingDoc?.assets[aid] : undefined;
+                return {
+                  trackId: t.id,
+                  clipId: c.id,
+                  assetId: aid,
+                  kind: c.kind,
+                  startSec: Number((c.startFrame / docFps).toFixed(2)),
+                  endSec: Number(((c.startFrame + c.durationFrames) / docFps).toFixed(2)),
+                  transcriptText: asset?.metadata?.transcriptText,
+                };
+              }),
+          );
         return {
           ok: true,
           data: {
@@ -167,6 +188,7 @@ export class KoraMcpToolExecutor {
             brandKit,
             brief: cleanBrief,
             scenes: meta.scenes,
+            baseClips,
           },
         };
       }
@@ -679,28 +701,52 @@ export class KoraMcpToolExecutor {
             }
             if (!targetClip) {
               if (!assetId) throw new Error('assetId is required when creating a new overlay');
-              let broll = doc.timeline.tracks.find((t) => t.role === 'broll');
-              if (!broll) {
+              const startF = Math.round(startSec * fps);
+              const durF = Math.max(1, Math.round(durationSec * fps));
+              const endF = startF + durF;
+              // Automatic multi-lane overlay stacking: pick the first broll lane without time overlap
+              // so simultaneous overlays (e.g. background panel + floating CTA) never collide.
+              let broll = undefined as (typeof doc.timeline.tracks)[number] | undefined;
+              for (let lane = 1; lane <= 8; lane++) {
+                const laneId = lane === 1 ? 'track_broll' : `track_broll_${lane}`;
+                const existing = doc.timeline.tracks.find((t) => t.id === laneId);
+                if (existing) {
+                  const hasOverlap = existing.clips.some(
+                    (c) =>
+                      c.enabled !== false &&
+                      c.startFrame < endF &&
+                      c.startFrame + c.durationFrames > startF,
+                  );
+                  if (!hasOverlap) {
+                    broll = existing;
+                    break;
+                  }
+                  continue;
+                }
                 broll = {
-                  id: 'track_broll',
+                  id: laneId,
                   type: 'visual',
                   role: 'broll',
-                  name: 'Overlay / B-roll',
+                  name: lane === 1 ? 'Overlay / B-roll' : `Overlay ${lane}`,
                   muted: false,
                   hidden: false,
                   locked: false,
                   syncLocked: true,
-                  stackOrder: 10,
+                  stackOrder: 10 + (lane - 1),
                   clips: [],
                 };
                 doc.timeline.tracks.push(broll);
+                break;
+              }
+              if (!broll) {
+                broll = doc.timeline.tracks.find((t) => t.role === 'broll')!;
               }
               const newClip = {
                 id: finalId,
                 kind: 'media' as const,
                 assetId,
-                startFrame: Math.round(startSec * fps),
-                durationFrames: Math.max(1, Math.round(durationSec * fps)),
+                startFrame: startF,
+                durationFrames: durF,
                 sourceInSec: 0,
                 sourceOutSec: durationSec,
                 enabled: true,

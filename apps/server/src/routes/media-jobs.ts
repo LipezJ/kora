@@ -221,7 +221,7 @@ export function createMediaJobsRoutes(deps: MediaJobsRoutesDeps): Hono {
     const parsed = z
       .object({
         resolution: ExportResolutionSchema.default('1080p'),
-        fps: z.union([z.literal(30), z.literal(60)]).default(30),
+        fps: z.union([z.literal(30), z.literal(60)]).default(60),
       })
       .parse(body);
 

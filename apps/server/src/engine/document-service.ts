@@ -23,7 +23,7 @@ import type { LocalFsStore } from '../storage/fs-store';
 import type { ProjectWsHub } from '../ws/hub';
 import { probeMediaFile } from '../providers/media-probe';
 
-const DEFAULT_FPS = 30;
+const DEFAULT_FPS = 60;
 const CANVAS_W = 1080;
 const CANVAS_H = 1920;
 

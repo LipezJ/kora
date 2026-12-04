@@ -315,7 +315,7 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
       html: z.string().min(1).describe('Self-contained HTML + CSS + inline SVG (can embed real generated/uploaded images with `{{asset:ID}}` and use `window.OpenMotionReconstruction`; design viewport is width/2 x height/2 rendered at 2x).'),
       timelineBody: z.string().optional().describe('GSAP timeline / JS body receiving (tl, gsap, t, frame, duration) — e.g. tl.from(".strip", { y: 40, opacity: 0, stagger: 0.15, duration: 0.35, ease: "back.out(1.7)" }).'),
       durationSec: z.number().min(0.5).max(12).describe('Clip duration in seconds (match the target scene duration).'),
-      fps: z.number().int().min(6).max(60).optional().describe('Animation frame rate (default 30; use 30 or 60 for smooth motion).'),
+      fps: z.number().int().min(6).max(60).optional().describe('Animation frame rate (default 60fps for silky social-media Reels/TikTok motion).'),
       width: z.number().int().min(360).max(1080).optional().describe('Output video width in px (default 1080; match target layout slot aspect ratio!).'),
       height: z.number().int().min(360).max(1920).optional().describe('Output video height in px (default 1920; e.g. 960 for top half of split_screen!).'),
       backgroundColor: z.string().optional().describe('CSS background color (default "#F4EFE6"; ignored if transparent=true).'),

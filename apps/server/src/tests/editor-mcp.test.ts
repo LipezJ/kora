@@ -329,7 +329,7 @@ describe('Paso 3: @pireel/studio-engine + 19 MCP tools + Agent turn & atomic und
     const doc2 = await instance.docs.ensureDocument(project.id);
     const music2 = doc2.timeline.tracks.find((t) => t.type === 'audio');
     const last = music2!.clips[music2!.clips.length - 1] as unknown as { durationFrames: number };
-    expect(last.durationFrames).toBe(15);
+    expect(last.durationFrames).toBe(30);
   });
 
   it('fetches reference media from a direct URL into attachments', async () => {
@@ -778,9 +778,9 @@ describe('Paso 3: @pireel/studio-engine + 19 MCP tools + Agent turn & atomic und
     expect(graphics.length).toBe(1);
     expect(graphics[0]!.block.libraryItemId).toBe(item.id);
     expect(graphics[0]!.block.timelineBody).toContain('tl.from');
-    // Timing inherited from the replaced clip (4s @30fps, 2.5s long), not startSec: 0.
-    expect(graphics[0]!.startFrame).toBe(120);
-    expect(graphics[0]!.durationFrames).toBe(75);
+    // Timing inherited from the replaced clip (4s @60fps, 2.5s long), not startSec: 0.
+    expect(graphics[0]!.startFrame).toBe(240);
+    expect(graphics[0]!.durationFrames).toBe(150);
 
     const lot = await instance.store.createLibraryItem({
       name: 'Star sticker',

@@ -198,7 +198,7 @@ export async function renderHyperframesMotionClip(opts: {
   tmpDir: string;
 }> {
   const durationSec = clamp(opts.durationSec || 3, 0.5, 12);
-  const fps = clamp(Math.round(opts.fps ?? 30), 6, 60);
+  const fps = clamp(Math.round(opts.fps ?? 60), 6, 60);
   const width = Math.round(clamp(opts.width ?? 1080, 360, 1080) / 2) * 2;
   const height = Math.round(clamp(opts.height ?? 1920, 360, 1920) / 2) * 2;
   const bg = opts.transparent ? 'transparent' : (opts.backgroundColor ?? '#F4EFE6').trim() || '#F4EFE6';

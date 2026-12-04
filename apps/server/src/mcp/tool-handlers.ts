@@ -1620,7 +1620,7 @@ export class KoraMcpToolExecutor {
         const html = String(args.html ?? '');
         const label = String(args.label ?? 'Clip animado').slice(0, 80);
         const durationSec = typeof args.durationSec === 'number' ? clampNum(args.durationSec, 0.5, 12) : 3;
-        const fps = typeof args.fps === 'number' ? Math.round(clampNum(args.fps, 6, 60)) : 30;
+        const fps = typeof args.fps === 'number' ? Math.round(clampNum(args.fps, 6, 60)) : 60;
         const width = typeof args.width === 'number' ? Math.round(clampNum(args.width, 360, 1080)) : 1080;
         const height = typeof args.height === 'number' ? Math.round(clampNum(args.height, 360, 1920)) : 1920;
         const backgroundColor = typeof args.backgroundColor === 'string' ? args.backgroundColor : '#F4EFE6';

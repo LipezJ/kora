@@ -159,7 +159,7 @@ export async function runMultiAgentDraftPipeline(
           `3) VELOCIDAD CINÉTICA REAL: entradas snappy de 0.18–0.32s (expo.out / back.out(2.0)), staggers apretados de 0.05–0.10s, movimiento continuo desde t=0 hasta t=durationSec (CERO frames estáticos > 0.25s, CERO pantallas vacías de color plano).\n` +
           `4) ALINEACIÓN Y DENSIDAD EXACTA: si hay ondas/contornos detrás de una botella o producto, alinea su centro, ángulo y silueta EXACTAMENTE con el producto; replica la densidad visual real de la referencia (ej. si la rueda tiene 8–10 botellas llenando el cuadro, usa 8–10 botellas, nunca 4 dispersas).\n` +
           `5) USA LOS PNG REALES: si hay productAssetIds, móntalos siempre con <img src="{{asset:ID}}" />.\n` +
-          `6) Renderiza a 30fps con render_motion_clip y luego inspecciona TU PROPIO CLIP con extract_frame_grid(source="clip", attachmentId=..., count=16) lado a lado con la referencia. Si notas lentitud, desalineación, huecos vacíos, poca densidad o ruptura de continuidad, re-renderiza 1 vez inmediatamente.\n` +
+          `6) Renderiza a 60fps con render_motion_clip y luego inspecciona TU PROPIO CLIP con extract_frame_grid(source="clip", attachmentId=..., count=16) lado a lado con la referencia. Si notas lentitud, desalineación, huecos vacíos, poca densidad o ruptura de continuidad, re-renderiza 1 vez inmediatamente.\n` +
           `7) Devuelve SOLO el JSON de tu clip: { "sceneId", "assetId", "label", "startSec", "durationSec", "slotBox" }.`,
       });
 
@@ -182,7 +182,7 @@ export async function runMultiAgentDraftPipeline(
         `Eres Agente 2 (scene_artist) para el proyecto ${projectId}. Aquí tienes el Production Blueprint de Agente 1:\n\n` +
         `${blueprintText}\n\n` +
         'Para CADA beat en motionBeats: (1) extrae grillas densas de 16–25 frames del tramo de referencia para ver la animación y velocidad completas; ' +
-        '(2) renderiza a 30fps con render_motion_clip con velocidad cinética snappy (0.18–0.32s), alineación exacta y densidad fiel a la referencia (PROHIBIDO slides "01 / ..."); ' +
+        '(2) renderiza a 60fps con render_motion_clip con velocidad cinética snappy (0.18–0.32s), alineación exacta y densidad fiel a la referencia (PROHIBIDO slides "01 / ..."); ' +
         '(3) verifica tu propio clip con extract_frame_grid(source="clip", attachmentId=..., count=16). ' +
         'Al terminar devuelve SOLO el JSON con la lista de clips generados [{ sceneId, assetId, label, startSec, durationSec, slotBox }].',
     });

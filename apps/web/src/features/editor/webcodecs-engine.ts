@@ -1816,6 +1816,8 @@ export class WebCodecsPreviewEngine {
         ct.color,
         ct.fontFamily,
         frame.caption.activeWordIndex,
+        Math.max(0, this.currentSec - frame.caption.startSec),
+        Math.max(0.15, frame.caption.endSec - frame.caption.startSec),
       );
     }
 
@@ -1921,6 +1923,8 @@ export class WebCodecsPreviewEngine {
     customColor?: string,
     customFontFamily?: string,
     activeWordIndex?: number,
+    elapsedSec = 1,
+    durationSec = 1,
   ): void {
     const text =
       styleId === 'pop_yellow' || styleId === 'karaoke' || styleId === 'hormozi'
@@ -1932,7 +1936,7 @@ export class WebCodecsPreviewEngine {
       styleId === 'minimal'
         ? `600 24px ${fontStack}`
         : styleId === 'pop_yellow' || styleId === 'karaoke' || styleId === 'hormozi'
-          ? `900 28px ${fontStack}`
+          ? `900 30px ${fontStack}`
           : `700 26px ${fontStack}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1945,7 +1949,7 @@ export class WebCodecsPreviewEngine {
     }
 
     const lineHeight =
-      styleId === 'pop_yellow' || styleId === 'karaoke' || styleId === 'hormozi' ? 38 : 34;
+      styleId === 'pop_yellow' || styleId === 'karaoke' || styleId === 'hormozi' ? 40 : 34;
     const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width));
     const padX = 24;
     const padY = 14;
@@ -1954,12 +1958,28 @@ export class WebCodecsPreviewEngine {
     const cx = W / 2 + (xPct / 100) * W;
     const cy = H * 0.87 + (yPct / 100) * H;
 
-    ctx.translate(cx, cy);
+    // Snappy 140ms spring pop-in on every caption entrance (scale 0.78 -> 1.07 -> 1.0 + upward snap).
+    const popDur = 0.14;
+    let popScale = 1;
+    let popDy = 0;
+    if (elapsedSec < popDur) {
+      const p = Math.max(0, Math.min(1, elapsedSec / popDur));
+      // Overshoot back-out curve
+      const c1 = 2.1;
+      const c3 = c1 + 1;
+      const eased = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+      popScale = 0.78 + 0.22 * eased;
+      popDy = (1 - Math.min(1, p * 1.4)) * 10;
+      ctx.globalAlpha = Math.min(1, p * 2.5);
+    }
+
+    ctx.translate(cx, cy + popDy);
     if (rotationDeg !== 0) {
       ctx.rotate((rotationDeg * Math.PI) / 180);
     }
-    if (scale !== 1) {
-      ctx.scale(scale, scale);
+    const finalScale = scale * popScale;
+    if (finalScale !== 1) {
+      ctx.scale(finalScale, finalScale);
     }
 
     if (styleId === 'minimal') {
@@ -1981,15 +2001,57 @@ export class WebCodecsPreviewEngine {
         ctx.fillText(line, 0, y);
       });
     } else if (styleId === 'hormozi') {
-      // Hormozi captions: heavy yellow caps with black outline, no box.
+      // Viral dynamic captions: hard offset black shadow + crisp outline + active-word pop & highlight.
+      const words = text.split(/\s+/).filter(Boolean);
+      const computedActive =
+        activeWordIndex !== undefined && activeWordIndex >= 0 && activeWordIndex < words.length
+          ? activeWordIndex
+          : words.length > 0
+            ? Math.min(words.length - 1, Math.floor((Math.max(0, elapsedSec) / Math.max(0.15, durationSec)) * words.length))
+            : -1;
+      const spaceW = ctx.measureText(' ').width;
+      const lineIdxs: number[][] = [];
+      let cur: number[] = [];
+      let curW = 0;
+      words.forEach((wd, wi) => {
+        const wW = ctx.measureText(wd).width;
+        const add = (cur.length > 0 ? spaceW : 0) + wW;
+        if (cur.length > 0 && curW + add > maxWidth) {
+          lineIdxs.push(cur);
+          cur = [wi];
+          curW = wW;
+        } else {
+          cur.push(wi);
+          curW += add;
+        }
+      });
+      if (cur.length > 0) lineIdxs.push(cur);
+
       ctx.lineJoin = 'round';
       ctx.strokeStyle = '#0b0b0e';
-      ctx.lineWidth = 7;
-      ctx.fillStyle = customColor || '#FFE45C';
-      lines.forEach((line, idx) => {
-        const y = -boxH / 2 + padY + lineHeight / 2 + idx * lineHeight;
-        ctx.strokeText(line, 0, y);
-        ctx.fillText(line, 0, y);
+      ctx.lineWidth = 8;
+      lineIdxs.forEach((idxs, li) => {
+        const y = -boxH / 2 + padY + lineHeight / 2 + li * lineHeight;
+        const lineW =
+          idxs.reduce((acc, wi) => acc + ctx.measureText(words[wi] ?? '').width, 0) +
+          spaceW * Math.max(0, idxs.length - 1);
+        let x = -lineW / 2;
+        idxs.forEach((wi) => {
+          const wd = words[wi] ?? '';
+          const wW = ctx.measureText(wd).width;
+          const isActive = wi === computedActive;
+          ctx.save();
+          ctx.translate(x + wW / 2, y);
+          if (isActive) ctx.scale(1.12, 1.12);
+          // Hard editorial offset drop shadow (IG / Digital Spaghetti style)
+          ctx.fillStyle = '#0b0b0e';
+          ctx.fillText(wd, 4, 4);
+          ctx.strokeText(wd, 0, 0);
+          ctx.fillStyle = isActive ? customColor || '#FFE45C' : '#FFFDF5';
+          ctx.fillText(wd, 0, 0);
+          ctx.restore();
+          x += wW + spaceW;
+        });
       });
     } else if (styleId === 'karaoke') {
       ctx.fillStyle = customColor || 'rgba(123, 75, 255, 0.92)';

@@ -110,6 +110,7 @@ export async function runMultiAgentDraftPipeline(
     const sharedContext = JSON.stringify(
       {
         palette: blueprintJson?.palette,
+        designTokens: blueprintJson?.designTokens,
         visualLanguage: blueprintJson?.visualLanguage,
         productAssetIds: blueprintJson?.productAssetIds,
         referenceAnalysis: blueprintJson?.referenceAnalysis,
@@ -118,15 +119,29 @@ export async function runMultiAgentDraftPipeline(
       2,
     );
     let completedBeats = 0;
-    emitProgress(25, `Agente 2/4: Lanzando ${rawBeats.length} especialistas en paralelo (1 por golpe visual)...`);
+    emitProgress(25, `Agente 2/4: Lanzando ${rawBeats.length} especialistas en paralelo con contrato de continuidad...`);
 
     const beatResults = await runWithConcurrency(rawBeats, 3, async (beat, idx) => {
       const beatLabel = String(beat.label ?? beat.sceneId ?? `Beat ${idx + 1}`);
       const beatDur = Number(beat.durationSec ?? 2.5);
+      const prevBeat = idx > 0 ? rawBeats[idx - 1] : null;
+      const nextBeat = idx < rawBeats.length - 1 ? rawBeats[idx + 1] : null;
+      const neighborHandoff = JSON.stringify(
+        {
+          prevBeat: prevBeat
+            ? { label: prevBeat.label, exitState: prevBeat.exitState ?? null, endSec: prevBeat.startSec }
+            : 'INICIO DEL VIDEO (t=0)',
+          nextBeat: nextBeat
+            ? { label: nextBeat.label, entryState: nextBeat.entryState ?? null, startSec: nextBeat.startSec }
+            : 'FINAL DEL VIDEO',
+        },
+        null,
+        2,
+      );
       const gridHint =
         beatDur > 3.2
-          ? 'extrae 2 grillas consecutivas de 16–25 frames (32–50 frames) para cubrir toda la coreografía sin saltos'
-          : 'extrae 1 grilla densa de 25 frames (8–15 fps reales del golpe) — o más si hay movimientos muy rápidos';
+          ? 'extrae 2 grillas consecutivas de 16–25 frames (32–50 frames) cubriendo [max(0, refStartSec - 0.25), refEndSec + 0.25] para ver la coreografía y los empalmes de entrada/salida'
+          : 'extrae 1 grilla densa de 25 frames sobre [max(0, refStartSec - 0.25), refEndSec + 0.25] (8–15 fps reales del golpe + 0.25s de borde)';
 
       const res = await agent.runTurn({
         projectId,
@@ -135,15 +150,17 @@ export async function runMultiAgentDraftPipeline(
         mode: 'scene_artist',
         prompt:
           `Eres el especialista dedicado EXCLUSIVAMENTE al golpe ${idx + 1}/${rawBeats.length} ("${beatLabel}") del proyecto ${projectId}.\n\n` +
-          `CONTEXTO COMPARTIDO (paleta, lenguaje visual y productAssetIds):\n${sharedContext}\n\n` +
+          `CONTRATO GLOBAL INMUTABLE (paleta, designTokens, lenguaje visual y productAssetIds):\n${sharedContext}\n\n` +
+          `CONTRATO DE CONTINUIDAD CON VECINOS (empalme obligatorio en t=0 y t=fin):\n${neighborHandoff}\n\n` +
           `TU ÚNICO BEAT ASIGNADO:\n${JSON.stringify(beat, null, 2)}\n\n` +
           `REGLAS OBLIGATORIAS PARA ESTE BEAT:\n` +
-          `1) Antes de programar, ${gridHint} con extract_frame_grid(source="reference", ...) sobre [refStartSec, refEndSec] para observar CADA micro-movimiento, contorno, alineación y velocidad exacta del original.\n` +
-          `2) VELOCIDAD CINÉTICA REAL: entradas snappy de 0.18–0.32s (expo.out / back.out(2.0)), staggers apretados de 0.05–0.10s, movimiento continuo desde t=0 hasta t=durationSec (CERO frames estáticos > 0.25s, CERO pantallas vacías de color plano).\n` +
-          `3) ALINEACIÓN Y DENSIDAD EXACTA: si hay ondas/contornos detrás de una botella o producto, alinea su centro, ángulo y silueta EXACTAMENTE con el producto; replica la densidad visual real de la referencia (ej. si la rueda tiene 8–10 botellas llenando el cuadro, usa 8–10 botellas, nunca 4 dispersas).\n` +
-          `4) USA LOS PNG REALES: si hay productAssetIds, móntalos siempre con <img src="{{asset:ID}}" />.\n` +
-          `5) Renderiza a 30fps con render_motion_clip y luego inspecciona TU PROPIO CLIP con extract_frame_grid(source="clip", attachmentId=..., count=16) lado a lado con la referencia. Si notas lentitud, desalineación, huecos vacíos o poca densidad, re-renderiza 1 vez inmediatamente.\n` +
-          `6) Devuelve SOLO el JSON de tu clip: { "sceneId", "assetId", "label", "startSec", "durationSec", "slotBox" }.`,
+          `1) Antes de programar, ${gridHint} con extract_frame_grid(source="reference", ...) para observar CADA micro-movimiento, contorno, alineación, velocidad y transición con los golpes vecinos.\n` +
+          `2) CONTINUIDAD EXACTA: respeta al píxel \`designTokens\` (misma tipografía, tamaños y logo fijo en esquina si aplica), arranca t=0 empalmando con \`prevBeat.exitState\` / \`entryState\`, y termina t=durationSec entregando \`exitState\` listo para \`nextBeat.entryState\`.\n` +
+          `3) VELOCIDAD CINÉTICA REAL: entradas snappy de 0.18–0.32s (expo.out / back.out(2.0)), staggers apretados de 0.05–0.10s, movimiento continuo desde t=0 hasta t=durationSec (CERO frames estáticos > 0.25s, CERO pantallas vacías de color plano).\n` +
+          `4) ALINEACIÓN Y DENSIDAD EXACTA: si hay ondas/contornos detrás de una botella o producto, alinea su centro, ángulo y silueta EXACTAMENTE con el producto; replica la densidad visual real de la referencia (ej. si la rueda tiene 8–10 botellas llenando el cuadro, usa 8–10 botellas, nunca 4 dispersas).\n` +
+          `5) USA LOS PNG REALES: si hay productAssetIds, móntalos siempre con <img src="{{asset:ID}}" />.\n` +
+          `6) Renderiza a 30fps con render_motion_clip y luego inspecciona TU PROPIO CLIP con extract_frame_grid(source="clip", attachmentId=..., count=16) lado a lado con la referencia. Si notas lentitud, desalineación, huecos vacíos, poca densidad o ruptura de continuidad, re-renderiza 1 vez inmediatamente.\n` +
+          `7) Devuelve SOLO el JSON de tu clip: { "sceneId", "assetId", "label", "startSec", "durationSec", "slotBox" }.`,
       });
 
       completedBeats++;

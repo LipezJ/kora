@@ -464,7 +464,15 @@ export class KoraMcpToolExecutor {
           args.scale !== undefined ||
           args.rotation !== undefined;
         if (wantsStyle) {
-          const allowedStyles = ['classic', 'minimal', 'pop_yellow', 'karaoke', 'hormozi'];
+          const allowedStyles = [
+            'classic',
+            'minimal',
+            'pop_yellow',
+            'karaoke',
+            'hormozi',
+            'editorial_mix',
+            'highlighter_tape',
+          ];
           if (typeof args.styleId === 'string' && !allowedStyles.includes(args.styleId)) {
             throw new Error(`Unknown caption style "${args.styleId}". Use one of: ${allowedStyles.join(', ')}.`);
           }

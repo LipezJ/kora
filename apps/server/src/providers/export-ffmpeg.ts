@@ -84,13 +84,21 @@ export function captionPresetLook(preset: string, capColor: string): CaptionPres
   if (preset === 'pop_yellow') {
     return { box: 'box=1:boxcolor=#FCE588:boxborderw=20', upper: false, roundedFont: true, fontColor: '#0B0B0E' };
   }
-  if (preset === 'hormozi') {
+  if (preset === 'hormozi' || preset === 'editorial_mix') {
     return {
       box: '',
       border: 'borderw=3:bordercolor=black',
+      upper: preset === 'hormozi',
+      roundedFont: preset === 'hormozi',
+      fontColor: capColor === 'white' ? '#FFE45C' : capColor,
+    };
+  }
+  if (preset === 'highlighter_tape') {
+    return {
+      box: 'box=1:boxcolor=#FFE45C@0.96:boxborderw=18',
       upper: true,
       roundedFont: true,
-      fontColor: capColor === 'white' ? '#FFE45C' : capColor,
+      fontColor: '#0B0B0E',
     };
   }
   if (preset === 'minimal') {

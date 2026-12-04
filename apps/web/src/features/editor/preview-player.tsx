@@ -6,6 +6,7 @@ import type { PlaybackClock } from '@/hooks/use-playback-clock';
 import { cn } from '@/lib/utils';
 import { evaluatePlaybackFrame, type ParsedTimeline } from './document-parser';
 import type { SelectedClipRef } from './editor-timeline';
+import { HtmlCaptionOverlay } from './html-caption-overlay';
 import {
   type CanvasElementBound,
   computeCanvasElementBounds,
@@ -296,6 +297,28 @@ export function PreviewPlayer({
   };
 
   const { subscribe } = clock;
+  const [captionSec, setCaptionSec] = useState(() => clock.getCurrentSec());
+  const lastCapKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    const syncCap = (sec: number) => {
+      const f = evaluatePlaybackFrame(latestTimelineRef.current, sec);
+      const cap = f.caption;
+      const wordsLen = cap ? cap.text.trim().split(/\s+/).filter(Boolean).length : 0;
+      const dur = cap ? Math.max(0.15, cap.endSec - cap.startSec) : 1;
+      const wordIdx =
+        cap && wordsLen > 0
+          ? cap.activeWordIndex ?? Math.min(wordsLen - 1, Math.floor((Math.max(0, sec - cap.startSec) / dur) * wordsLen))
+          : -1;
+      const key = `${cap?.id ?? ''}:${wordIdx}:${f.captionStyleId}`;
+      if (key !== lastCapKeyRef.current) {
+        lastCapKeyRef.current = key;
+        setCaptionSec(sec);
+      }
+    };
+    syncCap(clock.getCurrentSec());
+    return subscribe((sec) => syncCap(sec));
+  }, [clock, subscribe, timeline]);
 
   const syncHtmlOverlaysDOM = useCallback((sec: number, frame: ReturnType<typeof evaluatePlaybackFrame>) => {
     const layer = htmlOverlayLayerRef.current;
@@ -1142,6 +1165,31 @@ export function PreviewPlayer({
           aria-hidden="true"
           className={hasClips ? 'pointer-events-none absolute inset-0 z-10 overflow-hidden' : 'hidden'}
         />
+
+        {/* Crisp HTML/CSS Typographic Subtitles Overlay (real Google Fonts + zero broken word highlight) */}
+        {hasClips
+          ? (() => {
+              const capFrame = evaluatePlaybackFrame(timeline, captionSec);
+              const liveC =
+                liveOverrideRef.current?.kind === 'caption' &&
+                liveOverrideRef.current.clipId === capFrame.caption?.id
+                  ? liveOverrideRef.current
+                  : null;
+              return (
+                <HtmlCaptionOverlay
+                  caption={capFrame.caption}
+                  currentSec={captionSec}
+                  styleId={capFrame.captionStyleId}
+                  transform={{
+                    ...capFrame.captionTransform,
+                    ...(liveC
+                      ? { x: liveC.x, y: liveC.y, scale: liveC.scale, rotation: liveC.rotation }
+                      : {}),
+                  }}
+                />
+              );
+            })()
+          : null}
 
         {/* Interactive Layout Blueprint & Draggable Split Handle (Claude Design pages 55, 56, 60, 62, 64) */}
         {(() => {

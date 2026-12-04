@@ -1797,29 +1797,8 @@ export class WebCodecsPreviewEngine {
     }
 
     // 5. Managed Captions Overlay
-    if (frame.caption && frame.caption.text.trim()) {
-      const liveC =
-        this.liveTransform?.kind === 'caption' && this.liveTransform.clipId === frame.caption.id
-          ? this.liveTransform
-          : null;
-      const ct = frame.captionTransform;
-      this.drawCaption(
-        ctx,
-        frame.caption.text,
-        frame.captionStyleId,
-        W,
-        H,
-        liveC?.x ?? ct.x ?? 0,
-        liveC?.y ?? ct.y ?? 0,
-        liveC?.scale ?? ct.scale ?? 1,
-        liveC?.rotation ?? ct.rotation ?? 0,
-        ct.color,
-        ct.fontFamily,
-        frame.caption.activeWordIndex,
-        Math.max(0, this.currentSec - frame.caption.startSec),
-        Math.max(0.15, frame.caption.endSec - frame.caption.startSec),
-      );
-    }
+    // Captions are rendered in the crisp HTML/CSS HtmlCaptionOverlay layer above the canvas
+    // (real editorial Google Fonts + zero broken word-highlight contrast).
 
     ctx.restore();
   }

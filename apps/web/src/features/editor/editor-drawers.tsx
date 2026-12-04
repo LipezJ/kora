@@ -98,11 +98,13 @@ const HOOK_STYLES = [
 ] as const;
 
 const CAPTION_STYLES = [
-  { id: 'classic', label: 'Clásico', preview: 'bg-black/80 text-white' },
-  { id: 'pop_yellow', label: 'Pop Amarillo', preview: 'bg-[#fce588] text-[#0b0b0e] font-black' },
-  { id: 'karaoke', label: 'Karaoke', preview: 'bg-[#7b4bff] text-white font-black' },
-  { id: 'hormozi', label: 'Hormozi', preview: 'text-[#FFE45C] font-black [text-shadow:2px_2px_0_#0b0b0e]' },
+  { id: 'hormozi', label: 'Viral Pop', preview: 'text-[#FFE45C] font-black [text-shadow:2px_2px_0_#0b0b0e]' },
+  { id: 'editorial_mix', label: 'Editorial Mix', preview: 'bg-black/75 text-[#FFE45C] font-serif italic font-semibold' },
+  { id: 'highlighter_tape', label: 'Resaltador', preview: 'bg-[#FFE45C] text-[#0b0b0e] font-extrabold -rotate-1' },
+  { id: 'karaoke', label: 'Clean Pill', preview: 'bg-[#7b4bff] text-white font-black' },
+  { id: 'pop_yellow', label: 'Blur Pop', preview: 'bg-[#fce588] text-[#0b0b0e] font-black' },
   { id: 'minimal', label: 'Minimal', preview: 'bg-secondary text-foreground font-semibold' },
+  { id: 'classic', label: 'Clásico', preview: 'bg-black/80 text-white' },
 ] as const;
 
 const TEXT_FONTS = [

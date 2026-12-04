@@ -157,7 +157,7 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
     inputShape: {
       projectId: z.string().optional(),
       enabled: z.boolean().optional().describe('true to show captions, false to hide them.'),
-      styleId: z.string().optional().describe('Native caption style: classic, pop_yellow, karaoke, minimal, hormozi (yellow outline caps, no box).'),
+      styleId: z.string().optional().describe('HTML/CSS editorial caption style: hormozi (Viral Pop), editorial_mix (sans + italic serif active word), highlighter_tape (tilted yellow highlighter strip), karaoke (Clean Pill), pop_yellow (Kinetic Blur-In), minimal, classic.'),
       color: z.string().optional().describe('Optional hex text color.'),
       x: z.number().min(-100).max(100).optional().describe('Horizontal offset % from center.'),
       y: z.number().min(-100).max(100).optional().describe('Vertical offset % from center.'),

@@ -327,9 +327,15 @@ describe('Paso 3: @pireel/studio-engine + 19 MCP tools + Agent turn & atomic und
     });
     await instance.mcpExecutor.execute('add_or_update_audio', { libraryItemId: item.id, startSec: 0 }, ctx);
     const doc2 = await instance.docs.ensureDocument(project.id);
-    const music2 = doc2.timeline.tracks.find((t) => t.type === 'audio');
-    const last = music2!.clips[music2!.clips.length - 1] as unknown as { durationFrames: number };
-    expect(last.durationFrames).toBe(30);
+    const audioTracks2 = doc2.timeline.tracks.filter((t) => t.type === 'audio');
+    // Short SFX at t=0 is automatically routed to its own non-overlapping SFX lane.
+    expect(audioTracks2.length).toBeGreaterThanOrEqual(2);
+    const sfxClip = audioTracks2
+      .flatMap((t) => t.clips)
+      .find((c) => (c as unknown as { assetId?: string }).assetId === item.id) as unknown as {
+      durationFrames: number;
+    };
+    expect(sfxClip?.durationFrames).toBe(30);
   });
 
   it('fetches reference media from a direct URL into attachments', async () => {

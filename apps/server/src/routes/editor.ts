@@ -504,6 +504,19 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
     await writeFile(absPath, new Uint8Array(await file.arrayBuffer()));
     const probe = await probeMediaFile(absPath);
 
+    await docs.commitMutation(projectId, 'Voz en off registrada', 'manual', (doc) => {
+      doc.assets[`vo_${voId}`] = {
+        id: `vo_${voId}`,
+        kind: 'audio',
+        label: file.name || `Voz en off`,
+        locator: { remoteUrl: `/api/projects/${projectId}/media/${filename}` },
+        metadata: {
+          durationSec: probe.durationSec ?? 10,
+          hasAudio: true,
+        },
+      };
+    });
+
     const res = await docs.applyManualCommand(
       projectId,
       {

@@ -63,6 +63,58 @@ function ensureTrack(
 }
 
 /**
+ * Find or create a dedicated audio track lane by semantic category
+ * ('voiceover' | 'music' | 'sfx') with automatic collision avoidance so two
+ * audio clips NEVER overlap on the same timeline lane.
+ */
+function ensureNonOverlappingAudioTrack(
+  doc: EditorDocumentV2,
+  category: 'voiceover' | 'music' | 'sfx',
+  startFrame: number,
+  durationFrames: number,
+): EditorTrack {
+  const meta =
+    category === 'voiceover'
+      ? { baseId: 'track_voiceover', label: 'Voz en off', baseOrder: 35 }
+      : category === 'sfx'
+        ? { baseId: 'track_sfx', label: 'SFX', baseOrder: 45 }
+        : { baseId: 'track_music', label: 'Música', baseOrder: 40 };
+
+  const endFrame = startFrame + Math.max(1, durationFrames);
+  const overlaps = (t: EditorTrack): boolean =>
+    t.clips.some(
+      (c) =>
+        c.enabled !== false &&
+        c.startFrame < endFrame &&
+        c.startFrame + c.durationFrames > startFrame,
+    );
+
+  for (let lane = 1; lane <= 12; lane++) {
+    const id = lane === 1 ? meta.baseId : `${meta.baseId}_${lane}`;
+    const existing = doc.timeline.tracks.find((t) => t.id === id);
+    if (existing) {
+      if (!overlaps(existing)) return existing;
+      continue;
+    }
+    const created: EditorTrack = {
+      id,
+      type: 'audio',
+      role: 'music',
+      name: lane === 1 ? meta.label : `${meta.label} ${lane}`,
+      muted: false,
+      hidden: false,
+      locked: false,
+      syncLocked: true,
+      stackOrder: meta.baseOrder + (lane - 1),
+      clips: [],
+    };
+    doc.timeline.tracks.push(created);
+    return created;
+  }
+  return ensureTrack(doc, 'music', 'audio', 'Música', 40);
+}
+
+/**
  * Single source of truth for building caption clips for a scene.
  * Priority 1: Real word-level timestamps from Whisper ASR (`selectedTake.words`).
  * Priority 2: Character-weighted pacing across the clip's real `sceneDurationSec`.
@@ -807,7 +859,12 @@ export class DocumentService {
           // Voice-over: the take's audio carries the voice on the audio track
           // while muted delivered visuals play on screen.
           if (isVoiceover && selectedTake) {
-            const voiceTrack = ensureTrack(doc, 'music', 'audio', 'Música / SFX', 40);
+            const voiceTrack = ensureNonOverlappingAudioTrack(
+              doc,
+              'voiceover',
+              sceneStartFrame,
+              sceneDurationFrames,
+            );
             voiceTrack.clips.push({
               id: `clip_${scene.id}_vo`,
               kind: 'audio',
@@ -1656,13 +1713,40 @@ export class DocumentService {
                 },
               };
             }
-            const audioTrack = ensureTrack(doc, 'music', 'audio', 'Música / SFX', 40);
+            const rawDurSec = resolvedAudioDurSec ?? doc.assets[cmd.libraryItemId]?.metadata?.durationSec ?? 30;
+            const audioCategory: 'voiceover' | 'music' | 'sfx' = cmd.libraryItemId.startsWith('vo_')
+              ? 'voiceover'
+              : cmd.libraryItemId.startsWith('sfx_') || (rawDurSec <= 4.5 && !cmd.libraryItemId.startsWith('bed_'))
+                ? 'sfx'
+                : 'music';
+            const startFrame = secToStartFrame(cmd.startSec, fps);
+            let durationFrames = secToFrames(rawDurSec, fps);
+
+            // Auto-trim music beds to the active visual timeline duration so a 30s bed
+            // never extends a shorter video (e.g. 26s) past its visual end.
+            if (audioCategory === 'music') {
+              const visualEndFrame = doc.timeline.tracks
+                .filter((t) => t.type === 'visual')
+                .reduce(
+                  (max, t) =>
+                    t.clips.reduce(
+                      (m, c) => (c.enabled !== false ? Math.max(m, c.startFrame + c.durationFrames) : m),
+                      max,
+                    ),
+                  0,
+                );
+              if (visualEndFrame > startFrame && startFrame + durationFrames > visualEndFrame) {
+                durationFrames = Math.max(fps, visualEndFrame - startFrame);
+              }
+            }
+
+            const audioTrack = ensureNonOverlappingAudioTrack(doc, audioCategory, startFrame, durationFrames);
             const clip: AudioTimelineClip = {
               id: `aud_${nanoid(6)}`,
               kind: 'audio',
               assetId: cmd.libraryItemId,
-              startFrame: secToStartFrame(cmd.startSec, fps),
-              durationFrames: secToFrames(resolvedAudioDurSec ?? 30, fps),
+              startFrame,
+              durationFrames,
               sourceInSec: 0,
               enabled: true,
               anchor: { type: 'timeline' },

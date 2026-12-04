@@ -11,6 +11,7 @@ export type AttachmentKind = z.infer<typeof AttachmentKindSchema>;
 
 export const AttachmentRoleSchema = z.enum([
   'delivered_clip',
+  'product_asset',
   'screen_recording',
   'reference',
   'brand_guideline',

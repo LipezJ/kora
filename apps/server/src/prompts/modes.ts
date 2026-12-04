@@ -108,8 +108,8 @@ Required steps:
 1. Call \`get_project_context\` to inspect brief, scenes, durations, and attachments.
 2. If a reference VIDEO exists:
    - Call \`inspect_reference_video(attachmentId, mode="measure", measureKind="cuts")\` to get exact cut cadence and shot durations.
-   - Call \`extract_frame_grid(source="reference", attachmentId=..., count=16)\` to see the whole reference progression.
-   - Pick the 2–3 most distinctive animated/collage passages in the reference and call \`extract_frame_grid(source="reference", attachmentId=..., startSec=..., endSec=..., count=12)\` on them so you see their FULL frame-by-frame motion choreography (never rely on 1 static frame).
+   - **DENSE MULTI-GRID INSPECTION (NEVER stop at 1 single 16-frame grid!):** Divide the reference video into **3 consecutive segments** (\`0 -> T/3\`, \`T/3 -> 2T/3\`, \`2T/3 -> T\`) and call \`extract_frame_grid(source="reference", attachmentId=..., startSec=..., endSec=..., count=16)\` on EACH segment (48 frames total!) so you see every fast kinetic transition, rotation, scale pop, and typography reveal.
+   - Check \`brief.attachments\` for any \`product_asset\` or \`delivered_clip\` images (e.g. real product PNG cutouts) and include their exact \`id\`s in \`productAssetIds\` inside the blueprint so Agente 2 animates the real product images with \`{{asset:ID}}\` instead of drawing fake placeholders.
 3. Output a single fenced \`\`\`json ... \`\`\` Production Blueprint containing:
    - \`palette\`: exact hex colors sampled from the reference (\`bgCream\`, \`bgBlue\`, \`accentYellow\`, \`ink\`, \`shadow\`).
    - \`visualLanguage\`: concrete description of textures (paper grain, torn deckle edges, rough brush/ink wobble via SVG \`feTurbulence\`/\`feDisplacementMap\`), typography style, and **explicit anti-slide rules** (NO numbered eyebrows like "01 / ...", NO presentation titles + centered icons).
@@ -131,10 +131,11 @@ STRICT ANTI-SLIDE RULES (hard rejection by Visual QA if violated):
   - Keep generous visual density and bold scale — fill the frame like a poster/reel, never tiny timid icons.
 
 MANDATORY WORKFLOW PER BEAT:
-1. BEFORE coding any beat, call \`extract_frame_grid(source="reference", attachmentId=refAttachmentId, startSec=refStartSec, endSec=refEndSec, count=12)\` so you study the **full 12-frame motion sequence** of that reference beat — NOT a single static frame!
-2. Call \`render_motion_clip\` (Hyperframes v0.9.7, \`fps: 30\`, exact \`renderWidth\` × \`renderHeight\` matching \`slotBox\`, \`backgroundColor\` matching reference) animating every element by independent parts with snappy spring easing (\`back.out(1.7)\`) and subtle stop-motion wobble.
-3. Call \`extract_frame_grid(source="clip", attachmentId=returnedAssetId, count=12)\` to visually inspect your OWN 12-frame animation sequence. Verify: zero slide look, zero clipped edges, lively motion across the whole clip, strong reference fidelity. If weak, re-render once immediately.
-4. Reply with a compact JSON mapping \`[{ "sceneId", "assetId", "label", "startSec", "durationSec", "slotBox" }]\` for Agente 3.
+1. BEFORE coding any beat, call \`extract_frame_grid(source="reference", attachmentId=refAttachmentId, startSec=refStartSec, endSec=refEndSec, count=16)\` (and if the beat is longer than 3.5s or highly kinetic, split it into **2 grids of 16 frames = 32 frames**) so you study the **full frame-by-frame choreography** of that reference beat — NOT a single static frame!
+2. **REAL PRODUCT/STOCK RESOURCES (\`{{asset:ID}}\`):** Whenever the project has \`product_asset\` (or image) attachments in \`brief.attachments\`, ALWAYS embed those REAL images in your HTML using \`<img src="{{asset:ID}}" />\` and animate them independently with GSAP (flying across frame, radial spinning wheels, staggered lineups, scale bounce, parallax) — NEVER draw fake SVG bottles/products when real product images are provided!
+3. Call \`render_motion_clip\` (Hyperframes v0.9.7, \`fps: 30\`, exact \`renderWidth\` × \`renderHeight\` matching \`slotBox\`, \`backgroundColor\` matching reference) animating every element by independent parts with snappy spring easing (\`back.out(1.7)\`) and continuous motion across the entire duration.
+4. Call \`extract_frame_grid(source="clip", attachmentId=returnedAssetId, count=16)\` to visually inspect your OWN 16-frame animation sequence. Verify: zero slide look, zero clipped edges, lively motion across the whole clip, strong reference fidelity. If weak, re-render once immediately.
+5. Reply with a compact JSON mapping \`[{ "sceneId", "assetId", "label", "startSec", "durationSec", "slotBox" }]\` for Agente 3.
 </task_mode>`,
 
   timeline_editor: `<task_mode name="timeline_editor">
@@ -163,8 +164,8 @@ You NEVER inspect just 1 static frame, and you NEVER judge isolated clips alone.
 
 Required steps:
 1. Call \`get_timeline_state\` to inspect total duration, tracks, clips, transitions, and audio count.
-2. Call \`extract_frame_grid(source="timeline", startSec=0, endSec=min(12, totalDur), count=12)\` AND \`extract_frame_grid(source="timeline", startSec=min(12, totalDur/2), endSec=totalDur, count=12)\` to SEE the real composited video across the entire timeline!
-3. If a reference video exists, call \`extract_frame_grid(source="reference", attachmentId=..., count=12)\` to compare energy, palette, layout, and visual density side-by-side.
+2. Call \`extract_frame_grid(source="timeline", startSec=0, endSec=totalDur/3, count=16)\`, \`extract_frame_grid(source="timeline", startSec=totalDur/3, endSec=(2*totalDur)/3, count=16)\`, AND \`extract_frame_grid(source="timeline", startSec=(2*totalDur)/3, endSec=totalDur, count=16)\` (3 × 16 = 48 frames total!) to SEE the real composited video in full kinetic detail!
+3. If a reference video exists, call \`extract_frame_grid(source="reference", attachmentId=..., count=16)\` across the matching ranges to compare energy, palette, layout, and visual density side-by-side.
 4. Audit strictly against these 5 production gates:
    - GATE 1 (Zero Overlaps): Any text/hook overlapping thumbnails, graphics, or captions? -> FAIL (\`timeline_editor\`).
    - GATE 2 (Zero Presentation Slides): Any clip using numbered eyebrows ("01 / ...", "03 / ..."), slide headers, or generic Keynote/PowerPoint layout? -> FAIL (\`scene_artist\`).

@@ -712,8 +712,8 @@ export class DocumentService {
               segCursor += segFrames;
             });
           } else {
-            // Place primary clip (either creator take or delivered clip)
-            const primaryAssetId = visualTake?.assetId ?? delivered[0]?.id;
+            // Place primary clip (creator take, delivered clip, or canvas bg for 100% voiceover/motion scenes)
+            const primaryAssetId = visualTake?.assetId ?? delivered[0]?.id ?? CARD_BG_ASSET_ID;
             if (primaryAssetId) {
               const clipId = `clip_${scene.id}_main`;
               const clip: NarrativeTimelineClip = {

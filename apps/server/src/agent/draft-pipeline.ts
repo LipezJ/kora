@@ -111,6 +111,7 @@ export async function runMultiAgentDraftPipeline(
       {
         palette: blueprintJson?.palette,
         designTokens: blueprintJson?.designTokens,
+        motionBudget: blueprintJson?.motionBudget,
         visualLanguage: blueprintJson?.visualLanguage,
         productAssetIds: blueprintJson?.productAssetIds,
         referenceAnalysis: blueprintJson?.referenceAnalysis,

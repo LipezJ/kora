@@ -81,6 +81,57 @@ export async function measureVideoWithHyperframes(opts: {
   return JSON.parse(raw) as Record<string, unknown>;
 }
 
+export interface MotionVelocityAudit {
+  longestHoldSec: number;
+  medianHoldSec: number;
+  holdCount: number;
+  cutCount: number;
+  changeCount: number;
+  verdict: 'OK' | 'TOO_SLOW';
+  reason: string;
+}
+
+/**
+ * Quantitative motion-velocity audit via `hyperframes measure events`.
+ * Detects sluggish animations / dead static holds deterministically in ~0.3s
+ * instead of relying on LLM visual guesswork.
+ */
+export async function auditClipMotionVelocity(
+  videoPath: string,
+  maxAllowedHoldSec = 0.75,
+): Promise<MotionVelocityAudit | null> {
+  try {
+    const res = await measureVideoWithHyperframes({ videoPath, kind: 'events' });
+    const counts = (res.counts ?? {}) as Record<string, unknown>;
+    const holds = (res.holds ?? {}) as Record<string, unknown>;
+    const longestHoldSec = Number(Number(holds.longest_s ?? 0).toFixed(2));
+    const medianHoldSec = Number(Number(holds.median_s ?? 0).toFixed(2));
+    const holdCount = Number(holds.count ?? 0) || 0;
+    const cutCount = Number(counts.cut ?? 0) || 0;
+    const changeCount = Number(counts.change ?? 0) || 0;
+
+    const tooLongHold = longestHoldSec > maxAllowedHoldSec;
+    const deadClip = cutCount + changeCount === 0 && holdCount > 0;
+    const verdict: 'OK' | 'TOO_SLOW' = tooLongHold || deadClip ? 'TOO_SLOW' : 'OK';
+    const reason =
+      verdict === 'TOO_SLOW'
+        ? `TOO_SLOW: longest static hold is ${longestHoldSec}s (max allowed ${maxAllowedHoldSec}s; median ${medianHoldSec}s, holds=${holdCount}, cuts=${cutCount}, changes=${changeCount}). Re-render with continuous kinetic motion / faster sub-beats so nothing freezes.`
+        : `OK: snappy motion (longestHold=${longestHoldSec}s <= ${maxAllowedHoldSec}s, cuts=${cutCount}, changes=${changeCount}).`;
+
+    return {
+      longestHoldSec,
+      medianHoldSec,
+      holdCount,
+      cutCount,
+      changeCount,
+      verdict,
+      reason,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Compute clean grid dimensions (cols x rows) for any requested frame count (4..25).
  */

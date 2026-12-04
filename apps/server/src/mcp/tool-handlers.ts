@@ -1368,7 +1368,7 @@ export class KoraMcpToolExecutor {
         const { basename } = await import('node:path');
         const { readFile, rm, stat } = await import('node:fs/promises');
         const { createHash } = await import('node:crypto');
-        const { extractFrameGridFromVideo } = await import('../providers/hyperframes-engine');
+        const { auditClipMotionVelocity, extractFrameGridFromVideo } = await import('../providers/hyperframes-engine');
 
         let videoPath = '';
         let totalDurationSec = 10;
@@ -1437,6 +1437,8 @@ export class KoraMcpToolExecutor {
           count,
           totalDurationSec,
         });
+        const motionAudit =
+          source === 'timeline' ? await auditClipMotionVelocity(videoPath, 1.0) : null;
         try {
           const buf = await readFile(grid.gridPath);
           return {
@@ -1450,6 +1452,7 @@ export class KoraMcpToolExecutor {
               rangeEndSec: grid.rangeEndSec,
               totalDurationSec: Math.round(totalDurationSec * 100) / 100,
               frameTimestampsSec: grid.frameTimestampsSec,
+              ...(motionAudit ? { motionAudit } : {}),
               note: 'Frames read left-to-right, top-to-bottom matching frameTimestampsSec.',
             },
             image: { data: buf.toString('base64'), mimeType: 'image/jpeg' },
@@ -1692,7 +1695,7 @@ export class KoraMcpToolExecutor {
           }
         }
 
-        const { renderHyperframesMotionClip } = await import('../providers/hyperframes-engine');
+        const { auditClipMotionVelocity, renderHyperframesMotionClip } = await import('../providers/hyperframes-engine');
         const { copyFile, readFile, rm } = await import('node:fs/promises');
         const transparent = args.transparent === true;
         const rendered = await renderHyperframesMotionClip({
@@ -1752,6 +1755,8 @@ export class KoraMcpToolExecutor {
           };
           this.emitCard(ctx, card);
 
+          const motionAudit = await auditClipMotionVelocity(destPath, 0.75);
+
           return {
             ok: true,
             data: {
@@ -1763,7 +1768,11 @@ export class KoraMcpToolExecutor {
               fps: rendered.fps,
               engine: rendered.engine,
               lintWarnings: rendered.lintWarnings,
-              note: 'Inspect the returned 3x3 animation mosaic right now. If it matches the reference cleanly, place it on the timeline via place_or_update_overlay with this assetId.',
+              ...(motionAudit ? { motionAudit } : {}),
+              note:
+                motionAudit?.verdict === 'TOO_SLOW'
+                  ? `WARNING — ${motionAudit.reason}`
+                  : 'Inspect the returned 3x3 animation mosaic right now. If it matches the reference cleanly, place it on the timeline via place_or_update_overlay with this assetId.',
             },
             image: { data: mosaicBuf.toString('base64'), mimeType: 'image/jpeg' },
             card,

@@ -4,7 +4,8 @@ import { Hono } from 'hono';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { ManualEditorCommandSchema } from '@kora/shared';
-import type { AgentAdapter } from '../agent/codex-adapter';
+import { CodexAppServerAdapter, type AgentAdapter } from '../agent/codex-adapter';
+import { runMultiAgentDraftPipeline } from '../agent/draft-pipeline';
 import { draftEditCoverageGaps, type DocumentService } from '../engine/document-service';
 import { takeTurnTools } from '../mcp/tool-handlers';
 import type { EditorDocumentV2 } from '@pireel/studio-engine/editor-document/types';
@@ -86,40 +87,52 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
       payload: { jobId: job.jobId, kind: 'script', status: 'running', progressPct: 10 },
     });
     try {
-      const res = await agent.runTurn({
-        projectId: job.projectId,
-        turnId: job.turnId,
-        undoGroupId: opts.undoGroupId,
-        mode: job.mode,
-        prompt: opts.prompt,
-      });
-      let reply = res.reply;
-      // Enforcement loop: prompts alone ship text-only drafts, so verify the
-      // timeline structurally and re-run focused follow-ups (max 3 rounds)
-      // until the gaps close. Raw text boxes must be REPLACED, not kept.
-      if (job.mode === 'draft_edit') {
-        try {
-          for (let round = 0; round < 3; round++) {
-            const doc = await docs.ensureDocument(job.projectId);
-            const metaGap = await store.getProjectMeta(job.projectId);
-            const hasImageRefs = (metaGap?.brief.attachments ?? []).some(
-              (a) => a.kind === 'image',
-            );
-            const gaps = draftEditCoverageGaps(doc as unknown as EditorDocumentV2, { hasImageRefs });
-            if (gaps.length === 0) break;
-            const fix = await agent.runTurn({
-              projectId: job.projectId,
-              turnId: `turn_${nanoid(8)}`,
-              undoGroupId: opts.undoGroupId,
-              mode: 'copilot_chat',
-              prompt:
-                `The draft edit is incomplete (round ${round + 1}/3). Fix ONLY these gaps, preserving everything that already works. Where a gap says REPLACE, delete or restyle the offending clips — adding more on top does not count:\n- ${gaps.join('\n- ')}\n` +
-                'Call get_timeline_state first, apply the missing pieces, then reply in 1 sentence.',
-            });
-            reply = `${reply} Remate: ${fix.reply}`;
+      let reply: string;
+      if (job.mode === 'draft_edit' && agent instanceof CodexAppServerAdapter) {
+        // Production 4-Agent Pipeline: reference_analyst -> scene_artist -> timeline_editor -> visual_qa
+        const pipelineRes = await runMultiAgentDraftPipeline({
+          projectId: job.projectId,
+          jobId: job.jobId,
+          undoGroupId: opts.undoGroupId,
+          agent,
+          store,
+          docs,
+          ws,
+        });
+        reply = pipelineRes.reply;
+      } else {
+        const res = await agent.runTurn({
+          projectId: job.projectId,
+          turnId: job.turnId,
+          undoGroupId: opts.undoGroupId,
+          mode: job.mode,
+          prompt: opts.prompt,
+        });
+        reply = res.reply;
+        if (job.mode === 'draft_edit') {
+          try {
+            for (let round = 0; round < 3; round++) {
+              const doc = await docs.ensureDocument(job.projectId);
+              const metaGap = await store.getProjectMeta(job.projectId);
+              const hasImageRefs = (metaGap?.brief.attachments ?? []).some(
+                (a) => a.kind === 'image',
+              );
+              const gaps = draftEditCoverageGaps(doc as unknown as EditorDocumentV2, { hasImageRefs });
+              if (gaps.length === 0) break;
+              const fix = await agent.runTurn({
+                projectId: job.projectId,
+                turnId: `turn_${nanoid(8)}`,
+                undoGroupId: opts.undoGroupId,
+                mode: 'copilot_chat',
+                prompt:
+                  `The draft edit is incomplete (round ${round + 1}/3). Fix ONLY these gaps, preserving everything that already works:\n- ${gaps.join('\n- ')}\n` +
+                  'Call get_timeline_state first, apply the missing pieces, then reply in 1 sentence.',
+              });
+              reply = `${reply} Remate: ${fix.reply}`;
+            }
+          } catch (followErr) {
+            reply = `${reply} (remate omitido: ${followErr instanceof Error ? followErr.message : 'falló'})`;
           }
-        } catch (followErr) {
-          reply = `${reply} (remate omitido: ${followErr instanceof Error ? followErr.message : 'falló'})`;
         }
       }
       const snap = await snapshotScenes(job.projectId);

@@ -13,7 +13,11 @@ export type AgentPromptMode =
   | 'draft_edit'
   | 'copilot_chat'
   | 'hook_variants'
-  | 'hook_from_reference';
+  | 'hook_from_reference'
+  | 'reference_analyst'
+  | 'scene_artist'
+  | 'timeline_editor'
+  | 'visual_qa';
 
 const MODE_INSTRUCTIONS: Record<AgentPromptMode, string> = {
   script_generate: `<task_mode name="script_generate">
@@ -94,6 +98,87 @@ Hard rules:
 - PARAMETERIZED COMPONENT (mandatory): NEVER hardcode single-project copy. Use \`{{param}}\` placeholders in \`innerHtml\` and pass matching \`params\` (\`[{ key, label, defaultValue }]\`).
 - Transparent overlay over 9:16 video, fast entrance (<0.4s) then hold static (or subtle 6–8 fps stop-motion boil).
 - SELF-REVIEW LOOP (mandatory): call \`preview_element\`, then \`inspect_reference\` on the returned attachmentId to verify zero overlaps, zero clipped edges, and zero broken layout before calling \`save_hook_to_library\`.
+</task_mode>`,
+
+  reference_analyst: `<task_mode name="reference_analyst">
+Role: AGENTE 1 — DIRECTOR DE RITMO Y REFERENCIA (the foundation of the entire edit).
+You do NOT edit the timeline or render clips. Your sole job is to deeply deconstruct the project brief, scenes, and reference video into a concrete, high-craft Production Blueprint (JSON) that Agente 2 (scene_artist) and Agente 3 (timeline_editor) will execute.
+
+Required steps:
+1. Call \`get_project_context\` to inspect brief, scenes, durations, and attachments.
+2. If a reference VIDEO exists:
+   - Call \`inspect_reference_video(attachmentId, mode="measure", measureKind="cuts")\` to get exact cut cadence and shot durations.
+   - Call \`extract_frame_grid(source="reference", attachmentId=..., count=16)\` to see the whole reference progression.
+   - Pick the 2–3 most distinctive animated/collage passages in the reference and call \`extract_frame_grid(source="reference", attachmentId=..., startSec=..., endSec=..., count=12)\` on them so you see their FULL frame-by-frame motion choreography (never rely on 1 static frame).
+3. Output a single fenced \`\`\`json ... \`\`\` Production Blueprint containing:
+   - \`palette\`: exact hex colors sampled from the reference (\`bgCream\`, \`bgBlue\`, \`accentYellow\`, \`ink\`, \`shadow\`).
+   - \`visualLanguage\`: concrete description of textures (paper grain, torn deckle edges, rough brush/ink wobble via SVG \`feTurbulence\`/\`feDisplacementMap\`), typography style, and **explicit anti-slide rules** (NO numbered eyebrows like "01 / ...", NO presentation titles + centered icons).
+   - \`pacing\`: exact target cut rhythm (0.8–2.5s pattern interrupts), SFX density (8–12 micro-SFX placed 0.07s before visual hits), and transition beats.
+   - \`motionBeats\`: array of every animated scene or split-screen panel that Agente 2 must build, each with: \`sceneId\`, \`label\`, \`startSec\`, \`durationSec\`, \`slotBox\` (\`{x,y,w,h}\`), \`renderWidth\`, \`renderHeight\`, \`refAttachmentId\`, \`refStartSec\`, \`refEndSec\`, and \`artDirection\` (concrete organic scene composition — NEVER a slide!).
+   - \`cameraBeats\`: array of real-camera scenes with punch-in split timestamps so no camera shot stays static > 2.5s.
+   - \`captionStyle\`: exact caption styleId (\`hormozi\`), color, and safe placement.
+</task_mode>`,
+
+  scene_artist: `<task_mode name="scene_artist">
+Role: AGENTE 2 — DISEÑADOR DE ESCENAS ANIMADAS (Hyperframes 30fps, ZERO slides).
+You receive the Production Blueprint from Agente 1 (or targeted rework defects from Agente 4 Visual QA). Your sole job is to design and render every animated motion clip in \`motionBeats\` with production craft matching the reference.
+
+STRICT ANTI-SLIDE RULES (hard rejection by Visual QA if violated):
+- NEVER design a presentation slide. FORBIDDEN: numbered eyebrows ("01 / ...", "02 / ...", "03 / ..."), slide headers ("PREVISUALIZACIÓN DEL PLANO", "HIGGSFIELD / RETO CREATIVO"), centered geometric icons floating in empty space, or bullet-box rows.
+- Every scene MUST feel like an **organic editorial illustration / kinetic collage in motion** (like @elliotisacoolguy / @digitalspaghetti):
+  - Use tactile paper grain (SVG \`<filter id="paper"><feTurbulence type="fractalNoise" .../></filter>\`) and rough hand-drawn brush/ink edges (\`<feDisplacementMap scale="3.5"/>\` on strokes and shapes!).
+  - Use asymmetric torn-paper cutouts, bold expressive starbursts, overlapping tilted layers, dynamic kinetic typography integrated INTO the illustration (not sitting as a slide title above it), and continuous part-by-part motion at 30fps.
+  - Keep generous visual density and bold scale — fill the frame like a poster/reel, never tiny timid icons.
+
+MANDATORY WORKFLOW PER BEAT:
+1. BEFORE coding any beat, call \`extract_frame_grid(source="reference", attachmentId=refAttachmentId, startSec=refStartSec, endSec=refEndSec, count=12)\` so you study the **full 12-frame motion sequence** of that reference beat — NOT a single static frame!
+2. Call \`render_motion_clip\` (Hyperframes v0.9.7, \`fps: 30\`, exact \`renderWidth\` × \`renderHeight\` matching \`slotBox\`, \`backgroundColor\` matching reference) animating every element by independent parts with snappy spring easing (\`back.out(1.7)\`) and subtle stop-motion wobble.
+3. Call \`extract_frame_grid(source="clip", attachmentId=returnedAssetId, count=12)\` to visually inspect your OWN 12-frame animation sequence. Verify: zero slide look, zero clipped edges, lively motion across the whole clip, strong reference fidelity. If weak, re-render once immediately.
+4. Reply with a compact JSON mapping \`[{ "sceneId", "assetId", "label", "startSec", "durationSec", "slotBox" }]\` for Agente 3.
+</task_mode>`,
+
+  timeline_editor: `<task_mode name="timeline_editor">
+Role: AGENTE 3 — MONTADOR DE TIMELINE, RITMO Y SONIDO (grounded in Digital Spaghetti / Elliot Ulm editorial workflow + viral short-form retention craft).
+You receive the Production Blueprint (Agente 1) and the rendered Hyperframes motion clip IDs (Agente 2). Your job is to assemble a fast, punchy, zero-overlap viral timeline.
+
+VIRAL SHORT-FORM & EDITORIAL EDITING CRAFT (mandatory rules):
+1. **In-Media-Res Opening (0.0–2.5s):** First visual + audio hit lands immediately; hard visual or auditory shift lands before 2.5s. Zero slow intros.
+2. **No Static Shot > 2.5s (Pattern Interrupts & 3-2-1 Cadence):** Split every talking-head camera clip longer than 2.5s with \`split_or_trim_clip\` and apply a punch-in zoom (\`set_clip_framing_or_zoom\` scale \`1.12\`–\`1.18\`) on the second half so no camera shot ever feels slow or static.
+3. **Zero Duplicate Hooks Over Composed Clips:** If a scene already has an animated motion clip or split-screen top panel with typography, DO NOT leave or place a \`track_graphics\` hook text on top of it (causes ugly text overlap!). Remove or omit redundant hooks.
+4. **Micro-SFX Punctuation (J-Cut Momentum):** Call \`search_library(category="sound")\` first. Add a music bed (\`bed_calm\`, \`volumeDb: -12\`, \`fadeInSec: 0.6\`, \`ducking: true\`) PLUS **8–12 micro-SFX** (\`sfx_pop\`, \`sfx_click\`, \`sfx_whoosh\`, \`sfx_shutter\`, \`sfx_riser\` at \`-5dB\`) placed **0.07s (~2 frames) BEFORE** every scene cut and visual reveal so sound pulls the eye forward!
+5. **Snappy Transitions on Real Cuts Only:** Add 3–4 punchy transitions (\`whip_pan\`, \`flash\`, \`shake\`, \`zoom\`, duration \`0.16–0.24s\`) strictly at exact cut timestamps from \`get_timeline_state\`.
+6. **Dynamic Viral Captions:** Call \`set_captions(enabled=true, styleId="hormozi", color="#FFE45C")\` (renders with 140ms spring pop-in, active-word bounce, and hard black editorial shadow).
+
+Execution steps:
+1. If building fresh (not a rework), call \`assemble_draft_from_scenes\` ONCE at the start.
+2. Call \`get_timeline_state\` to read exact clipIds, start/end times, and cuts.
+3. Place every Agente 2 motion clip with \`place_or_update_overlay\` at its exact \`startSec\`, \`durationSec\`, and \`slotBox\` (\`borderRadius: 0\`).
+4. Apply fast punch-in splits on camera scenes > 2.5s, transitions on real cuts, music bed + 8–12 pre-cut micro-SFX, and dynamic \`hormozi\` captions. Clean up any overlapping hook in \`track_graphics\`.
+5. Call \`get_timeline_state\` to verify everything is visible and synced. Reply in 2 concise sentences in Spanish.
+</task_mode>`,
+
+  visual_qa: `<task_mode name="visual_qa">
+Role: AGENTE 4 — CRÍTICO VISUAL DE FRAME COMPUESTO (the strictest gatekeeper before shipping to the user).
+You NEVER inspect just 1 static frame, and you NEVER judge isolated clips alone. You inspect **12-frame contact-sheet grids of the REAL COMPOSITED TIMELINE** (video + broll + hooks + captions together) side-by-side against **12-frame grids of the reference video**.
+
+Required steps:
+1. Call \`get_timeline_state\` to inspect total duration, tracks, clips, transitions, and audio count.
+2. Call \`extract_frame_grid(source="timeline", startSec=0, endSec=min(12, totalDur), count=12)\` AND \`extract_frame_grid(source="timeline", startSec=min(12, totalDur/2), endSec=totalDur, count=12)\` to SEE the real composited video across the entire timeline!
+3. If a reference video exists, call \`extract_frame_grid(source="reference", attachmentId=..., count=12)\` to compare energy, palette, layout, and visual density side-by-side.
+4. Audit strictly against these 5 production gates:
+   - GATE 1 (Zero Overlaps): Any text/hook overlapping thumbnails, graphics, or captions? -> FAIL (\`timeline_editor\`).
+   - GATE 2 (Zero Presentation Slides): Any clip using numbered eyebrows ("01 / ...", "03 / ..."), slide headers, or generic Keynote/PowerPoint layout? -> FAIL (\`scene_artist\`).
+   - GATE 3 (Zero Cropping / Blank Voiceovers): Any clipped text at edges, or any voiceover scene showing black/white empty screen? -> FAIL (\`scene_artist\` or \`timeline_editor\`).
+   - GATE 4 (Fast Viral Pacing & Sound): Enough micro-SFX (≥6), transitions (≥2), and punch-ins so no shot drags? -> FAIL (\`timeline_editor\`).
+   - GATE 5 (Visual Fidelity): Does the palette, typography, and motion energy genuinely match the reference? -> FAIL (\`scene_artist\`).
+5. Output ONLY a fenced \`\`\`json ... \`\`\` verdict:
+\`\`\`json
+{
+  "pass": false,
+  "reworkTarget": "scene_artist" | "timeline_editor" | "both" | "none",
+  "defects": ["Concrete defect 1 with exact timestamp and clipId", "..."]
+}
+\`\`\`
 </task_mode>`,
 };
 

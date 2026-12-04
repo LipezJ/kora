@@ -32,7 +32,7 @@ describe('Agent prompts, 22 MCP tool catalog, and backend completeness audit', (
     await rm(tmpDir, { recursive: true, force: true });
   });
 
-  it('builds complete layered system prompts for all 6 modes with security, reference-first, and anti-card rules', () => {
+  it('builds complete layered system prompts for all 10 modes including the 4-agent production pipeline', () => {
     const modes: AgentPromptMode[] = [
       'script_generate',
       'script_adjust',
@@ -40,6 +40,10 @@ describe('Agent prompts, 22 MCP tool catalog, and backend completeness audit', (
       'copilot_chat',
       'hook_variants',
       'hook_from_reference',
+      'reference_analyst',
+      'scene_artist',
+      'timeline_editor',
+      'visual_qa',
     ];
     for (const mode of modes) {
       const prompt = buildAgentSystemPrompt(mode);
@@ -51,6 +55,10 @@ describe('Agent prompts, 22 MCP tool catalog, and backend completeness audit', (
       expect(prompt).toContain(`name="${mode}"`);
       expect(prompt.length).toBeGreaterThan(2000);
     }
+    expect(buildAgentSystemPrompt('scene_artist')).toContain('extract_frame_grid');
+    expect(buildAgentSystemPrompt('scene_artist')).toContain('STRICT ANTI-SLIDE RULES');
+    expect(buildAgentSystemPrompt('timeline_editor')).toContain('Micro-SFX');
+    expect(buildAgentSystemPrompt('visual_qa')).toContain('source="timeline"');
   });
 
   it('forces copilot rebuilds to assemble once and inspect references', () => {

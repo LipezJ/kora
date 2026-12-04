@@ -158,10 +158,11 @@ describe('@kora/shared contracts', () => {
       styleId: 'bold',
     });
     expect(cmd.type).toBe('set_hook_config');
-    expect(KORA_MCP_TOOL_NAMES).toHaveLength(31);
+    expect(KORA_MCP_TOOL_NAMES).toHaveLength(32);
     expect(KORA_MCP_TOOL_NAMES).toContain('fetch_reference_media');
     expect(KORA_MCP_TOOL_NAMES).toContain('attach_brand_asset');
     expect(KORA_MCP_TOOL_NAMES).toContain('inspect_reference_video');
+    expect(KORA_MCP_TOOL_NAMES).toContain('extract_frame_grid');
     expect(KORA_MCP_TOOL_NAMES).toContain('generate_visual_asset');
     expect(KORA_MCP_TOOL_NAMES).toContain('render_motion_clip');
     expect(KORA_MCP_TOOL_NAMES).toContain('inspect_reference');

@@ -278,6 +278,19 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
       grid: z.enum(['3x3', '4x4', '5x5']).optional().describe('Mosaic grid size (default "4x4" for mosaic, "3x3" for clip_range).'),
     },
   },
+  extract_frame_grid: {
+    name: 'extract_frame_grid',
+    description:
+      'Generate a clean contact-sheet grid of `count` frames (4–25, default 12) across any time range [startSec, endSec] in ONE call — zero scripts needed. Works on three sources: "reference" (a reference video attachment), "clip" (any generated or delivered video clip attachmentId/assetId), or "timeline" (renders the REAL composited Kora timeline — primary video + broll overlays + hooks + captions together — so Visual QA can inspect the actual finished video motion and catch text overlaps, slide layouts, or pacing defects!).',
+    inputShape: {
+      projectId: z.string().optional(),
+      source: z.enum(['reference', 'clip', 'timeline']).describe('"reference" (reference video), "clip" (generated/delivered clip), or "timeline" (real composited timeline).'),
+      attachmentId: z.string().optional().describe('Required when source is "reference" or "clip" (attachmentId or assetId).'),
+      startSec: z.number().nonnegative().optional().describe('Range start in seconds (default 0).'),
+      endSec: z.number().positive().optional().describe('Range end in seconds (default end of video/timeline).'),
+      count: z.number().int().min(4).max(25).optional().describe('Number of frames in the grid (4..25, default 12 -> 4x3 grid).'),
+    },
+  },
   generate_visual_asset: {
     name: 'generate_visual_asset',
     description:

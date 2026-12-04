@@ -81,6 +81,93 @@ export async function measureVideoWithHyperframes(opts: {
   return JSON.parse(raw) as Record<string, unknown>;
 }
 
+/**
+ * Compute clean grid dimensions (cols x rows) for any requested frame count (4..25).
+ */
+export function computeGridLayout(count: number): { cols: number; rows: number; totalCells: number } {
+  const n = clamp(Math.round(count || 12), 4, 25);
+  if (n <= 4) return { cols: 2, rows: 2, totalCells: 4 };
+  if (n <= 6) return { cols: 3, rows: 2, totalCells: 6 };
+  if (n <= 9) return { cols: 3, rows: 3, totalCells: 9 };
+  if (n <= 12) return { cols: 4, rows: 3, totalCells: 12 };
+  if (n <= 16) return { cols: 4, rows: 4, totalCells: 16 };
+  if (n <= 20) return { cols: 5, rows: 4, totalCells: 20 };
+  return { cols: 5, rows: 5, totalCells: 25 };
+}
+
+/**
+ * Extract `count` evenly-spaced frames from any local video across [startSec, endSec]
+ * into a single crisp contact-sheet JPEG grid. Zero script authoring needed by agents.
+ */
+export async function extractFrameGridFromVideo(opts: {
+  videoPath: string;
+  startSec?: number;
+  endSec?: number;
+  count?: number;
+  totalDurationSec?: number;
+}): Promise<{
+  gridPath: string;
+  cols: number;
+  rows: number;
+  count: number;
+  rangeStartSec: number;
+  rangeEndSec: number;
+  frameTimestampsSec: number[];
+  tmpDir: string;
+}> {
+  const ffmpeg = resolveFfmpegBin();
+  const totalDur = Math.max(0.4, opts.totalDurationSec ?? 10);
+  const { cols, rows, totalCells } = computeGridLayout(opts.count ?? 12);
+  const rangeStart = clamp(typeof opts.startSec === 'number' ? opts.startSec : 0, 0, Math.max(0, totalDur - 0.15));
+  const rangeEnd = clamp(
+    typeof opts.endSec === 'number' ? opts.endSec : totalDur,
+    Math.min(totalDur, rangeStart + 0.15),
+    totalDur,
+  );
+  const span = Math.max(0.15, rangeEnd - rangeStart);
+  const sampleFps = totalCells / span;
+  const cellW = cols >= 5 ? 240 : cols === 4 ? 280 : 340;
+
+  const tmpDir = mkdtempSync(join(tmpdir(), 'kora-grid-'));
+  const gridPath = join(tmpDir, 'grid.jpg');
+
+  await execFileAsync(
+    ffmpeg,
+    [
+      '-y',
+      '-ss',
+      rangeStart.toFixed(3),
+      '-t',
+      span.toFixed(3),
+      '-i',
+      opts.videoPath,
+      '-vf',
+      `fps=${sampleFps.toFixed(4)},scale=${cellW}:-2,tile=${cols}x${rows}:padding=4:margin=4:color=0x111111`,
+      '-frames:v',
+      '1',
+      '-q:v',
+      '4',
+      gridPath,
+    ],
+    { timeout: 90_000, maxBuffer: 8 * 1024 * 1024 },
+  );
+
+  const frameTimestampsSec = Array.from({ length: totalCells }, (_, i) =>
+    Math.round((rangeStart + ((i + 0.5) / totalCells) * span) * 100) / 100,
+  );
+
+  return {
+    gridPath,
+    cols,
+    rows,
+    count: totalCells,
+    rangeStartSec: Math.round(rangeStart * 100) / 100,
+    rangeEndSec: Math.round(rangeEnd * 100) / 100,
+    frameTimestampsSec,
+    tmpDir,
+  };
+}
+
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 /**
@@ -422,3 +509,4 @@ export async function measureMotionWithOpenMotion(opts: {
   const raw = jsonStart >= 0 ? stdout.slice(jsonStart) : stdout;
   return JSON.parse(raw) as Record<string, unknown>;
 }
+

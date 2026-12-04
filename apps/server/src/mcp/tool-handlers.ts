@@ -1296,6 +1296,92 @@ export class KoraMcpToolExecutor {
         }
       }
 
+      case 'extract_frame_grid': {
+        const source =
+          args.source === 'timeline' || args.source === 'clip' || args.source === 'reference'
+            ? args.source
+            : 'reference';
+        const count = typeof args.count === 'number' ? Math.round(clampNum(args.count, 4, 25)) : 12;
+        const startSec = typeof args.startSec === 'number' ? Math.max(0, args.startSec) : undefined;
+        const endSec = typeof args.endSec === 'number' ? Math.max(0.2, args.endSec) : undefined;
+
+        const { basename } = await import('node:path');
+        const { readFile, rm, stat } = await import('node:fs/promises');
+        const { createHash } = await import('node:crypto');
+        const { extractFrameGridFromVideo } = await import('../providers/hyperframes-engine');
+
+        let videoPath = '';
+        let totalDurationSec = 10;
+        let label = source;
+
+        if (source === 'timeline') {
+          const doc = await this.docs.ensureDocument(projectId);
+          const docHash = createHash('sha1').update(JSON.stringify(doc)).digest('hex').slice(0, 12);
+          const cacheFile = join(this.store.projectMediaDir(projectId), `_qa_comp_${docHash}.mp4`);
+          const exists = await stat(cacheFile).then(() => true).catch(() => false);
+          if (!exists) {
+            const { renderDocumentToMp4 } = await import('../providers/export-ffmpeg');
+            await renderDocumentToMp4({
+              projectDir: this.store.projectDir(projectId),
+              document: doc as never,
+              resolution: '1080p',
+              fps: 30,
+              outputPath: cacheFile,
+            });
+          }
+          videoPath = cacheFile;
+          const probe = await probeMediaFile(videoPath).catch(() => null);
+          totalDurationSec = Math.max(0.5, probe?.durationSec ?? 15);
+          label = `Composited timeline (${projectId})`;
+        } else {
+          const metaG = await this.store.getProjectMeta(projectId);
+          if (!metaG) return { ok: false, error: 'Project not found' };
+          const idArg = String(args.attachmentId ?? '');
+          const att = metaG.brief.attachments.find((a) => a.id === idArg);
+          if (!att || !att.filePath) {
+            return {
+              ok: false,
+              error: `Video attachment "${idArg}" not found in project attachments.`,
+            };
+          }
+          if (att.kind !== 'video') {
+            return { ok: false, error: `Attachment "${att.id}" is ${att.kind}, not a video.` };
+          }
+          videoPath = join(this.store.projectMediaDir(projectId), basename(att.filePath));
+          const probe = await probeMediaFile(videoPath).catch(() => null);
+          totalDurationSec = Math.max(0.5, probe?.durationSec ?? att.durationSec ?? 10);
+          label = att.label || att.id;
+        }
+
+        const grid = await extractFrameGridFromVideo({
+          videoPath,
+          startSec,
+          endSec,
+          count,
+          totalDurationSec,
+        });
+        try {
+          const buf = await readFile(grid.gridPath);
+          return {
+            ok: true,
+            data: {
+              source,
+              label,
+              grid: `${grid.cols}x${grid.rows}`,
+              count: grid.count,
+              rangeStartSec: grid.rangeStartSec,
+              rangeEndSec: grid.rangeEndSec,
+              totalDurationSec: Math.round(totalDurationSec * 100) / 100,
+              frameTimestampsSec: grid.frameTimestampsSec,
+              note: 'Frames read left-to-right, top-to-bottom matching frameTimestampsSec.',
+            },
+            image: { data: buf.toString('base64'), mimeType: 'image/jpeg' },
+          };
+        } finally {
+          await rm(grid.tmpDir, { recursive: true, force: true }).catch(() => undefined);
+        }
+      }
+
       case 'generate_visual_asset': {
         const prompt = String(args.prompt ?? '').trim();
         const label = String(args.label ?? 'Ilustración generada').slice(0, 80);

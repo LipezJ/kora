@@ -25,25 +25,15 @@ Avance del borrador, línea de tiempo del anuncio de SOLA y controles de audio.
 - **Movimiento.** `inspect_reference_video` mide cortes y eventos, compara pares exactos de fotogramas a cuadro completo y sigue puntos por objeto. El mapa de cambio muestra dónde hubo actividad. Un eje marcado de base a punta muestra hacia dónde giró el objeto.
 - **Arte y revisión.** `render_motion_clip` genera animaciones y devuelve una grilla de previsualización. Montaje las coloca como clips o capas y QA vuelve a inspeccionar el video compuesto para comprobar movimiento, encuadre y legibilidad.
 
-### Movimiento entre fotogramas
+### Ejemplos de análisis
 
-![Cuatro comparaciones de fotogramas nativos con regiones de movimiento en las botellas y las frutas](docs/evidence/pares-movimiento.png)
+<p>
+  <img src="docs/evidence/pares-movimiento.png" width="245" alt="Regiones de movimiento entre pares de fotogramas">
+  <img src="docs/evidence/puntos-y-mapa-de-cambio.png" width="245" alt="Seguimiento de puntos y mapa de cambios">
+  <img src="docs/evidence/comparacion-de-giro.png" width="245" alt="Comparación de la orientación de las botellas en la referencia y el render">
+</p>
 
-En la cuna de Newton, el par 9–10 hace visibles los desplazamientos pequeños de los dos apoyos al mismo tiempo que sale la botella exterior. Esa evidencia permite pedirle al artista que anime también la reacción de los apoyos.
-
-### Seguimiento de puntos y mapa de cambios
-
-![Seguimiento por regiones a la izquierda y mapa de cambios a la derecha](docs/evidence/puntos-y-mapa-de-cambio.png)
-
-A la izquierda, los vectores muestran hacia dónde se movieron los puntos de cada región. A la derecha, el mapa resalta dónde cambió la imagen, incluso en los bordes y las etiquetas de las botellas que apenas se mueven.
-
-### Comparación del giro
-
-![Ejes de base a tapa en dos poses de la referencia y dos del render](docs/evidence/comparacion-de-giro.png)
-
-La flecha amarilla muestra el eje de cada botella y la línea blanca marca la vertical. En los tramos mostrados, el giro fue de −8,3° en la referencia y −7,1° en el render. Ambos giraron en sentido antihorario.
-
-[Ver las llamadas de ejemplo y cómo se usan en el montaje.](docs/herramientas-del-agente.md)
+Pares de fotogramas, mapa de cambios con seguimiento de puntos y comparación del giro. [Guía de herramientas](docs/herramientas-del-agente.md).
 
 ## Cómo está construido
 

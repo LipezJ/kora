@@ -159,6 +159,66 @@
   }
 }
 
+/* Agent loading animations (design: CargaGuion / CargaBorrador) */
+@keyframes kora-write {
+  0% { transform: scaleX(0); }
+  18%, 78% { transform: scaleX(1); }
+  92%, 100% { transform: scaleX(1); opacity: 0; }
+}
+@keyframes kora-num {
+  0% { opacity: 0.25; }
+  10%, 78% { opacity: 1; }
+  92%, 100% { opacity: 0; }
+}
+@keyframes kora-caret {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+@keyframes kora-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+@keyframes kora-twinkle {
+  0%, 100% { transform: scale(0.6) rotate(0deg); opacity: 0.4; }
+  50% { transform: scale(1) rotate(45deg); opacity: 1; }
+}
+@keyframes kora-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes kora-drop {
+  0%, 8% { transform: translateY(-22px); opacity: 0; }
+  18%, 80% { transform: translateY(0); opacity: 1; }
+  92%, 100% { transform: translateY(0); opacity: 0; }
+}
+@keyframes kora-sweep {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(120px); }
+}
+@keyframes kora-reveal {
+  0%, 30% { opacity: 0; transform: translateY(6px); }
+  45%, 80% { opacity: 1; transform: translateY(0); }
+  92%, 100% { opacity: 0; }
+}
+@keyframes kora-float-l {
+  0%, 100% { transform: rotate(-8deg) translateY(0); }
+  50% { transform: rotate(-8deg) translateY(-4px); }
+}
+@keyframes kora-float-r {
+  0%, 100% { transform: rotate(8deg) translateY(0); }
+  50% { transform: rotate(8deg) translateY(-4px); }
+}
+.kora-anim-write { transform-origin: left center; animation: kora-write 4.8s cubic-bezier(0.23, 1, 0.32, 1) infinite; }
+.kora-anim-num { animation: kora-num 4.8s ease-out infinite; }
+.kora-anim-caret { animation: kora-caret 1s steps(1) infinite; }
+.kora-anim-pulse { transform-box: fill-box; transform-origin: center; animation: kora-pulse 1.6s ease-in-out infinite; }
+.kora-anim-twinkle { transform-box: fill-box; transform-origin: center; animation: kora-twinkle 2.4s ease-in-out infinite; }
+.kora-anim-spin { animation: kora-spin 0.9s linear infinite; }
+.kora-anim-drop { animation: kora-drop 4.8s cubic-bezier(0.23, 1, 0.32, 1) infinite; }
+.kora-anim-sweep { animation: kora-sweep 2.4s linear infinite; }
+.kora-anim-reveal { animation: kora-reveal 4.8s ease-out infinite; }
+.kora-anim-float-l { transform-box: fill-box; transform-origin: center; animation: kora-float-l 3.2s ease-in-out infinite; }
+.kora-anim-float-r { transform-box: fill-box; transform-origin: center; animation: kora-float-r 3.2s ease-in-out infinite; }
+
 .no-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;

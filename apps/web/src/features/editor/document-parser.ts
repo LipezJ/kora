@@ -35,10 +35,20 @@ export interface ParsedVideoClip {
   speed: number;
 }
 
+/** Placeholder assetId for live slots the creator has not filled yet. */
+export const SLOT_EMPTY_ASSET_ID = '__slot_empty';
+
 export interface ParsedMediaOverlayClip {
   id: string;
   trackId: string;
   assetId: string;
+  /** Live slot declared by the agent: she fills it from the slot drawer. */
+  slot?: {
+    label: string;
+    accepts: 'image' | 'video' | 'any';
+    parentClipId?: string;
+    empty: boolean;
+  };
   startSec: number;
   endSec: number;
   durationSec: number;
@@ -456,10 +466,26 @@ export function parseStudioDocument(rawDoc: Record<string, unknown> | null): Par
                 rotation: typeof pip.rotation === 'number' ? pip.rotation : 0,
               }
             : undefined;
+        const slotRaw = asRecord(clip.slot);
+        const slotLabel = typeof slotRaw?.label === 'string' ? slotRaw.label.trim() : '';
         mediaOverlayClips.push({
           id,
           trackId,
           assetId: String(clip.assetId ?? ''),
+          ...(slotLabel
+            ? {
+                slot: {
+                  label: slotLabel,
+                  accepts: (slotRaw?.accepts === 'image' || slotRaw?.accepts === 'video'
+                    ? slotRaw.accepts
+                    : 'any') as 'image' | 'video' | 'any',
+                  ...(typeof slotRaw?.parentClipId === 'string' && slotRaw.parentClipId
+                    ? { parentClipId: slotRaw.parentClipId }
+                    : {}),
+                  empty: String(clip.assetId ?? '') === SLOT_EMPTY_ASSET_ID,
+                },
+              }
+            : {}),
           startSec,
           endSec,
           durationSec,

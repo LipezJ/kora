@@ -19,6 +19,7 @@ import {
   TextAa as Type,
   Trash,
   UserFocus as ScanFace,
+  WarningCircle,
   X,
 } from '@phosphor-icons/react';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
@@ -39,6 +40,7 @@ import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
 import { parseStudioDocument } from './document-parser';
 import { EditorDrawers, type EditorToolSheet } from './editor-drawers';
+import { EditorExport } from './editor-export';
 import { EditorTimeline, type SelectedClipRef } from './editor-timeline';
 import { PreviewPlayer } from './preview-player';
 import type { WebCodecsPreviewEngine } from './webcodecs-engine';
@@ -265,6 +267,25 @@ export function EditorView({
           icon: ArrowsLeftRight,
           onClick: () => setSheet('replace'),
         },
+        ...(ovClip?.slot
+          ? [
+              {
+                id: 'fill-slot',
+                label: ovClip.slot.empty ? 'Rellenar' : 'Cambiar recurso',
+                icon: WarningCircle,
+                onClick: () => setSheet('slots'),
+              },
+            ]
+          : timeline.mediaOverlayClips.some((c) => c.slot?.parentClipId === selectedClip.id)
+            ? [
+                {
+                  id: 'slots',
+                  label: `Recursos (${timeline.mediaOverlayClips.filter((c) => c.slot?.parentClipId === selectedClip.id && c.slot?.empty).length})`,
+                  icon: WarningCircle,
+                  onClick: () => setSheet('slots'),
+                },
+              ]
+            : []),
         { id: 'split', label: 'Dividir', icon: Scissors, onClick: handleSplitSelected },
         { id: 'voice', label: 'Volumen', icon: Volume2, onClick: () => setSheet('voice') },
         {
@@ -417,15 +438,13 @@ export function EditorView({
           </Menu>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="text-xs font-semibold text-foreground/85">2K</span>
-          <button
-            type="button"
-            className="h-8 rounded-full border border-border bg-secondary px-3.5 text-xs font-semibold text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.96] cursor-pointer"
-          >
-            Exportar
-          </button>
-        </div>
+        {hasClips && state.activeProjectId && (
+          <EditorExport
+            key={state.activeProjectId}
+            projectId={state.activeProjectId}
+            poster={assetThumbnails[timeline.narrativeClips[0]?.assetId ?? '']}
+          />
+        )}
       </header>
 
       {/* WebCodecs + Canvas 9:16 Interactive Preview Player */}

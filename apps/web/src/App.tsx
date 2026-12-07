@@ -10,6 +10,7 @@ import {
   useSearchParams,
 } from 'react-router-dom';
 import { BottomTabBar, type RootTab } from '@/components/layout/bottom-tab-bar';
+import { DraftProjectRoute } from '@/features/wizard/draft-project-route';
 import { NewProjectSheet } from '@/features/ideas/idea-pickers';
 import { useStudio } from '@/store/studio-context';
 
@@ -65,12 +66,13 @@ function useRouteProject(projectId: string | undefined) {
 
   useEffect(() => {
     if (!projectId || state.activeProjectId === projectId) return;
-    void openProject(projectId).catch(() => {
-      navigate('/projects', { replace: true });
+    void openProject(projectId).then((detail) => {
+      if (!detail) navigate('/projects', { replace: true });
     });
   }, [projectId, state.activeProjectId, openProject, navigate]);
 
   return {
+    loading: Boolean(projectId && (state.activeProjectId !== projectId || state.activeProjectLoading)),
     projectId: projectId ?? state.activeProjectId ?? undefined,
     title: state.summary?.title ?? 'Proyecto',
     hasExistingDraft:
@@ -128,13 +130,16 @@ function NewProjectRoute() {
   );
 }
 
-function ProjectWizardRoute({ step }: { step: 1 | 2 | 3 }) {
+type WizardRouteProps = { step: 1 | 3; onStartDraft: () => void } | { step: 2 };
+
+function ProjectWizardRoute(props: WizardRouteProps) {
+  const { step } = props;
   const { projectId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const { state, openProject } = useStudio();
   const fromEditorState = Boolean((location.state as { fromEditor?: boolean } | null)?.fromEditor);
-  const { projectId: resolvedId, title, hasExistingDraft } = useRouteProject(projectId);
+  const { projectId: resolvedId, title, hasExistingDraft, loading } = useRouteProject(projectId);
 
   const returnToEditor =
     resolvedId && (fromEditorState || hasExistingDraft)
@@ -148,9 +153,11 @@ function ProjectWizardRoute({ step }: { step: 1 | 2 | 3 }) {
     const pid = resolvedId ?? state.activeProjectId;
     if (!pid) return;
     navigate(`/projects/${encodeURIComponent(pid)}/${STEP_TO_PATH[nextStep]}`, {
-      state: fromEditorState ? { fromEditor: true } : undefined,
+      state: fromEditorState || hasExistingDraft ? { fromEditor: true } : undefined,
     });
   };
+
+  if (loading) return <RouteFallback />;
 
   if (step === 1) {
     return (
@@ -158,9 +165,7 @@ function ProjectWizardRoute({ step }: { step: 1 | 2 | 3 }) {
         onClose={() => navigate('/projects')}
         onCreateNewBrand={() => navigate('/brands/new?returnTo=wizard')}
         onScriptReady={() => goToStep(2)}
-        onVideoReady={() => {
-          if (resolvedId) navigate(`/projects/${encodeURIComponent(resolvedId)}/editor`);
-        }}
+        onStartDraft={props.onStartDraft}
         onSelectStep={goToStep}
         onReturnToEditor={returnToEditor}
       />
@@ -183,10 +188,7 @@ function ProjectWizardRoute({ step }: { step: 1 | 2 | 3 }) {
       onClose={() => navigate('/projects')}
       onSelectStep={goToStep}
       onReturnToEditor={returnToEditor}
-      onBuildDraft={() => {
-        const pid = resolvedId ?? state.activeProjectId;
-        navigate(pid ? `/projects/${encodeURIComponent(pid)}/editor` : '/projects');
-      }}
+      onBuildDraft={props.onStartDraft}
     />
   );
 }
@@ -194,7 +196,9 @@ function ProjectWizardRoute({ step }: { step: 1 | 2 | 3 }) {
 function ProjectEditorRoute() {
   const { projectId } = useParams();
   const navigate = useNavigate();
-  const { projectId: resolvedId, title } = useRouteProject(projectId);
+  const { projectId: resolvedId, title, loading } = useRouteProject(projectId);
+
+  if (loading) return <RouteFallback />;
 
   return (
     <EditorView
@@ -272,14 +276,15 @@ export function App() {
   }, [refreshIdeas, refreshBrands]);
 
   const handleOpenExistingProject = async (id: string) => {
-    const proj = state.projects.find((p) => p.id === id);
-    await openProject(id);
+    const detail = await openProject(id);
+    if (!detail) return;
+    const proj = detail.summary;
     const enc = encodeURIComponent(id);
-    if (proj?.status === 'brief') {
+    if (proj.status === 'brief') {
       navigate(`/projects/${enc}/brief`);
-    } else if (proj?.status === 'script') {
+    } else if (proj.status === 'script') {
       navigate(`/projects/${enc}/script`);
-    } else if (proj?.status === 'scenes') {
+    } else if (proj.status === 'scenes') {
       navigate(`/projects/${enc}/scenes`);
     } else {
       navigate(`/projects/${enc}/editor`);
@@ -333,10 +338,18 @@ export function App() {
         <Route path="/brands/:brandId/edit" element={<BrandFormRoute />} />
 
         <Route path="/projects/new" element={<NewProjectRoute />} />
-        <Route path="/projects/:projectId/brief" element={<ProjectWizardRoute step={1} />} />
-        <Route path="/projects/:projectId/script" element={<ProjectWizardRoute step={2} />} />
-        <Route path="/projects/:projectId/scenes" element={<ProjectWizardRoute step={3} />} />
-        <Route path="/projects/:projectId/editor" element={<ProjectEditorRoute />} />
+        <Route path="/projects/:projectId/brief" element={
+          <DraftProjectRoute view="brief">{(startDraft) => <ProjectWizardRoute step={1} onStartDraft={startDraft} />}</DraftProjectRoute>
+        } />
+        <Route path="/projects/:projectId/script" element={
+          <DraftProjectRoute view="script">{() => <ProjectWizardRoute step={2} />}</DraftProjectRoute>
+        } />
+        <Route path="/projects/:projectId/scenes" element={
+          <DraftProjectRoute view="scenes">{(startDraft) => <ProjectWizardRoute step={3} onStartDraft={startDraft} />}</DraftProjectRoute>
+        } />
+        <Route path="/projects/:projectId/editor" element={
+          <DraftProjectRoute view="editor">{() => <ProjectEditorRoute />}</DraftProjectRoute>
+        } />
 
         <Route path="/" element={<Navigate to="/projects" replace />} />
         <Route path="*" element={<Navigate to="/projects" replace />} />

@@ -24,6 +24,7 @@ export function createLibraryRoutes(store: LocalFsStore, agent: AgentAdapter): H
       brand: c.req.query('brand') || undefined,
       style: c.req.query('style') || undefined,
       source: c.req.query('source') || undefined,
+      approvedOnly: c.req.query('approvedOnly') === 'true',
     });
     const result = await store.listLibrary(query);
     return c.json(result);

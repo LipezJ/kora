@@ -105,12 +105,13 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
   split_or_trim_clip: {
     name: 'split_or_trim_clip',
     description:
-      'Split a clip at an exact timeline second (pass atSec) OR trim its source in/out bounds (pass sourceInSec and/or sourceOutSec). Use get_timeline_state first to get valid clipId and bounds.',
+      'Split a clip at an exact timeline second (pass atSec) OR trim its source in/out bounds (pass sourceInSec and/or sourceOutSec, or durationSec for timeline duration including captions). Use get_timeline_state first to get valid clipId and bounds.',
     inputShape: {
       projectId: z.string().optional(),
       clipId: z.string().min(1).describe('Exact clipId from get_timeline_state.'),
       atSec: z.number().nonnegative().optional().describe('Timeline second to split the clip into two.'),
       sourceInSec: z.number().nonnegative().optional().describe('New source in-point in seconds.'),
+      durationSec: z.number().positive().optional().describe('New duration on the timeline, including for a caption.'),
       sourceOutSec: z.number().positive().optional().describe('New source out-point in seconds.'),
     },
   },
@@ -204,6 +205,9 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
       rotation: z.number().min(-180).max(180).optional().describe('Rotation in degrees.'),
       borderRadius: z.number().min(0).max(999).optional().describe('Corner radius in px (0 for full-bleed split, 999 for circle).'),
       layer: z.enum(['front', 'behind_person']).optional().describe('"front" (above narrative) or "behind_person" (full-screen behind cut-out creator).'),
+      slotLabel: z.string().min(1).optional().describe('Declare this overlay as a LIVE SLOT the creator fills later in the editor (e.g. "Foto del producto"). When set, assetId may be omitted: an empty placeholder is created, the timeline marks it with a warning badge, and she picks any uploaded clip/image from the slot drawer. Use for showcase holes inside animated clips instead of baking fake media.'),
+      slotAccepts: z.enum(['image', 'video', 'any']).optional().describe('What the slot accepts (default "any").'),
+      slotParentClipId: z.string().optional().describe('ClipId of the generated motion clip this slot belongs to, so selecting it offers the slot drawer.'),
     },
   },
   add_or_update_audio: {
@@ -263,7 +267,7 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
   inspect_reference_video: {
     name: 'inspect_reference_video',
     description:
-      'SEE and measure a reference VIDEO attachment using Hyperframes measure + OpenMotion vision-tools + FFmpeg. Supports 6 modes: "mosaic" (default: 4x4/5x5 contact-sheet grid + scene cuts + metadata), "frame" (one full-res frame at atSec to inspect exact hex colors, typography, textures, and layout), "clip_range" (dense 3x3 mini-mosaic across [startSec, endSec]), "measure" (runs `hyperframes measure <cuts|events|look|ink|curve|probe>`), "observe" (runs OpenMotion `observe_marks.py` to measure mark sizes, foreground coverage, luminance, and extract sprite candidates), and "motion" (runs OpenMotion `measure_motion.py` optical-flow tracking across [startSec, endSec]).',
+      'SEE and measure a reference VIDEO attachment using Hyperframes measure + OpenMotion vision-tools + FFmpeg. Supports 6 modes: "mosaic" (default: 4x4/5x5 contact-sheet grid + scene cuts + metadata), "frame" (one full-res frame at atSec to inspect exact hex colors, typography, textures, and layout), "clip_range" (dense 3x3 mini-mosaic across [startSec, endSec]), "measure" (runs `hyperframes measure <cuts|events|look|ink|curve|probe>`), "observe" (runs OpenMotion `observe_marks.py` to measure mark sizes, foreground coverage, luminance, and extract sprite candidates), and "motion" (runs OpenMotion `measure_motion.py` optical-flow tracking across [startSec, endSec]; accepts generated clip assetId, separate regions and an optional change map).',
     inputShape: {
       projectId: z.string().optional(),
       attachmentId: z.string().min(1).describe('Exact video attachment ID from get_project_context brief.attachments.'),
@@ -274,6 +278,16 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
       endSec: z.number().positive().optional().describe('Range end in seconds (for "clip_range", zoomed "mosaic", "measure", or "motion").'),
       timesSec: z.array(z.number().nonnegative()).optional().describe('Timestamps in seconds for mode="observe".'),
       roi: z.string().optional().describe('Optional pixel ROI "x,y,width,height" for mode="observe" or mode="motion".'),
+      regions: z.array(z.object({
+        label: z.string().trim().min(1).max(60),
+        roi: z.string().regex(/^\d+,\d+,\d+,\d+$/).describe('x,y,width,height in this video’s native pixels. Leave room for the object to travel.'),
+        axis: z.tuple([z.tuple([z.number().nonnegative(), z.number().nonnegative()]), z.tuple([z.number().nonnegative(), z.number().nonnegative()])]).optional()
+          .describe('Two points on this object in the first decoded frame, [[baseX,baseY],[tipX,tipY]], in native pixels. Use for explicit marked orientation in source and render.'),
+      })).max(12).optional().describe('In motion mode, track these regions independently. Use one region per relevant object.'),
+      framePairs: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])).min(1).max(12).optional()
+        .describe('In motion mode, show a standalone full-frame evidence grid for exact zero-based native frame pairs [from, to]. Use consecutive pairs for onset or a shared first frame for cumulative displacement. Each to must be greater than from. No ROIs required.'),
+      changeMap: z.boolean().optional().describe('In motion mode, return one compact map of accumulated frame differences. Pass regions: [] for the map alone.'),
+      trackOverlay: z.boolean().optional().describe('In motion mode, show signed rotation by ROI and, with axis anchors, draw base-to-tip orientation over the first and peak turning frames. Also show the change map if requested.'),
       matte: z.enum(['black', 'white']).optional().describe('Background matte ("black" or "white") for mode="observe".'),
       grid: z.enum(['3x3', '4x4', '5x5']).optional().describe('Mosaic grid size (default "4x4" for mosaic, "3x3" for clip_range).'),
     },
@@ -288,6 +302,9 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
       attachmentId: z.string().optional().describe('Required when source is "reference" or "clip" (attachmentId or assetId).'),
       startSec: z.number().nonnegative().optional().describe('Range start in seconds (default 0).'),
       endSec: z.number().positive().optional().describe('Range end in seconds (default end of video/timeline).'),
+      reason: z.string().trim().min(1).max(300).optional().describe('For a follow-up grid, state the uncertainty and editing decision this sample can resolve. Saved in the draft audit.'),
+      startFrame: z.number().int().nonnegative().optional().describe('Zero-based native frame index. With frameCount, returns consecutive original frames and exact source timestamps. Use instead of seconds/count for a contact, gesture, or cyclic handoff.'),
+      frameCount: z.number().int().min(1).max(25).optional().describe('Number of consecutive native frames starting at startFrame. Request multiple adjacent windows for longer cycles.'),
       count: z.number().int().min(4).max(25).optional().describe('Number of frames in the grid (4..25, default 12 -> 4x3 grid).'),
     },
   },
@@ -315,6 +332,7 @@ export const KORA_MCP_TOOL_CATALOG: Record<KoraMcpToolName, McpToolDefinition> =
       html: z.string().min(1).describe('Self-contained HTML + CSS + inline SVG (can embed real generated/uploaded images with `{{asset:ID}}` and use `window.OpenMotionReconstruction`; design viewport is width/2 x height/2 rendered at 2x).'),
       timelineBody: z.string().optional().describe('GSAP timeline / JS body receiving (tl, gsap, t, frame, duration) — e.g. tl.from(".strip", { y: 40, opacity: 0, stagger: 0.15, duration: 0.35, ease: "back.out(1.7)" }).'),
       durationSec: z.number().min(0.5).max(12).describe('Clip duration in seconds (match the target scene duration).'),
+      maxAllowedHoldSec: z.number().positive().max(12).optional().describe('Advisory longest-hold threshold in seconds, based on the comparable reference beat when available. Defaults to 0.75 s. A flag calls for visual review.'),
       fps: z.number().int().min(6).max(60).optional().describe('Animation frame rate (default 60fps for silky social-media Reels/TikTok motion).'),
       width: z.number().int().min(360).max(1080).optional().describe('Output video width in px (default 1080; match target layout slot aspect ratio!).'),
       height: z.number().int().min(360).max(1920).optional().describe('Output video height in px (default 1920; e.g. 960 for top half of split_screen!).'),

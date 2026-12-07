@@ -30,6 +30,9 @@ export interface RenderExportOptions {
   outputPath: string;
   /** Fast video-only 540x960 ultrafast render for visual QA frame-grid inspection. */
   qaFast?: boolean;
+  /** Keep the requested cadence while using the lighter QA render settings. */
+  qaNativeFrames?: boolean;
+  onProgress?: (progressPct: number) => void;
 }
 
 type AnyRec = Record<string, any>;
@@ -766,7 +769,7 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
   const W = opts.qaFast ? 540 : baseRes.width;
   const H = opts.qaFast ? 960 : baseRes.height;
   const crf = opts.qaFast ? '28' : baseRes.crf;
-  const effectiveFps = opts.qaFast ? 10 : opts.fps;
+  const effectiveFps = opts.qaFast && !opts.qaNativeFrames ? 10 : opts.fps;
   const doc = opts.document as unknown as AnyRec;
   const fps = num(doc?.canvas?.fps, 30) || 30;
   const tmpTexts = mkdtempSync(join(tmpdir(), 'kora-export-'));
@@ -884,7 +887,10 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
     const skipped: string[] = [];
 
     const addInput = (extra: string[], file: string): number => {
-      args.push(...extra, '-i', file);
+      // Our transparent motion renders are VP9 WebM. FFmpeg's native VP9
+      // decoder drops the separate alpha plane carried by these files.
+      const decoder = /(?:^|[\\/])mot_[\w-]+\.webm$/i.test(file) ? ['-c:v', 'libvpx-vp9'] : [];
+      args.push(...extra, ...decoder, '-i', file);
       return inputIdx++;
     };
 
@@ -1120,13 +1126,14 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
         const severe = mismatch >= 2.5 || mismatch <= 0.4;
         const mask = alphaMaskFilter(ow, oh, plan.circular, plan.radiusPx);
         const masked = mask ? `,${mask}` : ',format=yuva420p';
+        const shifted = `,setpts=PTS+${plan.offSec.toFixed(9)}/TB`;
         if (severe && plan.zoom <= 1.001) {
           // Blurred backdrop + sharp contain-fit: nothing important gets cropped.
           filterParts.push(
             `[${inputIdx}:v]setpts=PTS-STARTPTS,split[${tag}a][${tag}b];` +
               `[${tag}a]scale=${ow}:${oh}:force_original_aspect_ratio=increase,crop=${ow}:${oh},gblur=sigma=40:steps=2[${tag}bg];` +
               `[${tag}b]scale=${ow}:${oh}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2[${tag}fg];` +
-              `[${tag}bg][${tag}fg]overlay=(W-w)/2:(H-h)/2:shortest=1,fps=${opts.fps}${masked}[${tag}done]`,
+              `[${tag}bg][${tag}fg]overlay=(W-w)/2:(H-h)/2:shortest=1,fps=${opts.fps}${masked}${shifted}[${tag}done]`,
           );
         } else {
           // Cover + manual zoom/focus: focal point lands on the box center.
@@ -1134,7 +1141,7 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
           filterParts.push(
             `[${inputIdx}:v]setpts=PTS-STARTPTS,scale=w='trunc(max(${ow}\\,${oh}*dar)*${z}/2)*2':h='trunc(max(${oh}\\,${ow}/dar)*${z}/2)*2',` +
               `crop=${ow}:${oh}:x='min(max(${f3(plan.fx)}*in_w-${ow}/2\\,0)\\,in_w-${ow})':y='min(max(${f3(plan.fy)}*in_h-${oh}/2\\,0)\\,in_h-${oh})',` +
-              `fps=${opts.fps}${masked}[${tag}done]`,
+              `fps=${opts.fps}${masked}${shifted}[${tag}done]`,
           );
         }
         return { ox, oy };
@@ -1211,8 +1218,8 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
           const extra = plan.isImage ? ['-loop', '1', '-t', String(plan.durSec)] : ['-ss', String(plan.srcInSec), '-t', String(plan.durSec)];
           const inp = addInput(extra, plan.assetPath);
           buildOverlayBranch({ ...plan, boxX: 0, boxY: 0, boxW: 1, boxH: 1 }, inp, tag);
-          const a = f2(plan.offSec);
-          const b = f2(plan.offSec + plan.durSec);
+          const a = plan.offSec.toFixed(9);
+          const b = (plan.offSec + plan.durSec).toFixed(9);
           filterParts.push(
             `[${base}][${tag}done]overlay=0:0:enable='between(t\\,${a}\\,${b})'[baseb_${seg}_${bi}]`,
           );
@@ -1223,7 +1230,7 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
       // Behind-person graphics (texto detrás) before the cutout merge
       // (segBehindGfx was computed above, ahead of the matte decision).
       const textFilter = (text: string, o: {
-        size: number; color: string; box?: string; border?: string; xOff: number; yBase: number; a: string; b: string; font?: string;
+        size: number; color: string; box?: string; border?: string; xOff: number; yBase: number; a: string; b: string; font?: string; endExclusive?: boolean;
       }): string | null => {
         const ff = o.font ?? fontFile;
         if (!ff) return null;
@@ -1235,7 +1242,9 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
           `fontcolor=${o.color}`,
           `x='(w-text_w)/2+(${f2(o.xOff)})'`,
           `y='${f2(o.yBase)}-text_h/2'`,
-          `enable='between(t\\,${o.a}\\,${o.b})'`,
+          o.endExclusive
+          ? `enable='gte(t\\,${o.a})*lt(t\\,${o.b})'`
+          : `enable='between(t\\,${o.a}\\,${o.b})'`,
         ];
         if (o.box) parts.push(o.box);
         if (o.border) parts.push(o.border);
@@ -1295,8 +1304,8 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
         buildOverlayBranch(plan, inp, tag);
         const ox = Math.round(plan.boxX * W);
         const oy = Math.round(plan.boxY * H);
-        const a = f2(plan.offSec);
-        const b = f2(plan.offSec + plan.durSec);
+        const a = plan.offSec.toFixed(9);
+        const b = (plan.offSec + plan.durSec).toFixed(9);
         filterParts.push(
           `[${base}][${tag}done]overlay=${ox}:${oy}:enable='between(t\\,${a}\\,${b})'[basef_${seg}_${fi}]`,
         );
@@ -1396,8 +1405,9 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
           font: look.roundedFont ? fontRounded ?? undefined : undefined,
           xOff: (num(captionStyle?.x, 0) / 100) * W,
           yBase: 0.87 * H + (num(captionStyle?.y, 0) / 100) * H,
-          a: f2(Math.max(start, segS) - segS),
-          b: f2(Math.min(end, segE) - segS),
+          a: (Math.max(start, segS) - segS).toFixed(9),
+          b: (Math.min(end, segE) - segS).toFixed(9),
+          endExclusive: true,
         });
         if (dt) {
           filterParts.push(`[${base}]${dt}[basec_${seg}_${c?.id ?? 'x'}]`);
@@ -1651,7 +1661,26 @@ export async function renderDocumentToMp4(opts: RenderExportOptions): Promise<{
     }
 
     try {
-      await execFileAsync(ffmpeg, args, { maxBuffer: 32 * 1024 * 1024 });
+      if (!opts.onProgress) {
+        await execFileAsync(ffmpeg, args, { maxBuffer: 32 * 1024 * 1024 });
+      } else {
+        const duration = builtSegs.reduce((sum, segment) => sum + segment.dur, 0);
+        await new Promise<void>((resolveRender, rejectRender) => {
+          const child = execFile(ffmpeg, ['-progress', 'pipe:1', ...args], {
+            maxBuffer: 32 * 1024 * 1024,
+          }, (error) => error ? rejectRender(error) : resolveRender());
+          let pending = '';
+          child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
+            const lines = (pending + chunk).split('\n');
+            pending = lines.pop() ?? '';
+            for (const line of lines) {
+              if (!line.startsWith('out_time_us=') || duration <= 0) continue;
+              const seconds = Number(line.slice('out_time_us='.length)) / 1_000_000;
+              if (Number.isFinite(seconds)) opts.onProgress?.(Math.min(99, Math.floor(seconds / duration * 100)));
+            }
+          });
+        });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       throw new Error(`Export render failed: ${message}${skipped.length > 0 ? ` (skipped: ${[...new Set(skipped)].join('; ')})` : ''}`);

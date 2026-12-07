@@ -97,6 +97,7 @@ export function buildProjectSummary(meta: ProjectMetaFile): ProjectSummary {
     deliveredClipCount: deliveredClips.length,
     deliveredClipTotalSec: Number(deliveredClipTotalSec.toFixed(2)),
     thumbnailPath: thumb,
+    createdAt: meta.createdAt || meta.updatedAt,
     updatedAt: meta.updatedAt,
   });
 }
@@ -193,7 +194,7 @@ export class LocalFsStore {
   async listProjects(filter?: { status?: ProjectStatus; q?: string }): Promise<ProjectSummary[]> {
     const list = (await readJsonOrNull<ProjectSummary[]>(this.indexPath)) ?? [];
     const needle = filter?.q?.trim().toLowerCase();
-    return list
+    const filtered = list
       .filter((p) => {
         if (filter?.status && p.status !== filter.status) return false;
         if (needle) {
@@ -203,6 +204,12 @@ export class LocalFsStore {
         return true;
       })
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    // Index entries written before creation dates were exposed still have the date in metadata.
+    return Promise.all(filtered.map(async (project) => {
+      if (project.createdAt) return project;
+      const meta = await this.getProjectMeta(project.id);
+      return { ...project, createdAt: meta?.createdAt || project.updatedAt };
+    }));
   }
 
   private async upsertProjectIndex(meta: ProjectMetaFile): Promise<ProjectSummary> {

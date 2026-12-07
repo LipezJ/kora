@@ -24,6 +24,7 @@ export interface McpToolContext {
   projectId: string;
   turnId?: string;
   undoGroupId?: string;
+  draftJobId?: string;
 }
 
 export interface McpToolResult {
@@ -273,6 +274,7 @@ export class KoraMcpToolExecutor {
       }
 
       case 'assemble_draft_from_scenes': {
+        if (ctx.draftJobId) return { ok: false, error: 'Este borrador ya tiene su base ensamblada por Kora. Edita la línea de tiempo existente.' };
         const removeSilences = args.removeSilences !== false;
         // Rebuilding twice in one turn wipes the edits placed after the first
         // build. Say so loudly instead of silently discarding work.
@@ -282,7 +284,7 @@ export class KoraMcpToolExecutor {
             : undefined;
         const res = await this.docs.assembleDraftFromScenes(
           projectId,
-          { removeSilences },
+          { removeSilences, fresh: args.fresh === true },
           undoGroupId,
         );
         const card: CopilotChangeCard = {
@@ -301,6 +303,7 @@ export class KoraMcpToolExecutor {
       }
 
       case 'remove_silences': {
+        if (ctx.draftJobId) return { ok: false, error: 'La limpieza inicial ya se aplicó al ensamblar el borrador.' };
         const thresholdSec = typeof args.thresholdSec === 'number' ? args.thresholdSec : 0.6;
         const res = await this.docs.assembleDraftFromScenes(
           projectId,
@@ -359,6 +362,7 @@ export class KoraMcpToolExecutor {
           {
             type: 'trim_clip',
             clipId,
+            durationSec: typeof args.durationSec === 'number' ? args.durationSec : undefined,
             sourceInSec: typeof args.sourceInSec === 'number' ? args.sourceInSec : undefined,
             sourceOutSec: typeof args.sourceOutSec === 'number' ? args.sourceOutSec : undefined,
           },
@@ -666,7 +670,28 @@ export class KoraMcpToolExecutor {
 
       case 'place_or_update_overlay': {
         const clipId = typeof args.clipId === 'string' ? args.clipId : undefined;
-        const assetId = typeof args.assetId === 'string' ? args.assetId : undefined;
+        // Live slot: creator fills it later in the editor. Empty slots carry
+        // this placeholder assetId (no file, skipped by preview/export).
+        const SLOT_EMPTY_ASSET_ID = '__slot_empty';
+        const slotDecl =
+          typeof args.slotLabel === 'string' && args.slotLabel.trim()
+            ? {
+                label: args.slotLabel.trim().slice(0, 60),
+                accepts:
+                  args.slotAccepts === 'image' || args.slotAccepts === 'video'
+                    ? args.slotAccepts
+                    : ('any' as const),
+                ...(typeof args.slotParentClipId === 'string' && args.slotParentClipId
+                  ? { parentClipId: args.slotParentClipId }
+                  : {}),
+              }
+            : undefined;
+        const assetId =
+          typeof args.assetId === 'string'
+            ? args.assetId
+            : slotDecl && !clipId
+              ? SLOT_EMPTY_ASSET_ID
+              : undefined;
         const startSec = typeof args.startSec === 'number' ? Math.max(0, args.startSec) : 0;
         const durationSec = typeof args.durationSec === 'number' ? Math.max(0.2, args.durationSec) : 4;
         let finalId = clipId ?? `ov_${nanoid(6)}`;
@@ -774,6 +799,7 @@ export class KoraMcpToolExecutor {
                   borderRadius: typeof args.borderRadius === 'number' ? args.borderRadius : 16,
                   ...(args.layer ? { layer: args.layer } : {}),
                 },
+                ...(slotDecl ? { slot: slotDecl } : {}),
                 video: { treatment: 'full' as const, audioMuted: true },
               };
               broll.clips.push(newClip as unknown as never);
@@ -799,6 +825,16 @@ export class KoraMcpToolExecutor {
               ...(typeof args.borderRadius === 'number' ? { borderRadius: args.borderRadius } : {}),
               ...(args.layer ? { layer: args.layer } : {}),
             };
+            if (typeof args.assetId === 'string' && args.assetId) {
+              targetClip.assetId = args.assetId;
+              targetClip.sourceInSec = 0;
+            }
+            if (slotDecl) {
+              targetClip.slot = {
+                ...((targetClip.slot as Record<string, unknown> | undefined) ?? {}),
+                ...slotDecl,
+              };
+            }
           },
           undoGroupId,
         );
@@ -810,7 +846,16 @@ export class KoraMcpToolExecutor {
           jumpToSec: startSec,
         };
         this.emitCard(ctx, card);
-        return { ok: true, data: { clipId: finalId }, card };
+        return {
+          ok: true,
+          data: {
+            clipId: finalId,
+            ...(slotDecl
+              ? { slot: { ...slotDecl, empty: assetId === SLOT_EMPTY_ASSET_ID } }
+              : {}),
+          },
+          card,
+        };
       }
 
       case 'add_or_update_audio': {
@@ -1129,7 +1174,16 @@ export class KoraMcpToolExecutor {
       case 'inspect_reference_video': {
         const metaV = await this.store.getProjectMeta(projectId);
         if (!metaV) return { ok: false, error: 'Project not found' };
-        const att = metaV.brief.attachments.find((a) => a.id === String(args.attachmentId ?? ''));
+        const id = String(args.attachmentId ?? '');
+        const projectAttachment = metaV.brief.attachments.find((a) => a.id === id);
+        const generated = !projectAttachment && args.mode === 'motion'
+          ? (await this.docs.ensureDocument(projectId)).assets[id]
+          : undefined;
+        const att = projectAttachment ?? (generated?.kind === 'video' && generated.locator.remoteUrl ? {
+          id, kind: 'video', label: generated.label ?? id, filePath: generated.locator.remoteUrl,
+          durationSec: generated.metadata?.durationSec,
+          width: generated.metadata?.width, height: generated.metadata?.height,
+        } : undefined);
         if (!att) {
           return { ok: false, error: `Attachment "${String(args.attachmentId ?? '')}" not found.` };
         }
@@ -1188,13 +1242,54 @@ export class KoraMcpToolExecutor {
           }
 
           if (mode === 'motion') {
-            const { measureMotionWithOpenMotion } = await import('../providers/hyperframes-engine');
+            const { inspectMotionEvidence, measureMotionWithOpenMotion } = await import('../providers/hyperframes-engine');
+            if (args.framePairs !== undefined) {
+              const pairs = args.framePairs;
+              if (!Array.isArray(pairs) || pairs.length < 1 || pairs.length > 12 ||
+                  pairs.some((pair) => !Array.isArray(pair) || pair.length !== 2 ||
+                    !pair.every(Number.isSafeInteger) || pair[0] < 0 || pair[0] >= pair[1])) {
+                return { ok: false, error: 'Provide 1–12 native frame pairs with 0 <= from < to.' };
+              }
+              const { report, image } = await inspectMotionEvidence({
+                videoPath: absPath, startSec: 0, endSec: totalDur, regions: {}, framePairs: pairs,
+              });
+              return {
+                ok: true,
+                data: { attachmentId: att.id, mode, motion: report },
+                ...(image ? { image: { data: image.toString('base64'), mimeType: 'image/jpeg' } } : {}),
+              };
+            }
             const startSec = clampNum(typeof args.startSec === 'number' ? args.startSec : 0, 0, Math.max(0, totalDur - 0.2));
             const endSec = clampNum(
               typeof args.endSec === 'number' ? args.endSec : Math.min(totalDur, startSec + 3),
               Math.min(totalDur, startSec + 0.2),
               totalDur,
             );
+            if (Array.isArray(args.regions) || args.changeMap === true || args.trackOverlay === true) {
+              const regions: Record<string, { roi: string; axis?: [[number, number], [number, number]] }> = Object.create(null);
+              for (const item of (Array.isArray(args.regions) ? args.regions : [])) {
+                if (typeof item?.label !== 'string' || typeof item.roi !== 'string') {
+                  return { ok: false, error: 'Each motion region requires a label and ROI.' };
+                }
+                if (Object.hasOwn(regions, item.label)) return { ok: false, error: 'Motion region labels must be unique.' };
+                const [x, y, w, h] = item.roi.split(',').map(Number);
+                if (item.axis?.some(([px, py]: [number, number]) =>
+                  px < x || py < y || px >= x + w || py >= y + h
+                )) {
+                  return { ok: false, error: 'Motion axis anchors must be inside their region.' };
+                }
+                regions[item.label] = { roi: item.roi, axis: item.axis };
+              }
+              const { report, image } = await inspectMotionEvidence({
+                videoPath: absPath, startSec, endSec, regions,
+                changeMap: args.changeMap === true, trackOverlay: args.trackOverlay === true,
+              });
+              return {
+                ok: true,
+                data: { attachmentId: att.id, mode, startSec, endSec, motion: report },
+                ...(image ? { image: { data: image.toString('base64'), mimeType: 'image/jpeg' } } : {}),
+              };
+            }
             const motion = await measureMotionWithOpenMotion({
               videoPath: absPath,
               startSec,
@@ -1368,7 +1463,12 @@ export class KoraMcpToolExecutor {
         const { basename } = await import('node:path');
         const { readFile, rm, stat } = await import('node:fs/promises');
         const { createHash } = await import('node:crypto');
-        const { auditClipMotionVelocity, extractFrameGridFromVideo } = await import('../providers/hyperframes-engine');
+        const { auditClipMotionVelocity, extractFrameGridFromVideo, extractNativeFrameGrid } = await import('../providers/hyperframes-engine');
+
+        const native = args.startFrame !== undefined || args.frameCount !== undefined;
+        if (native && (typeof args.startFrame !== 'number' || typeof args.frameCount !== 'number')) {
+          return { ok: false, error: 'Provide both startFrame and frameCount for native sampling.' };
+        }
 
         let videoPath = '';
         let totalDurationSec = 10;
@@ -1377,7 +1477,9 @@ export class KoraMcpToolExecutor {
         if (source === 'timeline') {
           const doc = await this.docs.ensureDocument(projectId);
           const docHash = createHash('sha1').update(JSON.stringify(doc)).digest('hex').slice(0, 12);
-          const cacheFile = join(this.store.projectMediaDir(projectId), `_qa_fast_${docHash}.mp4`);
+          const renderFps = native && doc.canvas.fps === 60 ? 60 : 30;
+          const qaFps = native ? renderFps : 10;
+          const cacheFile = join(this.store.projectMediaDir(projectId), `_qa_v2_${qaFps}_${docHash}.mp4`);
           const exists = await stat(cacheFile).then(() => true).catch(() => false);
           if (!exists) {
             const { renderDocumentToMp4 } = await import('../providers/export-ffmpeg');
@@ -1385,9 +1487,10 @@ export class KoraMcpToolExecutor {
               projectDir: this.store.projectDir(projectId),
               document: doc as never,
               resolution: '1080p',
-              fps: 30,
+              fps: renderFps,
               outputPath: cacheFile,
               qaFast: true,
+              qaNativeFrames: native,
             });
           }
           videoPath = cacheFile;
@@ -1430,15 +1533,11 @@ export class KoraMcpToolExecutor {
           }
         }
 
-        const grid = await extractFrameGridFromVideo({
-          videoPath,
-          startSec,
-          endSec,
-          count,
-          totalDurationSec,
-        });
+        const grid = native
+          ? await extractNativeFrameGrid(videoPath, Number(args.startFrame), Number(args.frameCount))
+          : await extractFrameGridFromVideo({ videoPath, startSec, endSec, count, totalDurationSec });
         const motionAudit =
-          source === 'timeline' ? await auditClipMotionVelocity(videoPath, 1.0) : null;
+          source === 'timeline' ? await auditClipMotionVelocity(videoPath, 1) : null;
         try {
           const buf = await readFile(grid.gridPath);
           return {
@@ -1446,6 +1545,8 @@ export class KoraMcpToolExecutor {
             data: {
               source,
               label,
+              sampling: native ? 'native' : 'uniform',
+              ...('frameIndices' in grid ? { frameIndices: grid.frameIndices } : {}),
               grid: `${grid.cols}x${grid.rows}`,
               count: grid.count,
               rangeStartSec: grid.rangeStartSec,
@@ -1755,7 +1856,10 @@ export class KoraMcpToolExecutor {
           };
           this.emitCard(ctx, card);
 
-          const motionAudit = await auditClipMotionVelocity(destPath, 0.75);
+          const reviewThreshold = typeof args.maxAllowedHoldSec === 'number' &&
+            Number.isFinite(args.maxAllowedHoldSec) && args.maxAllowedHoldSec > 0 &&
+            args.maxAllowedHoldSec <= 12 ? args.maxAllowedHoldSec : undefined;
+          const motionAudit = await auditClipMotionVelocity(destPath, reviewThreshold);
 
           return {
             ok: true,
@@ -1769,10 +1873,7 @@ export class KoraMcpToolExecutor {
               engine: rendered.engine,
               lintWarnings: rendered.lintWarnings,
               ...(motionAudit ? { motionAudit } : {}),
-              note:
-                motionAudit?.verdict === 'TOO_SLOW'
-                  ? `WARNING — ${motionAudit.reason}`
-                  : 'Inspect the returned 3x3 animation mosaic right now. If it matches the reference cleanly, place it on the timeline via place_or_update_overlay with this assetId.',
+              note: 'Review the full reveal, readable hold, and exit in the mosaic before placing the clip. If motionAudit flags TOO_SLOW, compare the held frames with the reference to determine whether the pause is intentional. Keep playback at 1x.',
             },
             image: { data: mosaicBuf.toString('base64'), mimeType: 'image/jpeg' },
             card,
@@ -1901,7 +2002,7 @@ export class KoraMcpToolExecutor {
           brand: typeof args.brand === 'string' ? args.brand : undefined,
           style: typeof args.style === 'string' ? args.style : undefined,
           source: typeof args.source === 'string' ? args.source : undefined,
-          // Strict gate: only hooks explicitly approved by the creator can be reused by the AI agent.
+          // Strict gate: only items explicitly approved by the creator can be reused by the AI agent.
           approvedOnly: true,
         });
         const res = await this.store.listLibrary(query);

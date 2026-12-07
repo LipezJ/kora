@@ -5,9 +5,10 @@ import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { ManualEditorCommandSchema } from '@kora/shared';
 import { CodexAppServerAdapter, type AgentAdapter } from '../agent/codex-adapter';
+import { draftAuditDir, isDraftAuditId, readDraftEvidence } from '../agent/draft-audit';
 import { runMultiAgentDraftPipeline } from '../agent/draft-pipeline';
-import { draftEditCoverageGaps, type DocumentService } from '../engine/document-service';
-import { takeTurnTools } from '../mcp/tool-handlers';
+import { draftEditCoverageGaps, LibraryReuseError, type DocumentService } from '../engine/document-service';
+import { takeTurnTools, type KoraMcpToolExecutor } from '../mcp/tool-handlers';
 import type { EditorDocumentV2 } from '@pireel/studio-engine/editor-document/types';
 import type { AsrProvider } from '../providers/asr-groq';
 import { probeMediaFile } from '../providers/media-probe';
@@ -17,13 +18,14 @@ import type { ProjectWsHub } from '../ws/hub';
 export interface EditorRoutesDeps {
   store: LocalFsStore;
   docs: DocumentService;
+  mcpExecutor: KoraMcpToolExecutor;
   agent: AgentAdapter;
   asr: AsrProvider;
   ws: ProjectWsHub;
 }
 
 export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
-  const { store, docs, agent, asr, ws } = deps;
+  const { store, docs, agent, asr, ws, mcpExecutor } = deps;
   const app = new Hono();
 
   // ---------- Script Generation, Adjustment & Hook Variants (Agent-backed) ----------
@@ -42,6 +44,8 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
     reply?: string;
     error?: string;
     startedAt: number;
+    progressPct?: number;
+    stage?: string;
   }
 
   const scriptJobs = new Map<string, ScriptJob>();
@@ -82,24 +86,46 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
     job: ScriptJob,
     opts: { undoGroupId: string; prompt: string },
   ): Promise<void> {
-    ws.emit(job.projectId, {
-      event: 'job:progress',
-      payload: { jobId: job.jobId, kind: 'script', status: 'running', progressPct: 10 },
-    });
+    const reportProgress = (progressPct: number, stage?: string) => {
+      job.progressPct = progressPct;
+      job.stage = stage;
+      ws.emit(job.projectId, {
+        event: 'job:progress',
+        payload: {
+          jobId: job.jobId,
+          kind: 'script',
+          status: 'running',
+          progressPct,
+          result: { stage },
+        },
+      });
+    };
+    reportProgress(10);
     try {
       let reply: string;
       if (job.mode === 'draft_edit' && agent instanceof CodexAppServerAdapter) {
         // Production 4-Agent Pipeline: reference_analyst -> scene_artist -> timeline_editor -> visual_qa
-        const pipelineRes = await runMultiAgentDraftPipeline({
-          projectId: job.projectId,
-          jobId: job.jobId,
-          undoGroupId: opts.undoGroupId,
-          agent,
-          store,
-          docs,
-          ws,
-        });
-        reply = pipelineRes.reply;
+        try {
+          const pipelineRes = await runMultiAgentDraftPipeline({
+            projectId: job.projectId,
+            jobId: job.jobId,
+            undoGroupId: opts.undoGroupId,
+            agent,
+            store,
+            docs,
+            mcpExecutor,
+            onProgress: reportProgress,
+          });
+          reply = pipelineRes.reply;
+        } catch (error) {
+          const stack = await store.getUndoStack(job.projectId);
+          if (stack.past.at(-1)?.id === opts.undoGroupId) {
+            await docs.undo(job.projectId);
+            const reason = error instanceof Error ? error.message : String(error);
+            throw new Error(`${reason} Se restauró el montaje anterior.`);
+          }
+          throw error;
+        }
       } else {
         const res = await agent.runTurn({
           projectId: job.projectId,
@@ -117,7 +143,10 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
               const hasImageRefs = (metaGap?.brief.attachments ?? []).some(
                 (a) => a.kind === 'image',
               );
-              const gaps = draftEditCoverageGaps(doc as unknown as EditorDocumentV2, { hasImageRefs });
+              const { items: approvedSounds } = await store.listLibrary({ category: 'sound', approvedOnly: true });
+              const gaps = draftEditCoverageGaps(doc as unknown as EditorDocumentV2, {
+                hasImageRefs, hasApprovedAudio: approvedSounds.length > 0,
+              });
               if (gaps.length === 0) break;
               const fix = await agent.runTurn({
                 projectId: job.projectId,
@@ -137,6 +166,7 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
       }
       const snap = await snapshotScenes(job.projectId);
       job.status = 'done';
+      job.progressPct = 100;
       job.reply = reply;
       await persistJob(job);
       ws.emit(job.projectId, {
@@ -202,6 +232,24 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
       scenes: snap.scenes,
       canUndoScript: snap.canUndoScript,
     });
+  });
+
+  app.get('/api/projects/:id/draft/audit/:jobId', async (c) => {
+    const { id, jobId } = c.req.param();
+    if (!isDraftAuditId(id) || !isDraftAuditId(jobId)) return c.notFound();
+    const evidence = await readDraftEvidence(store.projectDir(id), jobId).catch(() => null);
+    return evidence ? c.json({ jobId, evidence }) : c.notFound();
+  });
+
+  app.get('/api/projects/:id/draft/audit/:jobId/:image', async (c) => {
+    const { id, jobId, image } = c.req.param();
+    if (!isDraftAuditId(id) || !isDraftAuditId(jobId) || !/^[\w-]+\.(jpg|png)$/.test(image)) {
+      return c.notFound();
+    }
+    const data = await readFile(join(draftAuditDir(store.projectDir(id), jobId), image)).catch(() => null);
+    return data ? c.body(new Uint8Array(data), 200, {
+      'Content-Type': image.endsWith('.png') ? 'image/png' : 'image/jpeg',
+    }) : c.notFound();
   });
 
   app.post('/api/projects/:id/script/generate', async (c) => {
@@ -293,6 +341,9 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
 
     const existing = scriptJobs.get(projectId);
     if (existing && existing.status === 'running') {
+      if (existing.mode !== 'draft_edit') {
+        return c.json({ error: 'Espera a que termine la generación del guion' }, 409);
+      }
       const snap = await snapshotScenes(projectId);
       return c.json(
         {
@@ -376,13 +427,18 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
   app.post('/api/projects/:id/document/command', async (c) => {
     const projectId = c.req.param('id');
     const cmd = ManualEditorCommandSchema.parse(await c.req.json());
-    const res = await docs.applyManualCommand(projectId, cmd, 'manual');
-    return c.json({
-      document: res.document,
-      canUndo: res.canUndo,
-      canRedo: res.canRedo,
-      card: res.card,
-    });
+    try {
+      const res = await docs.applyManualCommand(projectId, cmd, 'manual');
+      return c.json({
+        document: res.document,
+        canUndo: res.canUndo,
+        canRedo: res.canRedo,
+        card: res.card,
+      });
+    } catch (error) {
+      if (error instanceof LibraryReuseError) return c.json({ error: error.message }, 409);
+      throw error;
+    }
   });
 
   app.post('/api/projects/:id/document/undo', async (c) => {
@@ -438,7 +494,10 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
         const doc = await docs.ensureDocument(projectId);
         const metaGap = await store.getProjectMeta(projectId);
         const hasImageRefs = (metaGap?.brief.attachments ?? []).some((a) => a.kind === 'image');
-        const gaps = draftEditCoverageGaps(doc as unknown as EditorDocumentV2, { hasImageRefs });
+        const { items: approvedSounds } = await store.listLibrary({ category: 'sound', approvedOnly: true });
+        const gaps = draftEditCoverageGaps(doc as unknown as EditorDocumentV2, {
+          hasImageRefs, hasApprovedAudio: approvedSounds.length > 0,
+        });
         if (gaps.length > 0) {
           const fix = await agent.runTurn({
             projectId,
@@ -504,29 +563,13 @@ export function createEditorRoutes(deps: EditorRoutesDeps): Hono {
     await writeFile(absPath, new Uint8Array(await file.arrayBuffer()));
     const probe = await probeMediaFile(absPath);
 
-    await docs.commitMutation(projectId, 'Voz en off registrada', 'manual', (doc) => {
-      doc.assets[`vo_${voId}`] = {
-        id: `vo_${voId}`,
-        kind: 'audio',
-        label: file.name || `Voz en off`,
-        locator: { remoteUrl: `/api/projects/${projectId}/media/${filename}` },
-        metadata: {
-          durationSec: probe.durationSec ?? 10,
-          hasAudio: true,
-        },
-      };
-    });
-
-    const res = await docs.applyManualCommand(
-      projectId,
-      {
-        type: 'add_audio_from_library',
-        libraryItemId: `vo_${voId}`,
-        startSec,
-        volumeDb: 0,
-      },
-      'manual',
-    );
+    const res = await docs.addProjectVoiceover(projectId, {
+      id: `vo_${voId}`,
+      kind: 'audio',
+      label: file.name || 'Voz en off',
+      locator: { remoteUrl: `/api/projects/${projectId}/media/${filename}` },
+      metadata: { durationSec: probe.durationSec ?? 10, hasAudio: true },
+    }, startSec);
 
     const jobId = `asr_vo_${voId}`;
     void (async () => {

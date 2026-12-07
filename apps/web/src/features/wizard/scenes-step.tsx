@@ -44,12 +44,11 @@ export function ScenesStep({
   onBuildDraft,
   onReturnToEditor,
 }: ScenesStepProps) {
-  const { state, api, uploadTake, selectTake, deleteTake, generateAiDraft, updateScene, uploadAttachment, openProject } =
+  const { state, api, uploadTake, selectTake, deleteTake, updateScene, uploadAttachment } =
     useStudio();
   const [attaching, setAttaching] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [uploading, setUploading] = useState(false);
-  const [building, setBuilding] = useState(false);
   const [recorderOpen, setRecorderOpen] = useState(false);
   const [brandClipsOpen, setBrandClipsOpen] = useState(false);
   const [peekTake, setPeekTake] = useState<{ take: SceneTake; index: number } | null>(null);
@@ -125,22 +124,6 @@ export function ScenesStep({
     const file = files[0];
     if (!file || !activeScene) return;
     await handleUploadTakeFile(activeScene.id, file);
-  };
-
-  const handleBuild = async () => {
-    setBuilding(true);
-    try {
-      await generateAiDraft();
-      // Reload from the server before entering: ws events may have been
-      // missed while the tab was in the background.
-      if (state.activeProjectId) await openProject(state.activeProjectId);
-      toast.success('Borrador generado con IA');
-      onBuildDraft();
-    } catch (err) {
-      toast.error('No se pudo generar el borrador', err instanceof Error ? err.message : undefined);
-    } finally {
-      setBuilding(false);
-    }
   };
 
   const handleAttachBrandClip = async (assetPath: string, label: string) => {
@@ -440,7 +423,7 @@ export function ScenesStep({
                     {isCardScene ? null : (
                     <button
                       type="button"
-                      disabled={uploading || building}
+                      disabled={uploading}
                       onClick={() => setRecorderOpen(true)}
                       className={cn(
                         'inline-flex h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl text-[15.5px] font-semibold transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-50 cursor-pointer',
@@ -488,16 +471,12 @@ export function ScenesStep({
 
                         <button
                           type="button"
-                          disabled={building || uploading}
-                          onClick={() => void handleBuild()}
+                          disabled={uploading}
+                          onClick={onBuildDraft}
                           className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface text-[14.5px] font-semibold text-ai transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
                         >
-                          {building ? (
-                            <Loader2 className="size-4 animate-spin text-ai" />
-                          ) : (
-                            <Sparkles className="size-4 text-ai" weight="fill" />
-                          )}
-                          <span>{building ? 'Editando con IA...' : 'Regenerar borrador con IA'}</span>
+                          <Sparkles className="size-4 text-ai" weight="fill" />
+                          <span>Regenerar borrador con IA</span>
                         </button>
                       </div>
                     ) : isLastScene ? (
@@ -515,16 +494,12 @@ export function ScenesStep({
 
                         <button
                           type="button"
-                          disabled={building || uploading}
-                          onClick={() => void handleBuild()}
+                          disabled={uploading}
+                          onClick={onBuildDraft}
                           className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--ai-border)] bg-ai-surface text-[14.5px] font-semibold text-ai transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
                         >
-                          {building ? (
-                            <Loader2 className="size-4 animate-spin text-ai" />
-                          ) : (
-                            <Sparkles className="size-4 text-ai" weight="fill" />
-                          )}
-                          <span>{building ? 'Editando con IA...' : 'Generar borrador con IA'}</span>
+                          <Sparkles className="size-4 text-ai" weight="fill" />
+                          <span>Generar borrador con IA</span>
                         </button>
                       </div>
                     ) : (

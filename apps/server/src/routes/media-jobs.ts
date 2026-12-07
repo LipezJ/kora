@@ -239,13 +239,13 @@ export function createMediaJobsRoutes(deps: MediaJobsRoutesDeps): Hono {
       fps: parsed.fps,
       format: 'mp4',
       status: 'rendering',
-      progressPct: 10,
+      progressPct: 0,
     };
     exportJobs.set(exportId, job);
 
     ws.emit(projectId, {
       event: 'job:progress',
-      payload: { jobId: exportId, kind: 'export', status: 'running', progressPct: 10 },
+      payload: { jobId: exportId, kind: 'export', status: 'running', progressPct: 0 },
     });
 
     try {
@@ -255,12 +255,23 @@ export function createMediaJobsRoutes(deps: MediaJobsRoutesDeps): Hono {
         resolution: parsed.resolution,
         fps: parsed.fps,
         outputPath,
+        onProgress(progressPct) {
+          if (progressPct <= job.progressPct) return;
+          job.progressPct = progressPct;
+          ws.emit(projectId, {
+            event: 'job:progress',
+            payload: { jobId: exportId, kind: 'export', status: 'running', progressPct },
+          });
+        },
       });
       job.status = 'done';
       job.progressPct = 100;
       job.outputPath = `exports/${exportId}.mp4`;
-      meta.status = 'exported';
-      await store.saveProjectMeta(meta);
+      const currentMeta = await store.getProjectMeta(projectId);
+      if (currentMeta) {
+        currentMeta.status = 'exported';
+        await store.saveProjectMeta(currentMeta);
+      }
 
       ws.emit(projectId, {
         event: 'job:progress',

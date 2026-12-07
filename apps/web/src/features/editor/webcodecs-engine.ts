@@ -881,6 +881,7 @@ export class WebCodecsPreviewEngine {
           const sinkW = Math.max(2, Math.round((rawW * scale) / 2) * 2);
           const sinkH = Math.max(2, Math.round((rawH * scale) / 2) * 2);
           handle.canvasSink = new CanvasSink(videoTrack, {
+            alpha: await videoTrack.canBeTransparent().catch(() => /\.webm(?:$|[?#])/i.test(handle.url)),
             width: sinkW,
             height: sinkH,
             fit: 'contain',

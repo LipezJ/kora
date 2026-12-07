@@ -58,7 +58,7 @@ export const LibraryItemSchema = z.object({
   brand: z.string().optional(),
   tags: z.array(z.string()).default([]),
   source: LibrarySourceSchema,
-  /** Only hooks explicitly approved by the creator (`approved === true`) can be reused by the AI agent. */
+  /** Only library items explicitly approved by the creator (`approved === true`) can be inserted from the library. */
   approved: z.boolean().optional(),
   durationSec: z.number().nonnegative().optional(),
   element: StoredHookElementSchema.optional(),
@@ -67,6 +67,10 @@ export const LibraryItemSchema = z.object({
   createdAt: z.string().datetime(),
 });
 export type LibraryItem = z.infer<typeof LibraryItemSchema>;
+
+export function libraryBackgroundKind(filePath: string): 'image' | 'video' {
+  return /\.(mp4|mov|webm|m4v|mkv|avi|mpeg|mpg)$/i.test(filePath) ? 'video' : 'image';
+}
 
 export const LibraryQuerySchema = z.object({
   q: z.string().optional(),
@@ -99,7 +103,7 @@ export function filterLibraryItems(items: LibraryItem[], query: LibraryQuery): L
   return items.filter((item) => {
     if (query.category && item.category !== query.category) return false;
     if (query.source && item.source !== query.source) return false;
-    if (query.approvedOnly && item.category === 'hook' && item.approved !== true) return false;
+    if (query.approvedOnly && item.approved !== true) return false;
     if (brandNeedle && normalizeSearchText(item.brand ?? '') !== brandNeedle) return false;
     if (styleNeedle && normalizeSearchText(item.style ?? '') !== styleNeedle) return false;
     if (needle) {

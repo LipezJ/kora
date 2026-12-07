@@ -1,9 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EditorDocumentV2 } from '@pireel/studio-engine/editor-document/types';
 import type { WsEvent } from '@kora/shared';
+import { recordDraftEvidence } from '../agent/draft-audit';
+import { runMultiAgentDraftPipeline } from '../agent/draft-pipeline';
 import { InProcessMcpAgentAdapter } from '../agent/codex-adapter';
 import { createApp, type KoraServerInstance } from '../app';
 import { DocumentService } from '../engine/document-service';
@@ -202,6 +204,12 @@ describe('Paso 3: @pireel/studio-engine + 19 MCP tools + Agent turn & atomic und
     const { jobId } = (await genRes.json()) as { jobId: string };
     expect(jobId).toMatch(/^job_/);
 
+    // A reloaded client can look up the same job and its progress without starting it again.
+    const resumed = await instance.app.request(`/api/projects/${project.id}/script/job`);
+    expect(await resumed.json()).toMatchObject({
+      job: { jobId, mode: 'draft_edit', progressPct: expect.any(Number) },
+    });
+
     // Reattach returns the same running job instead of duplicating the turn.
     const againRes = await instance.app.request(`/api/projects/${project.id}/draft/generate`, {
       method: 'POST',
@@ -228,6 +236,180 @@ describe('Paso 3: @pireel/studio-engine + 19 MCP tools + Agent turn & atomic und
     expect(wsEvents.some((e) => e.event === 'document:updated')).toBe(true);
   });
 
+  it('places rendered motion before QA even when the artist and editor omit the handoff', async () => {
+    const { store, docs, mcpExecutor } = instance;
+    const project = await store.createProject({ title: 'Motion handoff' });
+    await docs.addProjectVoiceover(project.id, {
+      id: 'vo_previous',
+      kind: 'audio',
+      label: 'Audio de la edición anterior',
+      locator: { remoteUrl: `/api/projects/${project.id}/media/previous.wav` },
+      metadata: { durationSec: 2, hasAudio: true },
+    }, 0);
+    const previous = await docs.ensureDocument(project.id);
+    expect(previous.timeline.tracks.flatMap((track) => track.clips)).toContainEqual(
+      expect.objectContaining({ assetId: 'vo_previous' }),
+    );
+    const assetId = 'mot_test';
+    const label = 'Recorte animado';
+    const beat = {
+      label, startSec: 1, durationSec: 2, slotBox: { x: 0, y: 0, w: 1, h: 0.5 },
+      mediaSlots: [{ label: 'Foto del producto', accepts: 'image', box: { x: 0.2, y: 0.1, w: 0.3, h: 0.3 } }],
+    };
+    let seenByQa = false;
+    await runMultiAgentDraftPipeline({
+      projectId: project.id,
+      jobId: 'job_motion_test',
+      undoGroupId: 'motion_test',
+      store, docs, mcpExecutor,
+      onProgress: () => {},
+      agent: {
+        async runTurn(req) {
+          let reply = '';
+          if (req.mode === 'reference_analyst') {
+            expect(req.draftJobId).toBe('job_motion_test');
+            const document = await docs.ensureDocument(project.id);
+            expect(document.assets.vo_previous).toBeUndefined();
+            expect(document.timeline.tracks.filter((track) => track.type === 'audio')).toEqual([]);
+            await recordDraftEvidence(store.projectDir(project.id), req.draftJobId!, {
+              type: 'tool', tool: 'extract_frame_grid', turnId: req.turnId, output: { frameIndices: [7, 8, 9] },
+            }, { mimeType: 'image/jpeg', data: Buffer.from('grid').toString('base64') });
+            reply = 'Resumen previo: `{ "notes": [] }`.\n' +
+              '```json\n' + JSON.stringify({ motionBeats: [beat] }) + '\n```';
+          }
+          if (req.mode === 'scene_artist') {
+            await writeFile(join(store.projectMediaDir(project.id), `${assetId}.mp4`), 'fixture');
+            await docs.commitMutation(project.id, 'Render', 'agent', (doc) => {
+              doc.assets[assetId] = {
+                id: assetId, label, kind: 'video',
+                locator: { remoteUrl: `/api/projects/${project.id}/media/${assetId}.mp4` },
+                metadata: { durationSec: 2 },
+              };
+            }, req.undoGroupId);
+            throw new Error('La sesión se cerró después del render');
+          }
+          if (req.mode === 'timeline_editor') reply = 'Montaje listo';
+          if (req.mode === 'visual_qa') {
+            const document = await docs.ensureDocument(project.id);
+            const overlay = document.timeline.tracks.find((track) => track.role === 'broll')?.clips[0];
+            expect(overlay).toMatchObject({
+              assetId, startFrame: document.canvas.fps, durationFrames: 2 * document.canvas.fps,
+              box: beat.slotBox,
+            });
+            expect(document.timeline.tracks.flatMap((track) => track.clips)).toContainEqual(
+              expect.objectContaining({
+                assetId: '__slot_empty',
+                box: beat.mediaSlots[0]!.box,
+                slot: { parentClipId: overlay?.id, label: 'Foto del producto', accepts: 'image' },
+              }),
+            );
+            seenByQa = true;
+            reply = '{"pass":true,"reworkTarget":"none","defects":[]}';
+          }
+          return { turnId: req.turnId, undoGroupId: req.undoGroupId, reply, totalChanges: 0 };
+        },
+      },
+    });
+    expect(seenByQa).toBe(true);
+    const regenerated = await docs.ensureDocument(project.id);
+    expect(regenerated.assets.vo_previous).toBeUndefined();
+    expect(regenerated.assets[assetId]).toBeDefined();
+    const undone = await docs.undo(project.id);
+    expect(undone.document.timeline).toEqual(previous.timeline);
+    expect(undone.document.assets).toEqual(previous.assets);
+    const path = `/api/projects/${project.id}/draft/audit/job_motion_test`;
+    const response = await instance.app.request(path);
+    expect(response.status).toBe(200);
+    const { evidence } = await response.json() as { evidence: Array<{ type: string; imageFile?: string }> };
+    expect(evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'stage_failed', mode: 'scene_artist' }),
+      expect.objectContaining({ type: 'stage_finished', mode: 'visual_qa' }),
+      expect.objectContaining({ type: 'tool', output: { frameIndices: [7, 8, 9] } }),
+    ]));
+    const image = await instance.app.request(`${path}/${evidence.find((event) => event.imageFile)?.imageFile}`);
+    expect(image.headers.get('Content-Type')).toBe('image/jpeg');
+    expect(await image.text()).toBe('grid');
+  });
+
+  it('repairs remaining motion findings after the second review and delivers without a third review', async () => {
+    const { store, docs, mcpExecutor } = instance;
+    const project = await store.createProject({ title: 'QA de movimiento' });
+    await store.addAttachment(project.id, {
+      id: 'reference', kind: 'video', role: 'reference', label: 'Referencia', filePath: 'media/ref.mp4',
+    });
+    const jobId = 'job_strict_qa';
+    const referenceGrid = {
+      type: 'tool', tool: 'inspect_reference_video', ok: true,
+      input: { attachmentId: 'reference' },
+      output: { motion: { pairGrid: { pairs: [{ fromFrame: 9, toFrame: 10 }] } } },
+    };
+    const beat = {
+      label: 'Relevo', startSec: 0, durationSec: 1, slotBox: { x: 0, y: 0, w: 1, h: 1 },
+      refAttachmentId: 'reference',
+      motionChecks: [{
+        subject: 'Pieza de apoyo', expected: 'Se desplaza hacia la derecha',
+        referencePairs: [[9, 10]], outputWindowSec: [0.3, 0.5],
+      }],
+    };
+    const turns: string[] = [];
+    const result = await runMultiAgentDraftPipeline({
+      projectId: project.id, jobId, undoGroupId: 'qa_group', store, docs, mcpExecutor,
+      onProgress: () => {},
+      agent: {
+        async runTurn(req) {
+          turns.push(req.mode);
+          const record = (event: Record<string, unknown>) =>
+            recordDraftEvidence(store.projectDir(project.id), jobId, { ...event, turnId: req.turnId });
+          let reply = '';
+          if (req.mode === 'reference_analyst') {
+            const firstPlan = turns.filter((mode) => mode === 'reference_analyst').length === 1;
+            if (firstPlan) await record({
+              type: 'tool', tool: 'extract_frame_grid', ok: true,
+              input: { source: 'reference', attachmentId: 'reference' },
+              output: { sampling: 'native', frameIndices: [8, 9, 10, 11] },
+            });
+            reply = JSON.stringify({ motionBeats: [firstPlan ? { ...beat, motionChecks: [] } : beat] });
+          } else if (req.mode === 'scene_artist' && turns.filter((mode) => mode === 'scene_artist').length === 1) {
+            const assetId = 'mot_relevo';
+            await writeFile(join(store.projectMediaDir(project.id), `${assetId}.mp4`), 'fixture');
+            await docs.commitMutation(project.id, 'Render', 'agent', (doc) => {
+              doc.assets[assetId] = {
+                id: assetId, label: beat.label, kind: 'video', locator: {
+                  remoteUrl: `/api/projects/${project.id}/media/${assetId}.mp4`,
+                }, metadata: { durationSec: 1 },
+              };
+            }, req.undoGroupId);
+            reply = JSON.stringify({ assetId });
+          } else if (req.mode === 'scene_artist' && turns.filter((mode) => mode === 'visual_qa').length === 2) {
+            expect(req.prompt).toContain('faltan mediciones registradas');
+            await docs.commitMutation(project.id, 'Ajuste final', 'agent', (doc) => {
+              doc.assets.mot_relevo!.label = 'Relevo corregido';
+            }, req.undoGroupId);
+          } else if (req.mode === 'visual_qa') {
+            await record(referenceGrid);
+            const last = turns.filter((mode) => mode === 'visual_qa').length === 2;
+            if (!last) await record({
+              type: 'tool', tool: 'extract_frame_grid', ok: true, input: { source: 'timeline' },
+              output: { frameTimestampsSec: [0.34, 0.38] },
+            });
+            reply = JSON.stringify({
+              pass: last, reworkTarget: last ? 'none' : 'scene_artist', defects: [],
+              checks: [{ id: '1.1', status: last ? 'pass' : 'fail', evidence: 'Fotogramas 9 y 10' }],
+            });
+          }
+          return { turnId: req.turnId, undoGroupId: req.undoGroupId, reply, totalChanges: 0 };
+        },
+      },
+    });
+    expect(turns).toEqual([
+      'reference_analyst', 'reference_analyst', 'scene_artist', 'timeline_editor',
+      'visual_qa', 'scene_artist', 'visual_qa', 'scene_artist',
+    ]);
+    expect(result.qaPassed).toBe(false);
+    expect(result.reply).toContain('Se entregó el borrador tras la reparación final');
+    expect((await docs.ensureDocument(project.id)).assets.mot_relevo?.label).toBe('Relevo corregido');
+  });
+
   it('clamps agent placements inside the frame, styles captions, rejects invented effects', async () => {
     const createRes = await instance.app.request('/api/projects', {
       method: 'POST',
@@ -249,6 +431,45 @@ describe('Paso 3: @pireel/studio-engine + 19 MCP tools + Agent turn & atomic und
     const box = (broll!.clips[0] as unknown as { box: { x: number; y: number; w: number; h: number } }).box;
     expect(box.x + box.w).toBeLessThanOrEqual(1.0001);
     expect(box.y + box.h).toBeLessThanOrEqual(1.0001);
+
+    // Live slot: declared without assetId, placeholder until she fills it.
+    const slotRes = await instance.mcpExecutor.execute(
+      'place_or_update_overlay',
+      { slotLabel: 'Foto del producto', slotAccepts: 'image', startSec: 1, durationSec: 3, x: 0.1, y: 0.2, w: 0.5, h: 0.4 },
+      ctx,
+    );
+    expect(slotRes.ok).toBe(true);
+    const slotData = slotRes.data as { clipId: string; slot?: { empty: boolean; label: string } };
+    expect(slotData.slot?.empty).toBe(true);
+    const docSlot = await instance.docs.ensureDocument(project.id);
+    const slotClip = docSlot.timeline.tracks
+      .flatMap((t) => t.clips)
+      .find((c) => c.id === slotData.clipId) as unknown as {
+      assetId: string;
+      slot?: { label: string; accepts: string };
+    };
+    expect(slotClip.assetId).toBe('__slot_empty');
+    expect(slotClip.slot?.label).toBe('Foto del producto');
+    // Filling swaps the asset and keeps the slot declaration.
+    await instance.store.addAttachment(project.id, {
+      id: 'prod1',
+      kind: 'image',
+      role: 'delivered_clip',
+      label: 'Crema',
+      filePath: 'media/prod1.png',
+    } as never);
+    const fillRes = await instance.mcpExecutor.execute(
+      'place_or_update_overlay',
+      { clipId: slotData.clipId, assetId: 'prod1' },
+      ctx,
+    );
+    expect(fillRes.ok).toBe(true);
+    const docFilled = await instance.docs.ensureDocument(project.id);
+    const filledClip = docFilled.timeline.tracks
+      .flatMap((t) => t.clips)
+      .find((c) => c.id === slotData.clipId) as unknown as { assetId: string; slot?: { label: string } };
+    expect(filledClip.assetId).toBe('prod1');
+    expect(filledClip.slot?.label).toBe('Foto del producto');
 
     // Graphic offsets/scales clamp to the visible range.
     const g = await instance.mcpExecutor.execute(
@@ -305,6 +526,15 @@ describe('Paso 3: @pireel/studio-engine + 19 MCP tools + Agent turn & atomic und
     });
     const { project } = (await createRes.json()) as { project: { id: string } };
     const ctx = { projectId: project.id, turnId: 'turn_test', undoGroupId: 'undo_test' };
+    await instance.store.createLibraryItem({
+      id: 'snd_1',
+      name: 'Música de prueba',
+      category: 'sound',
+      tags: [],
+      source: 'user',
+      approved: true,
+      durationSec: 30,
+    });
     const res = await instance.mcpExecutor.execute(
       'add_or_update_audio',
       { libraryItemId: 'snd_1', startSec: 0, volumeDb: -14, fadeInSec: 1, fadeOutSec: 0.5, ducking: true },
@@ -320,6 +550,7 @@ describe('Paso 3: @pireel/studio-engine + 19 MCP tools + Agent turn & atomic und
     // Audio clips use the real asset duration, not a fixed 30s fallback.
     const item = await instance.store.createLibraryItem({
       name: 'Blip corto',
+      approved: true,
       category: 'sound',
       tags: ['test'],
       source: 'ai',

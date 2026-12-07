@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, type KoraServerInstance } from '../app';
 import type { AsrProvider } from '../providers/asr-groq';
 import type { CutoutProvider } from '../providers/cutout-provider';
+import { extractNativeFrameGrid, inspectMotionEvidence } from '../providers/hyperframes-engine';
+import { renderDocumentToMp4 } from '../providers/export-ffmpeg';
 import { resolveFfmpegBin } from '../providers/ffmpeg-bin';
 
 const execFileAsync = promisify(execFile);
@@ -89,6 +91,113 @@ describe('Paso 4: Real FFmpeg E2E (thumbnail, peaks, denoise, cutout cache, MP4 
   afterEach(async () => {
     await rm(tmpDir, { recursive: true, force: true });
     await rm(fixtureDir, { recursive: true, force: true });
+  });
+
+  it('extracts consecutive frame indices with decoded timestamps near the end', async () => {
+    const fixture = join(fixtureDir, 'native-frames.mp4');
+    await createSyntheticMp4Fixture(fixture, 1);
+    const grid = await extractNativeFrameGrid(fixture, 27, 6);
+    try {
+      expect(grid.frameIndices).toEqual([27, 28, 29]);
+      expect(grid.count).toBe(3);
+      expect(grid.frameTimestampsSec[0]).toBeCloseTo(27 / 30, 5);
+      expect(grid.frameTimestampsSec[2]).toBeCloseTo(29 / 30, 5);
+      expect((await readFile(grid.gridPath)).byteLength).toBeGreaterThan(0);
+    } finally {
+      await rm(grid.tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(spawnSync('python3', ['-c', 'import cv2, numpy']).status !== 0)(
+    'keeps the next frame out of a motion window that ends immediately before it',
+    async () => {
+      const videoPath = join(fixtureDir, 'motion-window.mp4');
+      await createSyntheticMp4Fixture(videoPath, 1);
+      const { report } = await inspectMotionEvidence({
+        videoPath, startSec: 0, endSec: 0.399, regions: { action: '0,0,360,640' },
+      });
+      const track = (report.regions as { action: { samples: Array<{ time: number }> } }).action;
+      expect(track.samples.length).toBeGreaterThan(8);
+      expect(track.samples.at(-1)?.time).toBeCloseTo(11 / 30, 5);
+    },
+  );
+
+  it.skipIf(spawnSync('python3', ['-c', 'import cv2, numpy']).status !== 0)(
+    'marks two small coherent translations alongside a larger one in exact full-frame pairs',
+    async () => {
+      const videoPath = join(fixtureDir, 'pair-motion.avi');
+      await execFileAsync('python3', ['-c', `
+import cv2, numpy as np, sys
+rng = np.random.default_rng(8)
+patch = rng.integers(15, 240, (100, 96), dtype=np.uint8)
+writer = cv2.VideoWriter(sys.argv[1], cv2.VideoWriter_fourcc(*'MJPG'), 24, (720, 1280))
+assert writer.isOpened()
+for frame_idx in range(3):
+    frame = np.full((1280, 720), 35, np.uint8)
+    for x, speed in [(95, .8), (245, 1.5), (395, 0), (545, 18)]:
+        shifted = cv2.warpAffine(patch, np.float32([[1, 0, speed * frame_idx], [0, 1, 0]]),
+                                 (136, 100), borderValue=35)
+        frame[600:700, x:x+136] = shifted
+    writer.write(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))
+writer.release()
+`, videoPath]);
+      const { report, image } = await inspectMotionEvidence({
+        videoPath, startSec: 0, endSec: 1, regions: {}, framePairs: [[0, 1], [0, 2], [1, 2]],
+      });
+      const grid = report.pairGrid as {
+        width: number; height: number;
+        pairs: Array<{
+          fromFrame: number; toFrame: number;
+          regions: Array<{ center: [number, number]; vector: [number, number] }>;
+        }>;
+      };
+      expect([grid.width, grid.height]).toEqual([720, 1280]);
+      expect(grid.pairs.map(({ fromFrame, toFrame }) => [fromFrame, toFrame])).toEqual([[0, 1], [0, 2], [1, 2]]);
+      const measure = (index: number, min: number, max: number) =>
+        grid.pairs[index]!.regions.find(({ center }) => center[0] >= min && center[0] <= max)?.vector[0];
+      expect(measure(0, 95, 205)).toBeCloseTo(.8, 0);
+      expect(measure(1, 95, 205)).toBeCloseTo(1.6, 0);
+      expect(measure(0, 245, 355)).toBeCloseTo(1.5, 0);
+      expect(measure(0, 545, 675)).toBeCloseTo(18, 0);
+      expect(measure(1, 395, 505)).toBeUndefined();
+      expect(image?.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    },
+  );
+
+  it('starts a delayed overlay from its first frame in the native QA render', async () => {
+    const project = await instance.store.createProject({ title: 'Delayed overlay' });
+    await instance.store.addScene(project.id, { title: 'Base', targetDurationSec: 2 });
+    await instance.docs.assembleDraftFromScenes(project.id);
+    const fileName = 'red-then-blue.mp4';
+    const ffmpeg = resolveFfmpegBin();
+    await execFileAsync(ffmpeg, [
+      '-y', '-f', 'lavfi', '-i', 'color=red:s=180x320:r=60:d=1',
+      '-vf', "drawbox=color=blue:t=fill:enable='gte(t,0.4)'",
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+      join(instance.store.projectMediaDir(project.id), fileName),
+    ]);
+    await instance.docs.commitMutation(project.id, 'Register fixture', 'manual', (doc) => {
+      doc.assets.delayed = {
+        id: 'delayed', kind: 'video',
+        locator: { remoteUrl: `/api/projects/${project.id}/media/${fileName}` },
+        metadata: { durationSec: 1, width: 180, height: 320 },
+      };
+    });
+    const placement = await instance.mcpExecutor.execute('place_or_update_overlay', {
+      assetId: 'delayed', startSec: 1, durationSec: 1, x: 0, y: 0, w: 1, h: 1, borderRadius: 0,
+    }, { projectId: project.id });
+    expect(placement.ok).toBe(true);
+    const outputPath = join(fixtureDir, 'delayed-overlay.mp4');
+    await renderDocumentToMp4({
+      projectDir: instance.store.projectDir(project.id), document: await instance.docs.ensureDocument(project.id),
+      outputPath, resolution: '1080p', fps: 60, qaFast: true, qaNativeFrames: true,
+    });
+    const { stdout } = await execFileAsync(ffmpeg, [
+      '-v', 'error', '-ss', '1.1', '-i', outputPath, '-frames:v', '1',
+      '-vf', 'scale=2:2', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-',
+    ], { encoding: 'buffer' });
+    expect(stdout[0]).toBeGreaterThan(200);
+    expect(stdout[2]).toBeLessThan(30);
   });
 
   it('runs real video fixture through upload -> thumbnail -> peaks -> denoise -> cutout cache -> MP4 export', async () => {
@@ -228,6 +337,12 @@ describe('Paso 4: Real FFmpeg E2E (thumbnail, peaks, denoise, cutout cache, MP4 
     });
     expect(capRes.status).toBe(200);
 
+    const exportProgress: number[] = [];
+    const unsubscribe = instance.ws.subscribe(project.id, (event) => {
+      if (event.event === 'job:progress' && event.payload.kind === 'export') {
+        exportProgress.push(event.payload.progressPct);
+      }
+    });
     const exportRes = await instance.app.request(`/api/projects/${project.id}/export`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -238,7 +353,11 @@ describe('Paso 4: Real FFmpeg E2E (thumbnail, peaks, denoise, cutout cache, MP4 
       job: { id: string; status: string };
       sizeBytes: number;
     };
+    unsubscribe();
     expect(job.status).toBe('done');
+    expect(exportProgress[0]).toBe(0);
+    expect(exportProgress.some((value) => value > 0 && value < 100)).toBe(true);
+    expect(exportProgress.at(-1)).toBe(100);
     expect(sizeBytes).toBeGreaterThan(5000);
 
     // 7. Download exported MP4 and verify valid ISO BMFF / MP4 `ftyp` signature

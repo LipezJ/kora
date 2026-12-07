@@ -12,7 +12,7 @@ from pathlib import Path
 from register_motion import rectangle
 
 
-def track_frames(frames, roi, max_width=640):
+def track_frames(frames, roi, max_width=640, axis=None):
     import cv2
     import numpy as np
 
@@ -47,7 +47,26 @@ def track_frames(frames, roi, max_width=640):
                 return {'status': 'unresolved', 'reason': 'Fewer than eight features remain reliably tracked.', 'samples': rows}
         displacement = (points - origins).reshape(-1, 2) / scale
         median = np.median(displacement, axis=0)
-        rows.append({'time': time, 'retainedFeatures': len(points),
+        origin_px = origins.reshape(-1, 2) / scale
+        current_px = points.reshape(-1, 2) / scale
+        pose, inliers = cv2.estimateAffinePartial2D(origin_px, current_px, method=cv2.RANSAC, ransacReprojThreshold=2.0)
+        inlier_count = int(inliers.sum()) if inliers is not None else 0
+        pose_reliable = pose is not None and inlier_count >= max(8, .6 * len(points))
+        rotation = float(np.degrees(np.arctan2(pose[1, 0], pose[0, 0]))) if pose_reliable else None
+        axis_row = None
+        if axis is not None and pose_reliable:
+            anchors = np.asarray(axis, dtype=float) - [x, y]
+            length = np.linalg.norm(anchors[1] - anchors[0])
+            matches = origin_px[inliers.ravel().astype(bool)]
+            distances = np.linalg.norm(matches[:, None] - anchors[None, :], axis=2)
+            if length >= 8 and np.all(distances.min(axis=0) <= length * .35):
+                mapped = anchors @ pose[:, :2].T + pose[:, 2] + [x, y]
+                vector = mapped[1] - mapped[0]
+                angle = float(np.degrees(np.arctan2(vector[0], -vector[1])))
+                axis_row = {'base': mapped[0].tolist(), 'tip': mapped[1].tolist(),
+                            'tiltFromUpDeg': round(angle, 2)}
+        rows.append({'time': time, 'axis': axis_row, 'retainedFeatures': len(points),
+                     'poseInliers': inlier_count, 'rotationDeg': rotation,
                      'medianDxPx': float(median[0]), 'medianDyPx': float(median[1]),
                      'p25DisplacementPx': np.percentile(displacement, 25, axis=0).tolist(),
                      'p75DisplacementPx': np.percentile(displacement, 75, axis=0).tolist()})
@@ -64,7 +83,7 @@ def track_frames(frames, roi, max_width=640):
             'samples': rows}
 
 
-def measure_video(filename, start, end, roi, max_width):
+def measure_video(filename, start, end, roi, max_width, axis=None):
     import cv2
     import numpy as np
 
@@ -75,7 +94,7 @@ def measure_video(filename, start, end, roi, max_width):
         capture.release()
         return {'status': 'unresolved', 'reason': 'No decodable video with a usable frame rate.'}
     region = roi or [0, 0, width, height]
-    capture.set(cv2.CAP_PROP_POS_FRAMES, round(start * fps))
+    capture.set(cv2.CAP_PROP_POS_FRAMES, int(start * fps + 1e-7))
 
     def frames():
         while True:
@@ -83,12 +102,13 @@ def measure_video(filename, start, end, roi, max_width):
             if not ok:
                 break
             time = capture.get(cv2.CAP_PROP_POS_MSEC) / 1000
-            if time > end + .5 / fps:
+            if time > end + 1e-6:
                 break
-            yield time, image
+            if time >= start - 1e-6:
+                yield time, image
 
     try:
-        result = track_frames(frames(), region, max_width)
+        result = track_frames(frames(), region, max_width, axis)
         rows = result.get('samples', [])
         if result['status'] == 'measured' and (rows[0]['time'] > start + 1 / fps or rows[-1]['time'] < end - 1 / fps):
             result.update(status='unresolved', reason='Decoded samples do not cover the requested interval.')

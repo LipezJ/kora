@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -87,15 +87,12 @@ export interface MotionVelocityAudit {
   holdCount: number;
   cutCount: number;
   changeCount: number;
+  maxAllowedHoldSec: number;
   verdict: 'OK' | 'TOO_SLOW';
   reason: string;
 }
 
-/**
- * Quantitative motion-velocity audit via `hyperframes measure events`.
- * Detects sluggish animations / dead static holds deterministically in ~0.3s
- * instead of relying on LLM visual guesswork.
- */
+/** Reports detected visual events and holds as observations for the frame review. */
 export async function auditClipMotionVelocity(
   videoPath: string,
   maxAllowedHoldSec = 0.75,
@@ -110,22 +107,24 @@ export async function auditClipMotionVelocity(
     const cutCount = Number(counts.cut ?? 0) || 0;
     const changeCount = Number(counts.change ?? 0) || 0;
 
-    const tooLongHold = longestHoldSec > maxAllowedHoldSec;
-    const deadClip = cutCount + changeCount === 0 && holdCount > 0;
-    const verdict: 'OK' | 'TOO_SLOW' = tooLongHold || deadClip ? 'TOO_SLOW' : 'OK';
-    const reason =
-      verdict === 'TOO_SLOW'
-        ? `TOO_SLOW: longest static hold is ${longestHoldSec}s (max allowed ${maxAllowedHoldSec}s; median ${medianHoldSec}s, holds=${holdCount}, cuts=${cutCount}, changes=${changeCount}). Re-render with continuous kinetic motion / faster sub-beats so nothing freezes.`
-        : `OK: snappy motion (longestHold=${longestHoldSec}s <= ${maxAllowedHoldSec}s, cuts=${cutCount}, changes=${changeCount}).`;
+    const exceedsThreshold = longestHoldSec > maxAllowedHoldSec;
+    const noDetectedChange = cutCount + changeCount === 0 && holdCount > 0;
+    const verdict = exceedsThreshold || noDetectedChange ? 'TOO_SLOW' : 'OK';
+    const reason = exceedsThreshold
+      ? `Detected a ${longestHoldSec}s hold over the ${maxAllowedHoldSec}s review threshold. Check the frames and the reference to distinguish an intentional reading pause from an unintended freeze.`
+      : noDetectedChange
+        ? 'No visual changes detected during a hold. Confirm in the frames whether the composition is intentionally still.'
+        : 'No hold exceeded the review threshold. Check readability and rushed motion separately.';
 
     return {
+      maxAllowedHoldSec,
+      verdict,
+      reason,
       longestHoldSec,
       medianHoldSec,
       holdCount,
       cutCount,
       changeCount,
-      verdict,
-      reason,
     };
   } catch {
     return null;
@@ -217,6 +216,35 @@ export async function extractFrameGridFromVideo(opts: {
     frameTimestampsSec,
     tmpDir,
   };
+}
+
+/** Extract consecutive decoded frames with their source presentation timestamps. */
+export async function extractNativeFrameGrid(videoPath: string, startFrame: number, count: number) {
+  if (!Number.isSafeInteger(startFrame) || startFrame < 0 || !Number.isInteger(count) || count < 1 || count > 25) {
+    throw new Error('Native frame windows require startFrame >= 0 and a count of 1–25.');
+  }
+  const cols = Math.ceil(Math.sqrt(count));
+  const rows = Math.ceil(count / cols);
+  const tmpDir = mkdtempSync(join(tmpdir(), 'kora-native-grid-'));
+  const gridPath = join(tmpDir, 'grid.jpg');
+  try {
+    const { stderr } = await execFileAsync(resolveFfmpegBin(), [
+      '-nostats', '-i', videoPath, '-an', '-vf',
+      `trim=start_frame=${startFrame}:end_frame=${startFrame + count},showinfo,scale=240:-2,tile=${cols}x${rows}:nb_frames=${count}:padding=4:margin=4`,
+      '-frames:v', '1', '-q:v', '4', gridPath,
+    ], { timeout: 90_000, maxBuffer: 8 * 1024 * 1024 });
+    const frameTimestampsSec = [...stderr.matchAll(/showinfo[^\n]*?pts_time:([-+\d.eE]+)/g)]
+      .map((match) => Number(match[1]));
+    if (!frameTimestampsSec.length || !existsSync(gridPath)) throw new Error('No frames in the requested window.');
+    const frameIndices = frameTimestampsSec.map((_, i) => startFrame + i);
+    return {
+      gridPath, tmpDir, cols, rows, count: frameIndices.length, frameIndices, frameTimestampsSec,
+      rangeStartSec: frameTimestampsSec[0], rangeEndSec: frameTimestampsSec.at(-1),
+    };
+  } catch (error) {
+    rmSync(tmpDir, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
@@ -540,24 +568,58 @@ export async function measureMotionWithOpenMotion(opts: {
   roi?: string;
 }): Promise<Record<string, unknown>> {
   const { measureMotionPy, dir } = getVendoredOpenMotionPaths();
+  const tmpDir = mkdtempSync(join(tmpdir(), 'kora-motion-'));
+  const report = join(tmpDir, 'report.json');
   const args = [
-    measureMotionPy,
-    opts.videoPath,
-    '--from',
-    opts.startSec.toFixed(2),
-    '--to',
-    opts.endSec.toFixed(2),
+    measureMotionPy, opts.videoPath, '--start', String(opts.startSec),
+    '--end', String(opts.endSec), '--out', report,
   ];
   if (opts.roi) args.push('--roi', opts.roi);
-
-  const { stdout } = await execFileAsync('python3', args, {
-    cwd: dir,
-    env: { ...buildHyperframesEnv(), PYTHONPATH: dir },
-    timeout: 90_000,
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  const jsonStart = stdout.indexOf('{');
-  const raw = jsonStart >= 0 ? stdout.slice(jsonStart) : stdout;
-  return JSON.parse(raw) as Record<string, unknown>;
+  try {
+    try {
+      await execFileAsync('python3', args, { cwd: dir, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 });
+    } catch (error) {
+      // OpenMotion writes a useful report and exits 2 for an unresolved track.
+      if (!existsSync(report)) throw error;
+    }
+    return JSON.parse(readFileSync(report, 'utf8')) as Record<string, unknown>;
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
+export async function inspectMotionEvidence(opts: {
+  videoPath: string;
+  startSec: number;
+  endSec: number;
+  regions: Record<string, string | { roi: string; axis?: [[number, number], [number, number]] }>;
+  changeMap?: boolean;
+  trackOverlay?: boolean;
+  framePairs?: Array<[number, number]>;
+}): Promise<{ report: Record<string, unknown>; image?: Buffer }> {
+  const { dir } = getVendoredOpenMotionPaths();
+  const tmpDir = mkdtempSync(join(tmpdir(), 'kora-motion-evidence-'));
+  const mapPath = join(tmpDir, 'changes.jpg');
+  const tracksPath = join(tmpDir, 'tracks.jpg');
+  const gridPath = join(tmpDir, 'pairs.jpg');
+  try {
+    const args = [
+      join(dir, 'motion_evidence.py'), opts.videoPath,
+      '--start', String(opts.startSec), '--end', String(opts.endSec),
+      '--regions', JSON.stringify(opts.regions),
+    ];
+    if (opts.framePairs) args.push('--pairs', JSON.stringify(opts.framePairs), '--pair-grid', gridPath);
+    if (opts.changeMap) args.push('--map', mapPath);
+    if (opts.trackOverlay) args.push('--tracks', tracksPath);
+    const { stdout } = await execFileAsync('python3', args, {
+      cwd: dir, timeout: 90_000, maxBuffer: 16 * 1024 * 1024,
+    });
+    const imagePath = [gridPath, tracksPath, mapPath].find((path) => existsSync(path));
+    return {
+      report: JSON.parse(stdout) as Record<string, unknown>,
+      image: imagePath ? readFileSync(imagePath) : undefined,
+    };
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}

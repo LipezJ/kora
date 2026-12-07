@@ -181,8 +181,10 @@ export class KoraApiClient {
     job: {
       jobId: string;
       turnId: string;
-      mode: string;
+      mode: 'script_generate' | 'script_adjust' | 'draft_edit';
       status: 'running' | 'done' | 'error' | 'interrupted';
+      progressPct?: number;
+      stage?: string;
       reply?: string;
       error?: string;
     } | null;
@@ -449,6 +451,7 @@ export class KoraApiClient {
       brand: query?.brand,
       style: query?.style,
       source: query?.source,
+      approvedOnly: query?.approvedOnly ? 'true' : undefined,
     });
     return this.request(`/api/library${qs}`);
   }

@@ -18,6 +18,7 @@ export interface AgentTurnRequest {
   mode: AgentTurnMode;
   prompt: string;
   attachmentIds?: string[];
+  draftJobId?: string;
 }
 
 export interface AgentTurnResponse {
@@ -94,7 +95,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
         '-c',
         `mcp_servers.kora.args=[${tomlStr(tsxCli)}, ${tomlStr(MCP_ENTRY)}]`,
         '-c',
-        `mcp_servers.kora.env={KORA_DATA_DIR=${tomlStr(this.dataDir)}, KORA_PROJECT_ID=${tomlStr(req.projectId)}, KORA_TURN_ID=${tomlStr(req.turnId)}, KORA_UNDO_GROUP=${tomlStr(req.undoGroupId)}}`,
+        `mcp_servers.kora.env={KORA_DATA_DIR=${tomlStr(this.dataDir)}, KORA_PROJECT_ID=${tomlStr(req.projectId)}, KORA_TURN_ID=${tomlStr(req.turnId)}, KORA_UNDO_GROUP=${tomlStr(req.undoGroupId)}, KORA_DRAFT_JOB_ID=${tomlStr(req.draftJobId ?? '')}}`,
         '-c',
         'mcp_servers.kora.startup_timeout_sec=30',
       ],
@@ -106,6 +107,8 @@ export class CodexAppServerAdapter implements AgentAdapter {
 
     return new Promise<AgentTurnResponse>((resolvePromise, rejectPromise) => {
       let reply = '';
+      let finalReply: string | undefined;
+      let lastProtocolError = '';
       let settled = false;
       let nextId = 1;
       let stderrTail = '';
@@ -198,6 +201,33 @@ export class CodexAppServerAdapter implements AgentAdapter {
           return;
         }
 
+        if (msg.method === 'error' || msg.method === 'turn/failed') {
+          const errObj = (msg.params?.error ?? msg.params) as Record<string, unknown> | undefined;
+          const errMsg = String(
+            errObj?.message ??
+              (typeof msg.params?.error === 'string' ? msg.params.error : '') ??
+              msg.params?.message ??
+              '',
+          ).trim();
+          if (errMsg) lastProtocolError = errMsg;
+          if (msg.method === 'turn/failed') {
+            fail(new Error(errMsg || 'El turno del agente falló en Codex CLI.'));
+            return;
+          }
+        }
+
+        if (msg.method === 'item/completed') {
+          const item = msg.params?.item as Record<string, unknown> | undefined;
+          if (
+            item?.type === 'agentMessage' &&
+            item.phase !== 'commentary' &&
+            typeof item.text === 'string' &&
+            item.text.trim()
+          ) {
+            finalReply = item.text;
+          }
+        }
+
         if (msg.method === 'item/agentMessage/delta' || msg.method === 'turn/delta') {
           const delta = String(msg.params?.delta ?? msg.params?.text ?? '');
           if (delta) {
@@ -209,6 +239,46 @@ export class CodexAppServerAdapter implements AgentAdapter {
           }
         } else if (msg.method === 'turn/completed') {
           if (!settled) {
+            const turnObj = (msg.params?.turn ?? msg.params) as Record<string, unknown> | undefined;
+            const turnStatus = String(turnObj?.status ?? '').toLowerCase();
+            const rawErr = (turnObj?.error ?? msg.params?.error) as
+              | string
+              | { message?: string; additionalDetails?: string }
+              | undefined;
+            const turnErrMsg =
+              typeof rawErr === 'string'
+                ? rawErr.trim()
+                : String(rawErr?.message ?? rawErr?.additionalDetails ?? '').trim();
+            const effectiveErr = turnErrMsg || lastProtocolError;
+            const stderrQuota = /usage limit|rate limit|quota|429/i.test(stderrTail)
+              ? stderrTail.trim()
+              : '';
+
+            const structuredTurn = req.mode === 'reference_analyst' || req.mode === 'scene_artist' || req.mode === 'visual_qa';
+            const response = (structuredTurn ? finalReply ?? reply : reply).trim();
+            if (
+              turnStatus === 'failed' ||
+              turnStatus === 'error' ||
+              effectiveErr ||
+              !response
+            ) {
+              const detail =
+                effectiveErr ||
+                stderrQuota ||
+                (turnStatus
+                  ? `Codex cerró el turno con estado "${turnStatus}".`
+                  : 'Codex terminó el turno sin respuesta. Puede ser límite de uso o un error de protocolo; inténtalo de nuevo.');
+              const isQuota = /usage limit|rate limit|quota|429/i.test(detail);
+              fail(
+                new Error(
+                  isQuota
+                    ? `Límite de uso de Codex alcanzado: ${detail}`
+                    : `Error de Codex en ${req.mode}: ${detail}`,
+                ),
+              );
+              return;
+            }
+
             settled = true;
             clearTimeout(deadline);
             this.ws.emit(req.projectId, {
@@ -219,7 +289,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
             resolvePromise({
               turnId: req.turnId,
               undoGroupId: req.undoGroupId,
-              reply: reply.trim(),
+              reply: response,
               totalChanges: 0,
             });
           }
@@ -366,7 +436,7 @@ export class InProcessMcpAgentAdapter implements AgentAdapter {
     } else if (req.mode === 'script_adjust') {
       reply = 'Ajuste de guión registrado.';
     } else if (req.mode === 'draft_edit') {
-      const r = await this.executor.execute('assemble_draft_from_scenes', { removeSilences: true }, ctx);
+      const r = await this.executor.execute('assemble_draft_from_scenes', { fresh: true, removeSilences: true }, ctx);
       if (r.ok) totalChanges += 1;
       reply = 'Borrador armado desde tus escenas.';
     }

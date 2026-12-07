@@ -99,6 +99,37 @@ describe('Editor Document Parser & Playback Frame Evaluator', () => {
     expect(f1.narrative?.clip.zoom).toBe(1.15);
     expect(f1.graphics[0]?.text).toBe('¿Mi piel cambió?');
 
+    // Live slots parse with empty state until filled.
+    const slotParsed = parseStudioDocument({
+      timeline: {
+        fps: 30,
+        tracks: [
+          {
+            id: 't_broll',
+            role: 'broll',
+            clips: [
+              {
+                id: 's1',
+                kind: 'media',
+                assetId: '__slot_empty',
+                startFrame: 0,
+                durationFrames: 90,
+                sourceInSec: 0,
+                sourceOutSec: 3,
+                enabled: true,
+                box: { x: 0.1, y: 0.2, w: 0.5, h: 0.4 },
+                slot: { label: 'Foto del producto', accepts: 'image', parentClipId: 'm1' },
+              },
+            ],
+          },
+        ],
+        transitions: [],
+      },
+    });
+    expect(slotParsed.mediaOverlayClips[0]?.slot?.empty).toBe(true);
+    expect(slotParsed.mediaOverlayClips[0]?.slot?.label).toBe('Foto del producto');
+    expect(slotParsed.mediaOverlayClips[0]?.slot?.parentClipId).toBe('m1');
+
     // Curated Lottie stickers flow through for player rendering.
     expect(parseStudioDocument({
       timeline: { fps: 30, tracks: [{ id: 't', role: 'graphics', clips: [{ id: 'l1', kind: 'graphic', startFrame: 0, durationFrames: 30, enabled: true, block: { text: 'Star', lottieJson: '{"v":"5.6.5"}', libraryItemId: 'lot_star' } }] }], transitions: [] },

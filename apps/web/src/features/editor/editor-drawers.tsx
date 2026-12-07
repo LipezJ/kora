@@ -1,3 +1,4 @@
+import { LibraryBackgroundPreview } from '@/features/library/library-background-preview';
 import {
   type LibraryItem,
   type ManualEditorCommand,
@@ -19,6 +20,8 @@ import {
   TextAa,
   Trash,
   UploadSimple,
+  VideoCamera,
+  WarningCircle,
   Waveform,
   X,
 } from '@phosphor-icons/react';
@@ -31,7 +34,7 @@ import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/toaster';
 import type { PlaybackClock } from '@/hooks/use-playback-clock';
-import { formatTimecode } from '@/lib/format';
+import { formatTimecode, mediaBasename } from '@/lib/format';
 import { captionDraftKey, clearDraft, hasDraft, hookDraftKey, readDraftValue, useDraft } from '@/lib/use-draft';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
@@ -49,6 +52,7 @@ export type EditorToolSheet =
   | 'voice'
   | 'captions'
   | 'overlay'
+  | 'slots'
   | 'cutout'
   | 'speed'
   | 'framing'
@@ -57,7 +61,37 @@ export type EditorToolSheet =
 
 /** Server-generated poster for a video asset URL (null when none). */
 const thumbUrlFor = (assetUrl: string | null): string | null =>
-  assetUrl ? assetUrl.replace(/\.mp4(\?.*)?$/i, '.thumb.jpg') : null;
+  assetUrl ? assetUrl.replace(/\.(mp4|mov|m4v|webm|avi|mkv)(\?.*)?$/i, '.thumb.jpg') : null;
+
+function ClipMediaPreview({ poster, video }: { poster: string | null; video: string | null }) {
+  const [failedPoster, setFailedPoster] = useState<string | null>(null);
+  const [failedVideo, setFailedVideo] = useState<string | null>(null);
+  if (poster && failedPoster !== poster) {
+    return (
+      <img
+        src={poster}
+        alt=""
+        loading="lazy"
+        className="h-full w-full object-cover"
+        onError={() => setFailedPoster(poster)}
+      />
+    );
+  }
+  if (video && failedVideo !== video) {
+    return (
+      <video
+        src={`${video}#t=0.1`}
+        muted
+        playsInline
+        preload="metadata"
+        aria-hidden="true"
+        className="pointer-events-none h-full w-full object-cover"
+        onError={() => setFailedVideo(video)}
+      />
+    );
+  }
+  return <VideoCamera aria-hidden="true" className="absolute inset-0 m-auto size-5 text-muted-foreground" />;
+}
 
 const fmtDur = (sec: number): string => {
   const s = Math.max(0, Math.round(sec));
@@ -176,7 +210,7 @@ export function EditorDrawers({
   onDispatchCommand,
   onOpenLibrary,
 }: EditorDrawersProps) {
-  const { api, state, openProject } = useStudio();
+  const { api, state, openProject, uploadAttachment } = useStudio();
   const projectId = state.summary?.id ?? null;
 
   const [layout, setLayout] = useState<SceneLayoutId>('fullscreen');
@@ -190,6 +224,7 @@ export function EditorDrawers({
 
   const [voiceVolumeDb, setVoiceVolumeDb] = useState(0);
   const [busyJob, setBusyJob] = useState<string | null>(null);
+  const [slotBusy, setSlotBusy] = useState<string | null>(null);
 
   const [editingCaptionId, setEditingCaptionId] = useState<string | null>(null);
   // Borrador por subtítulo: sobrevive a recargas de pestaña.
@@ -292,7 +327,7 @@ export function EditorDrawers({
       setFadeInSec(targetAudioClip?.fadeInSec ?? 0);
       setFadeOutSec(targetAudioClip?.fadeOutSec ?? 0);
       void api
-        .listLibrary({ category: 'sound' })
+        .listLibrary({ category: 'sound', approvedOnly: true })
         .then((res) => setLibraryItems(res.items))
         .catch(() => setLibraryItems([]));
     }
@@ -320,13 +355,13 @@ export function EditorDrawers({
     }
     if (sheet === 'overlay') {
       void api
-        .listLibrary({ category: 'background' })
+        .listLibrary({ category: 'background', approvedOnly: true })
         .then((res) => setLibraryItems(res.items))
         .catch(() => setLibraryItems([]));
     }
     if (sheet === 'elementos') {
       void api
-        .listLibrary({ category: 'hook' })
+        .listLibrary({ category: 'hook', approvedOnly: true })
         .then((res) => setLibraryItems(res.items))
         .catch(() => setLibraryItems([]));
     }
@@ -567,7 +602,7 @@ export function EditorDrawers({
   const captionsEnabled = !timeline.trackMeta.captions?.hidden;
   const narrativeMuted = Boolean(timeline.trackMeta.narrative?.muted);
   const projectVideoAssets = Object.values(timeline.assets).filter(
-    (a) => a.kind === 'video' || a.kind === 'image',
+    (a) => a.id !== '__slot_empty' && (a.kind === 'video' || a.kind === 'image'),
   );
 
   return (
@@ -1549,7 +1584,7 @@ export function EditorDrawers({
             </span>
             <div className="flex gap-2.5 overflow-x-auto pb-1 [scrollbar-width:none]">
               {projectVideoAssets.map((asset) => {
-                const thumb = thumbUrlFor(asset.url);
+                const thumb = asset.kind === 'image' ? asset.url : thumbUrlFor(asset.url);
                 return (
                   <button
                     key={asset.id}
@@ -1568,16 +1603,7 @@ export function EditorDrawers({
                     className="flex w-[74px] shrink-0 flex-col items-start gap-1.5 cursor-pointer"
                   >
                     <div className="relative h-[106px] w-[74px] overflow-hidden rounded-xl border border-border/60 bg-secondary/70 opacity-85 transition-all active:scale-95 hover:opacity-100">
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt={asset.label}
-                          className="h-full w-full object-cover"
-                          onError={(e) => {
-                            (e.currentTarget as HTMLImageElement).style.display = 'none';
-                          }}
-                        />
-                      ) : null}
+                      <ClipMediaPreview poster={thumb} video={asset.kind === 'video' ? asset.url : null} />
                       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/15" />
                       <span className="absolute right-1.5 bottom-1 text-[10px] font-semibold tabular-nums text-white/95">
                         {fmtDur(asset.durationSec)}
@@ -1607,15 +1633,8 @@ export function EditorDrawers({
                   className="flex w-[74px] shrink-0 flex-col items-start gap-1.5 cursor-pointer"
                 >
                   <div className="relative flex h-[106px] w-[74px] items-center justify-center overflow-hidden rounded-xl border border-border/60 bg-secondary/70 opacity-85 transition-all active:scale-95 hover:opacity-100">
-                    {item.previewImagePath ? (
-                      <img
-                        src={api.getLibraryAssetUrl(item.previewImagePath.replace(/^library\/assets\//, ''))}
-                        alt={item.name}
-                        className="h-full w-full object-cover"
-                        onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).style.display = 'none';
-                        }}
-                      />
+                    {item.filePath ? (
+                      <LibraryBackgroundPreview item={item} />
                     ) : (
                       <Sparkles className="size-6 text-muted-foreground" weight="bold" />
                     )}
@@ -1887,6 +1906,179 @@ export function EditorDrawers({
               );
             })}
           </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Sheet: Recursos de ranuras vivas del clip seleccionado */}
+      <Sheet open={sheet === 'slots'} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent side="bottom">
+          <DrawerActionHeader title="Recursos del clip" onCancel={onClose} onConfirm={onClose} />
+          {(() => {
+            const selectedMedia = selectedClip
+              ? timeline.mediaOverlayClips.find((c) => c.id === selectedClip.id)
+              : undefined;
+            const slotTargets = (
+              selectedMedia?.slot
+                ? [selectedMedia]
+                : timeline.mediaOverlayClips.filter(
+                    (c) => c.slot && c.slot.parentClipId === selectedClip?.id,
+                  )
+            ).filter((c) => c.slot);
+            const targets = slotTargets.length > 0 ? slotTargets : timeline.mediaOverlayClips.filter((c) => c.slot);
+            if (targets.length === 0) {
+              return (
+                <p className="text-sm text-muted-foreground">
+                  Este clip no tiene ranuras. El agente las declara al generar clips con huecos para tus fotos o videos.
+                </p>
+              );
+            }
+            return (
+              <div className="flex max-h-[52dvh] flex-col gap-4 overflow-y-auto pb-1">
+                {targets.map((slotClip) => {
+                  const slot = slotClip.slot!;
+                  const acceptsKind = (k: string) =>
+                    slot.accepts === 'any' || slot.accepts === k;
+                  const docCandidates = projectVideoAssets.filter(
+                    (a) => acceptsKind(a.kind),
+                  );
+                  const docIds = new Set(docCandidates.map((a) => a.id));
+                  const briefCandidates = (state.brief?.attachments ?? []).filter(
+                    (a) =>
+                      (a.kind === 'video' || a.kind === 'image') &&
+                      a.filePath &&
+                      acceptsKind(a.kind) &&
+                      !docIds.has(a.id),
+                  );
+                  const currentAsset = timeline.assets[slotClip.assetId];
+                  const fillWith = async (assetId: string) => {
+                    try {
+                      await onDispatchCommand({ type: 'replace_clip_asset', clipId: slotClip.id, assetId });
+                      toast.success(`Recurso añadido: ${slot.label}`);
+                    } catch (err) {
+                      toast.error('No se pudo asignar el recurso', err instanceof Error ? err.message : undefined);
+                    }
+                  };
+                  const cardFor = (key: string, label: string, thumb: string | null, video: string | null, durSec: number, isCurrent: boolean, onPick: () => void) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={onPick}
+                      className="flex w-[74px] shrink-0 flex-col items-start gap-1.5 cursor-pointer"
+                    >
+                      <div
+                        className={cn(
+                          'relative h-[106px] w-[74px] overflow-hidden rounded-xl border bg-secondary/70 transition-all active:scale-95',
+                          isCurrent ? 'border-2 border-foreground shadow-sm' : 'border-border/60 opacity-85 hover:opacity-100',
+                        )}
+                      >
+                        <ClipMediaPreview poster={thumb} video={video} />
+                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/15" />
+                        {isCurrent ? (
+                          <span className="absolute top-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-foreground text-background shadow">
+                            <Check className="size-3" weight="bold" />
+                          </span>
+                        ) : null}
+                        {durSec > 0 ? (
+                          <span className="absolute right-1.5 bottom-1 text-[10px] font-semibold tabular-nums text-white/95">
+                            {fmtDur(durSec)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <span
+                        className={cn(
+                          'w-full truncate text-left text-[11px]',
+                          isCurrent ? 'font-semibold text-foreground' : 'text-muted-foreground',
+                        )}
+                      >
+                        {label}
+                      </span>
+                    </button>
+                  );
+                  return (
+                    <div key={slotClip.id} className="flex flex-col gap-2">
+                      <div className="flex items-center gap-2">
+                        {slot.empty ? (
+                          <WarningCircle className="size-4 shrink-0 text-[#FFE45C]" weight="fill" />
+                        ) : (
+                          <Check className="size-4 shrink-0 text-[var(--status-ready)]" weight="bold" />
+                        )}
+                        <span className="text-sm font-semibold">{slot.label}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {slot.empty
+                            ? `Vacía · falta ${slot.accepts === 'image' ? 'una foto' : slot.accepts === 'video' ? 'un video' : 'foto o video'}`
+                            : (currentAsset?.label ?? 'Rellena')}
+                        </span>
+                      </div>
+                      <div className="-mx-1.5 -my-1.5 flex gap-2.5 overflow-x-auto p-1.5 [scrollbar-width:none]">
+                        <label className="flex w-[74px] shrink-0 cursor-pointer flex-col items-start gap-1.5">
+                          <span className="flex h-[106px] w-[74px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-secondary/40 text-muted-foreground transition-all active:scale-95">
+                            <UploadSimple className="size-5" />
+                            <span className="px-1 text-center text-[10px] font-medium leading-tight">
+                              {slotBusy === slotClip.id ? 'Subiendo…' : 'Subir nuevo'}
+                            </span>
+                          </span>
+                          <input
+                            type="file"
+                            accept={slot.accepts === 'image' ? 'image/*' : slot.accepts === 'video' ? 'video/*' : 'image/*,video/*'}
+                            disabled={slotBusy !== null}
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              setSlotBusy(slotClip.id);
+                              void (async () => {
+                                try {
+                                  const att = await uploadAttachment(file, { role: 'delivered_clip' });
+                                  if (!att) throw new Error('sin respuesta del servidor');
+                                  await fillWith(att.id);
+                                } catch (err) {
+                                  toast.error('No se pudo subir el recurso', err instanceof Error ? err.message : undefined);
+                                } finally {
+                                  setSlotBusy(null);
+                                }
+                              })();
+                            }}
+                          />
+                        </label>
+                        {docCandidates.map((asset) =>
+                          cardFor(
+                            asset.id,
+                            asset.label,
+                            asset.kind === 'image' ? asset.url : thumbUrlFor(asset.url),
+                            asset.kind === 'video' ? asset.url : null,
+                            asset.durationSec || 0,
+                            slotClip.assetId === asset.id,
+                            () => fillWith(asset.id),
+                          ),
+                        )}
+                        {briefCandidates.map((att) => {
+                          const fname = mediaBasename(att.filePath);
+                          const url = projectId && fname ? api.getMediaUrl(projectId, fname) : null;
+                          const thumbName = att.thumbnailPath ? mediaBasename(att.thumbnailPath) : null;
+                          const thumb =
+                            att.kind === 'image'
+                              ? url
+                              : projectId && thumbName
+                                ? api.getMediaUrl(projectId, thumbName)
+                                : thumbUrlFor(url);
+                          return cardFor(
+                            att.id,
+                            att.label || att.id,
+                            thumb,
+                            att.kind === 'video' ? url : null,
+                            att.durationSec ?? 0,
+                            slotClip.assetId === att.id,
+                            () => fillWith(att.id),
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </SheetContent>
       </Sheet>
 

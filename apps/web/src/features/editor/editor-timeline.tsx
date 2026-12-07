@@ -13,6 +13,7 @@ import {
   SpeakerHigh as Volume2,
   SpeakerSlash,
   Sticker,
+  WarningCircle,
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlaybackClock } from '@/hooks/use-playback-clock';
@@ -1463,7 +1464,9 @@ export function EditorTimeline({
                           ? (filmstrips[`${clip.assetId}::matte`] ?? filmstrips[clip.assetId])
                           : filmstrips[clip.assetId];
                         const fallbackThumb = assetThumbnails[clip.assetId] ?? null;
-                        const label = asset?.label ?? `Overlay ${idx + 1}`;
+                        const label = clip.slot?.empty
+                          ? `Falta: ${clip.slot.label}`
+                          : (asset?.label ?? `Overlay ${idx + 1}`);
                         const isSelected = selectedClip?.id === clip.id;
                         const clipRef: SelectedClipRef = {
                           id: clip.id,
@@ -1552,6 +1555,21 @@ export function EditorTimeline({
                                 className="pointer-events-none absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white ring-1 ring-white/25"
                               >
                                 <LockSimple className="size-2.5" weight="bold" />
+                              </span>
+                            ) : null}
+                            {clip.slot?.empty ||
+                            timeline.mediaOverlayClips.some(
+                              (s) => s.slot?.empty && s.slot?.parentClipId === clip.id,
+                            ) ? (
+                              <span
+                                aria-label={
+                                  clip.slot?.empty
+                                    ? `Falta recurso: ${clip.slot.label}`
+                                    : 'Este clip tiene recursos por añadir'
+                                }
+                                className="pointer-events-none absolute top-1 left-1 flex h-4 w-4 items-center justify-center rounded-full bg-[#FFE45C] text-black ring-1 ring-black/30"
+                              >
+                                <WarningCircle className="size-3" weight="fill" />
                               </span>
                             ) : null}
                             {renderTrimHandles(clipRef, isSelected, isDragging)}

@@ -38,6 +38,7 @@ export const ProjectBriefSchema = z.object({
   text: z.string().max(4000).default(''),
   targetDurationSec: z.number().positive().default(45),
   formatTags: z.array(z.string().min(1)).default([]),
+  editorialTextSceneIds: z.array(z.string().min(1)).optional(),
   attachments: z.array(ProjectAttachmentSchema).default([]),
 });
 export type ProjectBrief = z.infer<typeof ProjectBriefSchema>;
@@ -54,6 +55,7 @@ export const ProjectSummarySchema = z.object({
   deliveredClipCount: z.number().int().nonnegative(),
   deliveredClipTotalSec: z.number().nonnegative(),
   thumbnailPath: z.string().optional(),
+  createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
 export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;

@@ -12,9 +12,11 @@ import type {
   NarrativeTimelineClip,
 } from '@pireel/studio-engine/editor-document/types';
 import {
+  libraryBackgroundKind,
   renderParameterizedHookHtml,
   SCENE_LAYOUT_SPECS,
   type CopilotChangeCard,
+  type LibraryItem,
   type ManualEditorCommand,
   type Scene,
   type SceneLayoutId,
@@ -189,7 +191,7 @@ function resyncCaptionsWithPrimaryClips(
  */
 export function draftEditCoverageGaps(
   doc: EditorDocumentV2,
-  opts?: { hasImageRefs?: boolean },
+  opts?: { hasImageRefs?: boolean; hasApprovedAudio?: boolean },
 ): string[] {
   const gaps: string[] = [];
   const allTracks = doc?.timeline?.tracks ?? [];
@@ -293,13 +295,13 @@ export function draftEditCoverageGaps(
       `Only ${transitions} transition(s) on the timeline: add at least 2 (whip_pan into reveals, flash on beats, shake on hard cuts), each exactly on a real cut.`,
     );
   }
-  if (audioClips === 0) {
+  if (opts?.hasApprovedAudio !== false && audioClips === 0) {
     gaps.push(
-      'No audio edits: add a music bed (-14dB, fadeIn ~1s, ducking true) and SFX from search_library synced to cuts or reveals.',
+      'No audio edits: if the approved library has suitable sounds, use sound accents or a music bed synced to the edit.',
     );
-  } else if (!hasBed) {
+  } else if (opts?.hasApprovedAudio !== false && !hasBed) {
     gaps.push(
-      'Only short SFX on the timeline, no music bed: add a bed that runs under whole scenes (-14dB, fadeIn ~1s, ducking true).',
+      'Only short SFX on the timeline: consider a music bed if the brief calls for it and the approved library has one.',
     );
   }
   // Species presets (pills, badges, boxed text) are banned outright: every
@@ -462,6 +464,8 @@ export interface TimelineSummary {
   }>;
 }
 
+export class LibraryReuseError extends Error {}
+
 export class DocumentService {
   constructor(
     private readonly store: LocalFsStore,
@@ -583,7 +587,7 @@ export class DocumentService {
 
   async assembleDraftFromScenes(
     projectId: string,
-    opts?: { removeSilences?: boolean; silenceThresholdSec?: number },
+    opts?: { removeSilences?: boolean; silenceThresholdSec?: number; fresh?: boolean },
     undoGroupId?: string,
   ): Promise<{ document: EditorDocumentV2; sceneClipCount: number; undoId: string }> {
     const meta = await this.store.getProjectMeta(projectId);
@@ -596,6 +600,17 @@ export class DocumentService {
       'agent',
       (doc) => {
         const fps = doc.canvas.fps || DEFAULT_FPS;
+        if (opts?.fresh) {
+          const inputIds = [
+            ...meta.brief.attachments.map((attachment) => attachment.id),
+            ...meta.scenes.flatMap((scene) => scene.takes.map((take) => take.assetId)),
+          ];
+          const assets = doc.assets;
+          Object.assign(doc, emptyEditorDocumentV2({ width: CANVAS_W, height: CANVAS_H, fps }));
+          for (const id of inputIds) {
+            if (assets[id]) doc.assets[id] = assets[id];
+          }
+        }
         doc.canvas.width = CANVAS_W;
         doc.canvas.height = CANVAS_H;
         doc.canvas.configured = true;
@@ -983,6 +998,31 @@ export class DocumentService {
     return trimmedCount;
   }
 
+  async addProjectVoiceover(
+    projectId: string,
+    asset: EditorDocumentV2['assets'][string],
+    startSec: number,
+  ) {
+    return this.commitMutation(projectId, 'Voz en off añadida', 'manual', (doc) => {
+      doc.assets[asset.id] = asset;
+      const fps = doc.canvas.fps || DEFAULT_FPS;
+      const startFrame = secToStartFrame(startSec, fps);
+      const durationFrames = secToFrames(asset.metadata.durationSec ?? 10, fps);
+      const track = ensureNonOverlappingAudioTrack(doc, 'voiceover', startFrame, durationFrames);
+      track.clips.push({
+        id: `aud_${nanoid(6)}`,
+        kind: 'audio',
+        assetId: asset.id,
+        startFrame,
+        durationFrames,
+        sourceInSec: 0,
+        enabled: true,
+        anchor: { type: 'timeline' },
+        properties: { volumeDb: 0 },
+      });
+    });
+  }
+
   async applyManualCommand(
     projectId: string,
     cmd: ManualEditorCommand,
@@ -996,6 +1036,20 @@ export class DocumentService {
   }> {
     let card: CopilotChangeCard | undefined;
 
+    const libraryCategory = cmd.type === 'add_audio_from_library' ? 'sound'
+      : cmd.type === 'add_overlay_from_library' ? 'background'
+      : cmd.type === 'add_element_from_library' ? 'hook'
+      : null;
+    let libraryItem: LibraryItem | undefined;
+    if (libraryCategory && 'libraryItemId' in cmd) {
+      const { items } = await this.store.listLibrary({ category: libraryCategory });
+      libraryItem = items.find((item) => item.id === cmd.libraryItemId);
+      if (!libraryItem) throw new LibraryReuseError(`Library item not found: ${cmd.libraryItemId}`);
+      if (libraryItem.approved !== true) {
+        throw new LibraryReuseError('Aprueba el recurso en Librería antes de usarlo en un proyecto.');
+      }
+    }
+
     // Resolve library HTML elements BEFORE the (sync) mutation: custom elements
     // are never synthesized, they always come from the user's library.
     let resolvedElement: { html: string; label: string; timelineBody: string; lottieJson: string } | null = null;
@@ -1003,8 +1057,7 @@ export class DocumentService {
     // would stretch the timeline and the export with a 30s fallback.
     let resolvedAudioDurSec: number | null = null;
     if (cmd.type === 'add_element_from_library') {
-      const lib = await this.store.listLibrary({ category: 'hook' });
-      const item = lib.items.find((i) => i.id === cmd.libraryItemId);
+      const item = libraryItem;
       const rawHtml = item?.element?.innerHtml?.trim() ?? '';
       const html = rawHtml
         ? renderParameterizedHookHtml(rawHtml, item?.element?.params, cmd.params)
@@ -1041,8 +1094,7 @@ export class DocumentService {
     let resolvedAudioItem: { id: string; name: string; filePath?: string } | undefined;
     if (cmd.type === 'add_audio_from_library') {
       try {
-        const lib = await this.store.listLibrary({ category: 'sound' });
-        const item = lib.items.find((i) => i.id === cmd.libraryItemId);
+        const item = libraryItem;
         if (item) {
           resolvedAudioItem = { id: item.id, name: item.name, filePath: item.filePath };
         }
@@ -1873,19 +1925,28 @@ export class DocumentService {
             break;
           }
           case 'add_overlay_from_library': {
-            const graphics = ensureTrack(doc, 'graphics', 'graphics', 'Hooks y texto', 20);
-            const dur = cmd.durationSec ?? 3;
-            const clip: GraphicTimelineClip = {
+            if (!libraryItem?.filePath) throw new LibraryReuseError('El fondo no tiene un archivo disponible.');
+            const fileName = basename(libraryItem.filePath);
+            const kind = libraryBackgroundKind(fileName);
+            const dur = Math.min(cmd.durationSec ?? 3, libraryItem.durationSec || Infinity);
+            doc.assets[libraryItem.id] = {
+              id: libraryItem.id,
+              kind,
+              label: libraryItem.name,
+              locator: { remoteUrl: `/api/library/assets/${fileName}` },
+              metadata: { durationSec: libraryItem.durationSec, hasAudio: false },
+            };
+            const broll = ensureTrack(doc, 'broll', 'visual', 'Overlay / B-roll', 10);
+            broll.clips.push({
               id: `libov_${nanoid(6)}`,
-              kind: 'graphic',
-              assetId: cmd.libraryItemId,
+              kind: 'media',
+              assetId: libraryItem.id,
               startFrame: secToStartFrame(cmd.startSec, fps),
               durationFrames: secToFrames(dur, fps),
+              sourceInSec: 0,
+              sourceOutSec: dur,
               enabled: true,
-              anchor: { type: 'timeline' },
-              block: { libraryItemId: cmd.libraryItemId } as unknown as GraphicTimelineClip['block'],
-            };
-            graphics.clips.push(clip);
+            });
             card = {
               id: nanoid(6),
               icon: 'hook',

@@ -12,7 +12,17 @@ export const toast = {
     return toastManager.add({ title, description, type: 'success' });
   },
   error(title: string, description?: string) {
-    return toastManager.add({ title, description, type: 'error' });
+    // Cuota/límites y errores largos necesitan tiempo de lectura: el toast
+    // estándar de 3.4s se iba antes de poder leer "vuelve a las 6:18 PM".
+    const needsReading =
+      /límite|usage limit|quota|crédito|rate limit/i.test(description ?? '') ||
+      (description?.length ?? 0) > 120;
+    return toastManager.add({
+      title,
+      description,
+      type: 'error',
+      timeout: needsReading ? 15000 : 3400,
+    });
   },
 };
 

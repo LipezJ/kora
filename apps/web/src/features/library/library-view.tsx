@@ -29,11 +29,12 @@ import {
 import { toast } from '@/components/ui/toaster';
 import { cn } from '@/lib/utils';
 import { useStudio } from '@/store/studio-context';
+import { LibraryBackgroundPreview } from './library-background-preview';
 
 const CATEGORY_FILTERS: Record<LibraryCategory, string[]> = {
   hook: ['Todos', 'Aprobados', 'Sin aprobar', 'Pop', 'Editorial', 'Míos'],
-  background: ['Todos', 'Transiciones', 'Fondos', 'Texturas'],
-  sound: ['SFX', 'Música', 'Guardados'],
+  background: ['Todos', 'Aprobados', 'Sin aprobar', 'Transiciones', 'Fondos', 'Texturas'],
+  sound: ['Todos', 'Aprobados', 'Sin aprobar', 'SFX', 'Música', 'Guardados'],
 };
 
 export function LibraryView() {
@@ -80,12 +81,12 @@ export function LibraryView() {
       setSelectedItem((prev) => (prev?.id === item.id ? res.item : prev));
       toast.success(
         nextApproved
-          ? 'Hook aprobado: ya se puede reutilizar en proyectos'
-          : 'Aprobación quitada: la IA no lo reutilizará',
+          ? 'Recurso aprobado para reutilizar'
+          : 'Aprobación retirada',
       );
     } catch (err) {
       toast.error(
-        'No se pudo actualizar el hook',
+        'No se pudo actualizar la aprobación',
         err instanceof Error ? err.message : undefined,
       );
     }
@@ -110,9 +111,10 @@ export function LibraryView() {
   };
 
   const visibleItems = items.filter((item) => {
-    if (category !== 'hook' || searchOpen) return true;
+    if (searchOpen) return true;
     if (filter === 'Aprobados') return item.approved === true;
     if (filter === 'Sin aprobar') return item.approved !== true;
+    if (category !== 'hook') return true;
     if (filter === 'Míos') return item.source === 'user';
     if (filter === 'Pop' || filter === 'Editorial') {
       return (item.style ?? '').toLowerCase() === filter.toLowerCase();
@@ -367,7 +369,6 @@ export function LibraryView() {
         <div className="mt-4 grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5">
           {visibleItems.map((item) => {
             const isSound = item.category === 'sound';
-            const isHook = item.category === 'hook';
             const isPlaying = playingId === item.id;
             const isApproved = item.approved === true;
             return (
@@ -391,24 +392,17 @@ export function LibraryView() {
                       : 'cursor-pointer bg-[#1f1e28] bg-[radial-gradient(rgba(255,255,255,0.08)_1px,transparent_1px)] [background-size:12px_12px] transition-transform active:scale-[0.97]',
                   )}
                 >
-                  {isHook ? (
-                    <span
-                      className={cn(
-                        'absolute left-1.5 top-1.5 z-10 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-bold',
-                        isApproved
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-amber-500/20 text-amber-300',
-                      )}
-                    >
-                      {isApproved ? <Check className="size-2.5" weight="bold" /> : null}
-                      {isApproved ? 'Aprobado' : 'Sin aprobar'}
-                    </span>
-                  ) : item.source === 'ai' ? (
-                    <span className="absolute left-1.5 top-1.5 z-10 inline-flex items-center gap-0.5 rounded-full bg-[#241c3d]/90 px-1.5 py-0.5 text-[9px] font-bold text-[#c7b9ff]">
-                      <Sparkle className="size-2.5" weight="fill" />
-                      IA
-                    </span>
-                  ) : null}
+                  <span
+                    className={cn(
+                      'absolute left-1.5 top-1.5 z-10 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-bold',
+                      isApproved
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-amber-500/20 text-amber-300',
+                    )}
+                  >
+                    {isApproved ? <Check className="size-2.5" weight="bold" /> : null}
+                    {isApproved ? 'Aprobado' : 'Sin aprobar'}
+                  </span>
 
                   <button
                     type="button"
@@ -438,6 +432,8 @@ export function LibraryView() {
                       </span>
                       <Waveform className="size-5 text-[#b8a4ff]" />
                     </button>
+                  ) : item.category === 'background' && item.filePath ? (
+                    <LibraryBackgroundPreview item={item} />
                   ) : item.previewImagePath ? (
                     <img
                       src={api.getLibraryAssetUrl(item.previewImagePath.replace(/^library\/assets\//, ''))}
@@ -457,6 +453,15 @@ export function LibraryView() {
                     {item.durationSec ? `${item.durationSec.toFixed(1)} s` : item.category}
                     {item.style ? ` · ${item.style}` : ''}
                   </div>
+                  {isSound ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedItem(item)}
+                      className="mt-1 cursor-pointer text-xs font-semibold text-foreground"
+                    >
+                      Revisar aprobación
+                    </button>
+                  ) : null}
                 </div>
               </div>
             );
@@ -464,7 +469,7 @@ export function LibraryView() {
         </div>
       ) : null}
 
-      {/* Hook Detail Drawer: Preview + Approve/Unapprove + Params + Delete */}
+      {/* Library resource review */}
       <Drawer open={selectedItem !== null} onOpenChange={(o) => !o && setSelectedItem(null)}>
         <DrawerContent>
           {selectedItem ? (
@@ -477,25 +482,19 @@ export function LibraryView() {
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {selectedItem.approved === true
                       ? 'Aprobado · disponible para reutilizar en proyectos'
-                      : 'Sin aprobar · la IA no puede reutilizarlo hasta que lo apruebes'}
+                      : 'Sin aprobar · pendiente de revisión'}
                   </p>
                 </div>
-                {selectedItem.category === 'hook' ? (
-                  <span
-                    className={cn(
-                      'shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold',
-                      selectedItem.approved === true
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-amber-500/20 text-amber-300',
-                    )}
-                  >
-                    {selectedItem.approved === true ? 'Aprobado' : 'Sin aprobar'}
-                  </span>
-                ) : null}
               </div>
 
               <div className="mx-auto flex aspect-[9/14] w-44 items-center justify-center overflow-hidden rounded-2xl border border-border bg-[#1f1e28] bg-[radial-gradient(rgba(255,255,255,0.08)_1px,transparent_1px)] [background-size:12px_12px] p-3">
-                {selectedItem.previewImagePath ? (
+                {selectedItem.category === 'sound' ? (
+                  <Button type="button" variant="secondary" onClick={() => handleToggleSound(selectedItem)}>
+                    {playingId === selectedItem.id ? 'Pausar' : 'Escuchar'}
+                  </Button>
+                ) : selectedItem.category === 'background' && selectedItem.filePath ? (
+                  <LibraryBackgroundPreview item={selectedItem} controls />
+                ) : selectedItem.previewImagePath ? (
                   <img
                     src={api.getLibraryAssetUrl(
                       selectedItem.previewImagePath.replace(/^library\/assets\//, ''),
@@ -529,19 +528,17 @@ export function LibraryView() {
               ) : null}
 
               <div className="flex flex-col gap-2">
-                {selectedItem.category === 'hook' ? (
-                  <Button
-                    type="button"
-                    onClick={() => void handleToggleApprove(selectedItem)}
-                    variant={selectedItem.approved === true ? 'secondary' : 'default'}
-                    className="w-full"
-                  >
-                    <Check className="size-4" weight="bold" />
-                    {selectedItem.approved === true
-                      ? 'Quitar aprobación'
-                      : 'Aprobar para reutilizar'}
-                  </Button>
-                ) : null}
+                <Button
+                  type="button"
+                  onClick={() => void handleToggleApprove(selectedItem)}
+                  variant={selectedItem.approved === true ? 'secondary' : 'default'}
+                  className="w-full"
+                >
+                  <Check className="size-4" weight="bold" />
+                  {selectedItem.approved === true
+                    ? 'Quitar aprobación'
+                    : 'Aprobar para reutilizar'}
+                </Button>
                 <Button
                   type="button"
                   variant="ghost"

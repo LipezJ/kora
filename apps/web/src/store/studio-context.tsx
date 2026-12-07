@@ -14,6 +14,7 @@ import type {
 } from '@kora/shared';
 import * as React from 'react';
 import { koraApi, type KoraApiClient } from '@/lib/api';
+import type { ProjectDetailResponse } from '@/lib/api-types';
 import { ProjectWsClient } from '@/lib/ws';
 import { initialStudioState, studioReducer, type StudioState } from './studio-reducer';
 
@@ -21,7 +22,7 @@ export interface StudioContextValue {
   state: StudioState;
   api: KoraApiClient;
   refreshProjects: (params?: { status?: ProjectStatus; q?: string }) => Promise<void>;
-  openProject: (projectId: string) => Promise<void>;
+  openProject: (projectId: string) => Promise<ProjectDetailResponse | undefined>;
   closeProject: () => void;
   createProject: (input?: {
     title?: string;
@@ -95,7 +96,6 @@ export interface StudioContextValue {
     opts?: { currentText?: string; styleId?: string },
   ) => Promise<string[]>;
   buildDraft: (opts?: { removeSilences?: boolean; silenceThresholdSec?: number }) => Promise<void>;
-  generateAiDraft: (projectIdOverride?: string) => Promise<void>;
   dispatchCommand: (command: ManualEditorCommand) => Promise<void>;
   undoDocument: () => Promise<void>;
   redoDocument: () => Promise<void>;
@@ -178,6 +178,7 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       try {
         const detail = await api.getProject(projectId);
         dispatch({ type: 'project/loaded', detail });
+        return detail;
       } catch (err) {
         dispatch({
           type: 'error/set',
@@ -536,7 +537,7 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       if (!targetId) return 'idle' as const;
       const res = await api.getScriptJob(targetId).catch(() => null);
       if (!res) return 'idle' as const;
-      if (res.job && res.job.status === 'running') {
+      if (res.job?.mode !== 'draft_edit' && res.job?.status === 'running') {
         const done = await waitForScriptJob(targetId);
         dispatch({
           type: 'scenes/updated',
@@ -654,18 +655,6 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       });
     },
     [api, state.activeProjectId],
-  );
-
-  // Borrador con IA: el turno arma la base y aplica la edición UGC. El
-  // documento llega por ws (document:updated); aquí solo se espera el fin.
-  const generateAiDraft = React.useCallback(
-    async (projectIdOverride?: string) => {
-      const targetId = projectIdOverride ?? state.activeProjectId;
-      if (!targetId) return;
-      await api.generateAiDraft(targetId);
-      await waitForScriptJob(targetId);
-    },
-    [api, state.activeProjectId, waitForScriptJob],
   );
 
   const dispatchCommand = React.useCallback(
@@ -810,7 +799,6 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       deleteTake,
       generateHookVariants,
       buildDraft,
-      generateAiDraft,
       dispatchCommand,
       undoDocument,
       redoDocument,
@@ -860,7 +848,6 @@ export function StudioProvider({ api = koraApi, children }: StudioProviderProps)
       deleteTake,
       generateHookVariants,
       buildDraft,
-      generateAiDraft,
       dispatchCommand,
       undoDocument,
       redoDocument,

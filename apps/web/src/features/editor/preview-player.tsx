@@ -198,6 +198,7 @@ export function PreviewPlayer({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const htmlOverlayLayerRef = useRef<HTMLDivElement | null>(null);
+  const slotPlaceholderCacheRef = useRef<Map<string, HTMLDivElement>>(new Map());
   type LottieAnim = { destroy: () => void };
   const htmlOverlayCacheRef = useRef<
     Map<string, { html: string; el: HTMLDivElement; tl: gsap.core.Timeline | null; ctx: gsap.Context | null; anim: LottieAnim | null; lottie: string }>
@@ -323,6 +324,50 @@ export function PreviewPlayer({
   const syncHtmlOverlaysDOM = useCallback((sec: number, frame: ReturnType<typeof evaluatePlaybackFrame>) => {
     const layer = htmlOverlayLayerRef.current;
     if (!layer) return;
+
+    // Live slots not yet filled: dashed placeholder so she SEES the hole
+    // (and what to add) instead of an invisible gap or a black box.
+    {
+      const activeSlots = latestTimelineRef.current.mediaOverlayClips.filter(
+        (c) => c.slot?.empty && sec >= c.startSec && sec < c.endSec,
+      );
+      const activeSlotIds = new Set(activeSlots.map((c) => c.id));
+      for (const [id, el] of slotPlaceholderCacheRef.current.entries()) {
+        if (!activeSlotIds.has(id)) el.style.display = 'none';
+      }
+      for (const c of activeSlots) {
+        let el = slotPlaceholderCacheRef.current.get(c.id);
+        if (!el) {
+          el = document.createElement('div');
+          el.style.position = 'absolute';
+          el.style.display = 'flex';
+          el.style.alignItems = 'center';
+          el.style.justifyContent = 'center';
+          el.style.textAlign = 'center';
+          el.style.padding = '6px';
+          el.style.border = '2px dashed #FFE45C';
+          el.style.background = 'rgba(11,11,14,0.45)';
+          el.style.color = '#FFE45C';
+          el.style.fontSize = '11px';
+          el.style.fontWeight = '700';
+          el.style.lineHeight = '1.25';
+          el.style.pointerEvents = 'none';
+          layer.appendChild(el);
+          slotPlaceholderCacheRef.current.set(c.id, el);
+        }
+        const bx = c.pipLayout?.x ?? 0.06;
+        const by = c.pipLayout?.y ?? 0.08;
+        const bw = c.pipLayout?.width ?? 0.36;
+        const bh = c.pipLayout?.height ?? 0.26;
+        el.style.left = `${bx * 100}%`;
+        el.style.top = `${by * 100}%`;
+        el.style.width = `${bw * 100}%`;
+        el.style.height = `${bh * 100}%`;
+        el.style.borderRadius = `${Math.min(16, c.pipLayout?.borderRadius ?? 12)}px`;
+        el.style.display = 'flex';
+        el.textContent = `Falta ${c.slot!.accepts === 'image' ? 'foto' : c.slot!.accepts === 'video' ? 'video' : 'foto/video'}: ${c.slot!.label}`;
+      }
+    }
 
     const htmlGraphics = frame.graphics.filter((g) => Boolean(g.html) || Boolean(g.lottieJson));
     const activeIds = new Set(htmlGraphics.map((g) => g.id));

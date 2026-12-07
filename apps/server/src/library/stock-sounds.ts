@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { copyFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -19,9 +21,8 @@ interface StockSound {
 }
 
 /**
- * Tiny synthesized SFX so search_library(category="sound") never comes back
- * empty: an agent that finds no sounds simply skips all audio. Clearly
- * labeled as synthesized starters, not a music catalog.
+ * Synthesized starters for the creator to audition in the library.
+ * New entries remain pending until the creator approves them.
  */
 const STOCK_SOUNDS: StockSound[] = [
   {
@@ -69,6 +70,11 @@ const STOCK_SOUNDS: StockSound[] = [
   },
 ];
 
+const RECORDED_SOUNDS = [
+  { id: 'sfx_foley_bottle_tap', name: 'Choque de dos botellas', durationSec: 0.26, tags: ['bottle', 'glass', 'tap', 'click', 'impact'] },
+  { id: 'sfx_foley_glass_clink', name: 'Choque ligero de vidrio', durationSec: 0.25, tags: ['glass', 'clink', 'pop', 'impact'] },
+];
+
 export async function ensureStockSounds(store: LocalFsStore): Promise<string[]> {
   const added: string[] = [];
   for (const s of STOCK_SOUNDS) {
@@ -98,6 +104,32 @@ export async function ensureStockSounds(store: LocalFsStore): Promise<string[]> 
       }
     } catch (err) {
       console.warn(`[kora-server] stock sound ${s.id} skipped:`, err instanceof Error ? err.message : err);
+    }
+  }
+  for (const sound of RECORDED_SOUNDS) {
+    const filename = `${sound.id}.wav`;
+    try {
+      const destination = join(store.libraryAssetsDir, filename);
+      if (!existsSync(destination)) {
+        await copyFile(fileURLToPath(new URL(`./recorded-sfx/${filename}`, import.meta.url)), destination);
+      }
+      const existing = await store.listLibrary({ category: 'sound' });
+      const previous = existing.items.find((item) => item.id === sound.id);
+      const filePath = `library/assets/${filename}`;
+      if (previous) {
+        if (previous.filePath !== filePath || previous.durationSec !== sound.durationSec) {
+          await store.updateLibraryItem(sound.id, { filePath, durationSec: sound.durationSec });
+        }
+        continue;
+      }
+      await store.createLibraryItem({
+        ...sound, category: 'sound', source: 'user', style: 'Foley grabado',
+        tags: [...sound.tags, 'foley', 'recorded', 'cc0', 'sfx'],
+        filePath,
+      });
+      added.push(sound.id);
+    } catch (err) {
+      console.warn(`[kora-server] recorded sound ${sound.id} skipped:`, err instanceof Error ? err.message : err);
     }
   }
   return added;

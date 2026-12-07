@@ -1,3 +1,4 @@
+import { Menu } from '@base-ui/react/menu';
 import type { ProjectSummary } from '@kora/shared';
 import { ArrowsDownUp as ArrowUpDown, Check, Plus } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
@@ -11,6 +12,20 @@ import { ProjectActionsSheet } from './project-actions-sheet';
 
 type ProjectFilter = 'all' | 'drafts' | 'exported';
 
+const PROJECT_SORTS = {
+  newest: { label: 'Últimos creados', field: 'createdAt', direction: -1 },
+  oldest: { label: 'Primeros creados', field: 'createdAt', direction: 1 },
+  updated: { label: 'Últimos editados', field: 'updatedAt', direction: -1 },
+  title: { label: 'Nombre (A–Z)', field: 'title', direction: 1 },
+} as const;
+type ProjectSort = keyof typeof PROJECT_SORTS;
+const SORT_KEY = 'kora:projects-sort';
+
+function readProjectSort(): ProjectSort {
+  const saved = localStorage.getItem(SORT_KEY);
+  return saved && Object.hasOwn(PROJECT_SORTS, saved) ? (saved as ProjectSort) : 'newest';
+}
+
 export interface ProjectsHomeProps {
   onNewProject: () => void;
   onOpenProject: (projectId: string) => void;
@@ -21,7 +36,8 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
   const [filter, setFilter] = useState<ProjectFilter>('all');
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [sortNewestFirst, setSortNewestFirst] = useState(true);
+  const [sort, setSort] = useState(readProjectSort);
+  const { field, direction } = PROJECT_SORTS[sort];
   const [actionsProject, setActionsProject] = useState<ProjectSummary | null>(null);
   // Mantener oprimido abre renombrar/eliminar; el tap que sigue se ignora.
   const cardLongPress = useLongPress<ProjectSummary>({
@@ -43,11 +59,7 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
       const q = query.trim().toLowerCase();
       return p.title.toLowerCase().includes(q) || (p.brand ?? '').toLowerCase().includes(q);
     })
-    .sort((a, b) =>
-      sortNewestFirst
-        ? b.updatedAt.localeCompare(a.updatedAt)
-        : a.updatedAt.localeCompare(b.updatedAt),
-    );
+    .sort((a, b) => direction * a[field].localeCompare(b[field], 'es') || a.id.localeCompare(b.id));
 
   const hasAnyProjects = state.projects.length > 0;
 
@@ -62,16 +74,40 @@ export function ProjectsHome({ onNewProject, onOpenProject }: ProjectsHomeProps)
         query={query}
         onSearchOpenChange={setSearchOpen}
         onQueryChange={setQuery}
-        extraActions={
-          <button
-            type="button"
-            aria-label="Cambiar orden"
-            onClick={() => setSortNewestFirst((prev) => !prev)}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.94] cursor-pointer"
-          >
-            <ArrowUpDown className="size-4.5" />
-          </button>
-        }
+        extraActions={hasAnyProjects ? (
+          <Menu.Root>
+            <Menu.Trigger
+              aria-label={`Ordenar proyectos. ${PROJECT_SORTS[sort].label}`}
+              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-foreground active:scale-[0.94]"
+            >
+              <ArrowUpDown className="size-4.5" />
+            </Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Positioner align="end" sideOffset={6} className="z-50">
+                <Menu.Popup className="min-w-44 rounded-xl border border-border bg-card p-1 shadow-lg">
+                  <Menu.RadioGroup
+                    value={sort}
+                    onValueChange={(value) => {
+                      setSort(value as ProjectSort);
+                      localStorage.setItem(SORT_KEY, value);
+                    }}
+                  >
+                    {(Object.keys(PROJECT_SORTS) as ProjectSort[]).map((value) => (
+                      <Menu.RadioItem
+                        key={value}
+                        value={value}
+                        className="flex min-h-10 cursor-pointer items-center justify-between gap-3 rounded-lg px-3 text-sm outline-none data-highlighted:bg-secondary"
+                      >
+                        {PROJECT_SORTS[value].label}
+                        <Menu.RadioItemIndicator><Check className="size-4" /></Menu.RadioItemIndicator>
+                      </Menu.RadioItem>
+                    ))}
+                  </Menu.RadioGroup>
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
+        ) : null}
       />
 
       {/* Filter Pills when there are projects (Page 12) */}

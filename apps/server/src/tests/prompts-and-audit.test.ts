@@ -52,12 +52,19 @@ describe('Agent prompts, 22 MCP tool catalog, and backend completeness audit', (
       expect(prompt).toContain('inspect_reference_video');
       expect(prompt).toContain('ZERO static text cards');
       expect(prompt).toContain('render_motion_clip');
+      expect(prompt).toContain('THE VIDEO IS THE EDIT');
+      expect(prompt).toContain('TEXT LAST');
+      expect(prompt).toContain('make_cutout');
+      expect(prompt).toContain('LIVE SLOTS');
+      expect(prompt).toContain('slotLabel');
       expect(prompt).toContain(`name="${mode}"`);
       expect(prompt.length).toBeGreaterThan(2000);
     }
     expect(buildAgentSystemPrompt('scene_artist')).toContain('extract_frame_grid');
     expect(buildAgentSystemPrompt('scene_artist')).toContain('STRICT ANTI-SLIDE RULES');
-    expect(buildAgentSystemPrompt('timeline_editor')).toContain('Micro-SFX');
+    expect(buildAgentSystemPrompt('timeline_editor')).toContain('Sound accents');
+    expect(buildAgentSystemPrompt('scene_artist')).toContain('Keep playback at 1x');
+    expect(buildAgentSystemPrompt('visual_qa')).toContain('Readable Motion & Handoffs');
     expect(buildAgentSystemPrompt('visual_qa')).toContain('source="timeline"');
   });
 
@@ -94,6 +101,20 @@ describe('Agent prompts, 22 MCP tool catalog, and backend completeness audit', (
       'NEVER dump project-specific graphics',
     ]) {
       expect(prompt, `draft_edit missing: ${marker}`).toContain(marker);
+    }
+  });
+
+  it('orders every mode composition-first with text last', () => {
+    for (const mode of ['script_generate', 'draft_edit', 'copilot_chat'] as AgentPromptMode[]) {
+      const prompt = buildAgentSystemPrompt(mode);
+      const compIdx = prompt.indexOf('<composition_first>');
+      const footageIdx = prompt.indexOf('FOOTAGE & RHYTHM');
+      const textIdx = prompt.indexOf('TEXT LAST');
+      expect(compIdx, `${mode} missing composition block`).toBeGreaterThan(-1);
+      expect(footageIdx).toBeGreaterThan(compIdx);
+      expect(textIdx).toBeGreaterThan(footageIdx);
+      expect(prompt).toContain('never species presets');
+      expect(prompt).toContain('FAILED edit');
     }
   });
 
@@ -150,7 +171,7 @@ describe('Agent prompts, 22 MCP tool catalog, and backend completeness audit', (
     });
     expect(r4.status).toBe(200);
 
-    // add_overlay_media + update_overlay_transform + add_overlay_from_library
+    // add_overlay_media + update_overlay_transform
     const r5 = await instance.app.request(`/api/projects/${project.id}/document/command`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -171,13 +192,71 @@ describe('Agent prompts, 22 MCP tool catalog, and backend completeness audit', (
       }),
     });
     expect(r6.status).toBe(200);
+  });
 
-    const r7 = await instance.app.request(`/api/projects/${project.id}/document/command`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'add_overlay_from_library', libraryItemId: 'lib_hook_1', startSec: 0 }),
+  it('keeps pending library items available for review and blocks reuse until approval', async () => {
+    const project = await instance.store.createProject({ title: 'Aprobaciones de biblioteca' });
+    const ctx = { projectId: project.id, turnId: 'review', undoGroupId: 'review' };
+    const hook = await instance.store.createLibraryItem({
+      name: 'Rótulo editorial', category: 'hook', source: 'user', tags: [],
+      element: { seedId: 'title', label: 'Rótulo', innerHtml: '<div>Hola</div>', timelineBody: '' },
     });
-    expect(r7.status).toBe(200);
+    const background = await instance.store.createLibraryItem({
+      name: 'Papel editorial', category: 'background', source: 'user', tags: [],
+      filePath: 'library/assets/paper.jpg',
+    });
+    const sound = await instance.store.createLibraryItem({
+      name: 'Golpe de botella', category: 'sound', source: 'user', tags: [],
+      filePath: 'library/assets/tap.wav', durationSec: 0.3,
+    });
+    const cases = [
+      { item: hook, type: 'add_element_from_library' },
+      { item: background, type: 'add_overlay_from_library' },
+      { item: sound, type: 'add_audio_from_library' },
+    ] as const;
+    const requestJson = (path: string, method: string, body: object) =>
+      instance.app.request(path, {
+        method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+
+    for (const { item, type } of cases) {
+      const listUrl = `/api/library?category=${item.category}`;
+      const ids = async (url: string) => {
+        const { items } = await (await instance.app.request(url)).json() as {
+          items: Array<{ id: string }>;
+        };
+        return items.map((entry) => entry.id);
+      };
+      const search = async () => (await instance.mcpExecutor.execute(
+        'search_library', { category: item.category }, ctx,
+      )).data;
+      const place = () => requestJson(`/api/projects/${project.id}/document/command`, 'POST', {
+        type, libraryItemId: item.id, startSec: 1, durationSec: 2, volumeDb: -8,
+      });
+
+      expect(await ids(listUrl)).toContain(item.id);
+      expect(await ids(`${listUrl}&approvedOnly=true`)).not.toContain(item.id);
+      expect(await search()).toMatchObject({ items: [] });
+      expect((await place()).status).toBe(409);
+      const before = await instance.docs.ensureDocument(project.id);
+      expect(Object.keys(before.assets)).not.toContain(item.id);
+
+      expect((await requestJson(`/api/library/${item.id}`, 'PATCH', { approved: true })).status).toBe(200);
+      expect(await ids(`${listUrl}&approvedOnly=true`)).toContain(item.id);
+      expect(await search()).toMatchObject({ items: [{ id: item.id }] });
+      expect((await place()).status).toBe(200);
+
+      expect((await requestJson(`/api/library/${item.id}`, 'PATCH', { approved: false })).status).toBe(200);
+      expect((await place()).status).toBe(409);
+      expect(await ids(`${listUrl}&approvedOnly=true`)).not.toContain(item.id);
+    }
+    const document = await instance.docs.ensureDocument(project.id);
+    expect(document.assets[background.id]?.locator.remoteUrl).toBe('/api/library/assets/paper.jpg');
+    expect(document.assets[sound.id]?.locator.remoteUrl).toBe('/api/library/assets/tap.wav');
+    const clips = document.timeline.tracks.flatMap((track) => track.clips);
+    expect(clips.filter((clip) => clip.kind === 'media' && clip.assetId === background.id)).toHaveLength(1);
+    expect(clips.filter((clip) => clip.kind === 'audio' && clip.assetId === sound.id)).toHaveLength(1);
+    expect(clips.filter((clip) => clip.kind === 'graphic')).toHaveLength(1);
   });
 
   it('serves uploaded library assets and generates a real AI hook via /api/library/hooks/from-reference', async () => {

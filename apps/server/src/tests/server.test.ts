@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -102,6 +102,23 @@ describe('@kora/server core REST + WS + storage', () => {
     const { projects } = (await listRes.json()) as { projects: Array<{ id: string; deliveredClipCount: number }> };
     expect(projects).toHaveLength(1);
     expect(projects[0]!.deliveredClipCount).toBe(1);
+  });
+
+  it('returns the original creation date for projects in a legacy index', async () => {
+    const project = await instance.store.createProject({ title: 'Proyecto antiguo' });
+    project.createdAt = '2025-01-01T00:00:00.000Z';
+    await instance.store.saveProjectMeta(project);
+
+    // Old index entries omit createdAt even though project metadata has it.
+    await writeFile(join(tmpDir, 'index.json'), JSON.stringify([
+      { id: project.id, title: project.title, status: project.status, updatedAt: project.updatedAt },
+    ]));
+
+    const response = await instance.app.request('/api/projects');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      projects: [{ id: project.id, createdAt: project.createdAt, updatedAt: project.updatedAt }],
+    });
   });
 
   it('handles Scenes CRUD, reorder, script revision undo, and Take upload with async ASR + WS events', async () => {

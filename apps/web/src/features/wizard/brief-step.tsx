@@ -13,6 +13,7 @@ import { toast } from '@/components/ui/toaster';
 import { PickScriptDrawer } from '@/features/ideas/idea-pickers';
 import { briefDraftKey, clearDraft, hasDraft, useDraft } from '@/lib/use-draft';
 import { useStudio } from '@/store/studio-context';
+import { AgentLoading } from './agent-loading';
 import { BriefFormFields } from './brief-form-fields';
 
 function deriveProjectTitle(text: string, brandName?: string): string {
@@ -27,7 +28,7 @@ export interface BriefStepProps {
   onClose: () => void;
   onCreateNewBrand: () => void;
   onScriptReady: (projectTitle: string) => void;
-  onVideoReady?: () => void;
+  onStartDraft?: () => void;
   onSelectStep?: (step: 1 | 2 | 3) => void;
   onReturnToEditor?: () => void;
 }
@@ -37,7 +38,7 @@ export function BriefStep({
   onClose,
   onCreateNewBrand,
   onScriptReady,
-  onVideoReady,
+  onStartDraft,
   onSelectStep,
   onReturnToEditor,
 }: BriefStepProps) {
@@ -53,7 +54,6 @@ export function BriefStep({
     addLinkAttachment,
     deleteAttachment,
     generateScript,
-    generateAiDraft,
     resumeScriptJob,
     deleteTake,
     applyIdeaToProject,
@@ -290,12 +290,7 @@ export function BriefStep({
       const projectId = await ensureProjectId();
       await persistBrief(projectId);
       clearBriefDrafts(projectId);
-      await generateAiDraft(projectId);
-      // Recargar el documento del servidor antes de entrar: el estado local
-      // puede traer el timeline previo al turno.
-      await openProject(projectId);
-      toast.success('Video regenerado');
-      onVideoReady?.();
+      onStartDraft?.();
     } catch (err) {
       toast.error('No se pudo regenerar el video', err instanceof Error ? err.message : undefined);
     } finally {
@@ -315,6 +310,41 @@ export function BriefStep({
       ? 'Regenerar guion'
       : 'Generar guion';
   const primaryBusyLabel = hasVideoDraft ? 'Regenerando video…' : 'Generando guión...';
+
+  if (generating) {
+    const runningJob = Object.values(state.jobs).find((j) => j.status === 'running');
+    const stageLabel =
+      runningJob?.result && typeof runningJob.result === 'object'
+        ? ((runningJob.result as { stage?: unknown }).stage as string | undefined)
+        : undefined;
+    return (
+      <div className="flex min-h-dvh flex-col bg-background">
+        <WizardHeader
+          title={state.summary?.title ?? 'Nuevo proyecto'}
+          step={1}
+          leftAction="close"
+          onLeftAction={onClose}
+          onSelectStep={onSelectStep}
+          returnToEditor={onReturnToEditor}
+          completedSteps={{
+            1: hasScript,
+            2: hasScript,
+            3: hasAnyTake,
+          }}
+          disabledSteps={{
+            2: !hasScript,
+            3: !hasScript,
+          }}
+        />
+        <AgentLoading
+          variant="guion"
+          progressPct={runningJob?.progressPct}
+          stageLabel={stageLabel}
+          onCancel={onClose}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">

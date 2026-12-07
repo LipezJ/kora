@@ -10,3 +10,6 @@ coverage/
 
 # Local HTTPS dev certs
 .certs/
+
+# Generated Hyperframes analysis artifacts
+.hyperframes/
